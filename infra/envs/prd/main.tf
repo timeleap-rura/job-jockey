@@ -1,0 +1,140 @@
+terraform {
+  required_version = ">= 1.10"
+
+  required_providers {
+    aws     = { source = "hashicorp/aws", version = "~> 6.0" }
+    archive = { source = "hashicorp/archive", version = "~> 2.7" }
+  }
+
+  # bucket is passed with -backend-config (see .github/workflows/deploy.yml).
+  backend "s3" {
+    key          = "job-scheduler/terraform.tfstate"
+    region       = "ap-northeast-1"
+    use_lockfile = true
+  }
+}
+
+variable "env" {
+  type = string
+}
+
+variable "aws_account_id" {
+  type = string
+}
+
+variable "vpc_cidr_block" {
+  type = string
+}
+
+variable "allowed_cidrs" {
+  type = list(string)
+}
+
+variable "domain_name" {
+  type    = string
+  default = null
+}
+
+variable "acm_certificate_arn" {
+  type    = string
+  default = null
+}
+
+variable "extra_app_origins" {
+  type    = list(string)
+  default = []
+}
+
+variable "cognito_domain_prefix" {
+  type = string
+}
+
+variable "saml_metadata_file" {
+  description = "Path (relative to this directory) to the Google Workspace SAML IdP metadata XML."
+  type        = string
+  default     = null
+}
+
+variable "role_group_mapping" {
+  type = map(list(string))
+}
+
+variable "m2m_clients" {
+  type    = map(list(string))
+  default = {}
+}
+
+variable "database" {
+  type = object({
+    min_capacity        = number
+    max_capacity        = number
+    deletion_protection = bool
+  })
+}
+
+locals {
+  default_tags = { Project = "job-scheduler", Env = var.env, ManagedBy = "terraform" }
+}
+
+provider "aws" {
+  region              = "ap-northeast-1"
+  allowed_account_ids = [var.aws_account_id]
+  default_tags {
+    tags = local.default_tags
+  }
+}
+
+# WAF for CloudFront (and its ACM certificate) must live in us-east-1.
+provider "aws" {
+  alias               = "us_east_1"
+  region              = "us-east-1"
+  allowed_account_ids = [var.aws_account_id]
+  default_tags {
+    tags = local.default_tags
+  }
+}
+
+module "stack" {
+  source = "../../modules/stack"
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
+
+  env                   = var.env
+  vpc_cidr_block        = var.vpc_cidr_block
+  allowed_cidrs         = var.allowed_cidrs
+  domain_name           = var.domain_name
+  acm_certificate_arn   = var.acm_certificate_arn
+  extra_app_origins     = var.extra_app_origins
+  cognito_domain_prefix = var.cognito_domain_prefix
+  saml_metadata_xml     = var.saml_metadata_file == null ? null : file("${path.module}/${var.saml_metadata_file}")
+  role_group_mapping    = var.role_group_mapping
+  m2m_clients           = var.m2m_clients
+  database              = var.database
+}
+
+output "console_url" {
+  value = module.stack.console_url
+}
+
+output "console_bucket" {
+  value = module.stack.console_bucket
+}
+
+output "distribution_id" {
+  value = module.stack.distribution_id
+}
+
+output "migrate_function_name" {
+  value = module.stack.migrate_function_name
+}
+
+output "saml_sp_settings" {
+  value = module.stack.saml_sp_settings
+}
+
+output "m2m_clients" {
+  value     = module.stack.m2m_clients
+  sensitive = true
+}

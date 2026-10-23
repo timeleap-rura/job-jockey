@@ -1,0 +1,19 @@
+{
+  "name": "@job-scheduler/workers",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm run build:pre-token-generation && pnpm run build:migrate",
+    "build:pre-token-generation": "node ../../scripts/bundle-lambda.mjs src/pre-token-generation.ts dist/pre-token-generation",
+    "build:migrate": "node ../../scripts/bundle-lambda.mjs src/migrate.ts dist/migrate --copy ../../packages/core/migrations:migrations",
+    "typecheck": "tsc -p .",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@job-scheduler/core": "workspace:*",
+    "drizzle-orm": "^0.45.4"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.164"
+  }
+}

@@ -1,0 +1,42 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { App } from "./App.tsx";
+import { createApi } from "./api.ts";
+import { CALLBACK_PATH, createUserManager, logout } from "./auth.ts";
+import { loadConfig } from "./config.ts";
+import { createQueryClient } from "./query.ts";
+
+const boot = async () => {
+  const config = await loadConfig();
+  const userManager = createUserManager(config);
+
+  if (window.location.pathname === CALLBACK_PATH) {
+    const user = await userManager.signinRedirectCallback();
+    const returnTo = typeof user.state === "string" ? user.state : "/";
+    window.history.replaceState(null, "", returnTo);
+  }
+
+  const user = await userManager.getUser();
+  if (!user || user.expired) {
+    await userManager.signinRedirect({
+      state: window.location.pathname + window.location.search,
+      ...(config.identityProvider
+        ? { extraQueryParams: { identity_provider: config.identityProvider } }
+        : {}),
+    });
+    return;
+  }
+
+  const root = document.getElementById("root");
+  if (!root) throw new Error("#root not found");
+  createRoot(root).render(
+    <StrictMode>
+      <QueryClientProvider client={createQueryClient()}>
+        <App api={createApi(userManager)} onLogout={() => void logout(userManager, config)} />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+};
+
+void boot();

@@ -1,0 +1,4 @@
+[tools]
+node = "24"
+pnpm = "12.15.0"
+terraform = "1.15.8"

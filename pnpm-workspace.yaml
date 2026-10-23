@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+  - e2e
+
+allowBuilds:
+  esbuild: true
+  # Pulled in by testcontainers (e2e only); their install scripts are not needed.
+  cpu-features: false
+  protobufjs: false
+  ssh2: false

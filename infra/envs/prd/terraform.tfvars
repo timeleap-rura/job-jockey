@@ -1,0 +1,31 @@
+env            = "prd"
+aws_account_id = "000000000000" # TODO: prd account ID
+vpc_cidr_block = "10.40.0.0/16"
+
+# TODO: office and VPN (WireGuard) egress IPs
+allowed_cidrs = ["192.0.2.0/32"]
+
+# TODO: custom domain (ACM certificate must be in us-east-1). Omit to use *.cloudfront.net.
+# domain_name         = "jobs.prd.example.com"
+# acm_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/..."
+
+cognito_domain_prefix = "job-scheduler-prd" # TODO: must be globally unique per region
+
+# TODO: set after creating the Google Workspace SAML app (see `terraform output saml_sp_settings`).
+# saml_metadata_file = "google-saml-metadata.xml"
+
+# TODO: Google Workspace group names
+role_group_mapping = {
+  operator = ["job-scheduler-operators"]
+  viewer   = ["engineering"]
+}
+
+m2m_clients = {
+  github-actions = ["read", "execute"]
+}
+
+database = {
+  min_capacity        = 0.5
+  max_capacity        = 8
+  deletion_protection = true
+}

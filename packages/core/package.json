@@ -1,0 +1,22 @@
+{
+  "name": "@job-scheduler/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./db": "./src/db/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run --coverage",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@aws-sdk/client-rds-data": "^3.1155.0",
+    "drizzle-orm": "^0.45.4"
+  },
+  "devDependencies": {
+    "@smithy/types": "^4.19.0",
+    "drizzle-kit": "^0.31.11"
+  }
+}

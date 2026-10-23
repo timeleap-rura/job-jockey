@@ -1,0 +1,26 @@
+{
+  "name": "job-scheduler",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.15.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm -r run test",
+    "test:e2e": "pnpm build && pnpm --filter @job-scheduler/e2e e2e",
+    "test:infra": "for m in infra/modules/*/; do [ -d \"$m/tests\" ] || continue; terraform -chdir=\"$m\" init -backend=false -input=false >/dev/null && terraform -chdir=\"$m\" test || exit 1; done",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.2",
+    "@types/node": "^24.19.2",
+    "@vitest/coverage-v8": "^5.0.5",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "authority": "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_XXXXXXXXX",
+  "clientId": "xxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "cognitoDomain": "https://job-scheduler-dev.auth.ap-northeast-1.amazoncognito.com",
+  "identityProvider": "Google"
+}

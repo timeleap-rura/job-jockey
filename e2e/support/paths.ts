@@ -1,0 +1,11 @@
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
+
+// Lambda bundles produced by `pnpm build` (scripts/bundle-lambda.mjs).
+export const bundles = {
+  api: join(repoRoot, "apps/api/dist/api"),
+  migrate: join(repoRoot, "apps/workers/dist/migrate"),
+  preTokenGeneration: join(repoRoot, "apps/workers/dist/pre-token-generation"),
+};

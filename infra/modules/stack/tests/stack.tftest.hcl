@@ -1,0 +1,135 @@
+# Applies the whole stack against mocked providers (no AWS credentials needed) to check that the
+# modules wire together. Module-level properties are tested in each module's tests/ directory.
+
+mock_provider "aws" {
+  # The AWS provider validates ARN syntax even for mocked values.
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::000000000000:role/mock" }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:ap-northeast-1:000000000000:function:mock" }
+  }
+  mock_resource "aws_lb" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:loadbalancer/app/mock/0" }
+  }
+  mock_resource "aws_lb_target_group" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:targetgroup/mock/0" }
+  }
+  mock_resource "aws_lb_listener" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:listener/app/mock/0/0" }
+  }
+  mock_resource "aws_cloudfront_function" {
+    defaults = { arn = "arn:aws:cloudfront::000000000000:function/mock" }
+  }
+  mock_resource "aws_s3_bucket" {
+    defaults = { arn = "arn:aws:s3:::mock" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_data "aws_availability_zones" {
+    defaults = { names = ["ap-northeast-1a", "ap-northeast-1c", "ap-northeast-1d"] }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-northeast-1" }
+  }
+  mock_resource "aws_rds_cluster" {
+    defaults = {
+      arn                = "arn:aws:rds:ap-northeast-1:000000000000:cluster:job-scheduler-test"
+      master_user_secret = [{ secret_arn = "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:db" }]
+    }
+  }
+  mock_resource "aws_cloudfront_distribution" {
+    defaults = { domain_name = "d111111abcdef8.cloudfront.net", arn = "arn:aws:cloudfront::000000000000:distribution/MOCK" }
+  }
+  mock_resource "aws_cognito_user_pool" {
+    defaults = { id = "ap-northeast-1_test", arn = "arn:aws:cognito-idp:ap-northeast-1:000000000000:userpool/ap-northeast-1_test" }
+  }
+  mock_resource "aws_cognito_user_pool_domain" {
+    defaults = { domain = "job-scheduler-test" }
+  }
+  mock_resource "aws_cognito_resource_server" {
+    defaults = { identifier = "job-scheduler" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "us_east_1"
+  mock_resource "aws_wafv2_ip_set" {
+    defaults = { arn = "arn:aws:wafv2:us-east-1:000000000000:global/ipset/mock/0" }
+  }
+  mock_resource "aws_wafv2_web_acl" {
+    defaults = { arn = "arn:aws:wafv2:us-east-1:000000000000:global/webacl/mock/0" }
+  }
+}
+
+mock_provider "archive" {}
+
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.api.module.function.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.auth.module.pre_token_generation.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.migrate.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
+variables {
+  env                   = "test"
+  vpc_cidr_block        = "10.40.0.0/16"
+  allowed_cidrs         = ["192.0.2.10/32"]
+  cognito_domain_prefix = "job-scheduler-test"
+  role_group_mapping    = { operator = ["job-operators"] }
+  database = {
+    min_capacity        = 0
+    max_capacity        = 2
+    deletion_protection = false
+  }
+}
+
+run "console_config_points_at_this_stack" {
+  command = apply
+
+  assert {
+    condition     = output.console_url == "https://d111111abcdef8.cloudfront.net"
+    error_message = "Without a custom domain the console is served from the CloudFront domain."
+  }
+
+  assert {
+    condition = jsondecode(aws_s3_object.console_config.content) == {
+      authority        = "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_test"
+      clientId         = module.auth.spa_client_id
+      cognitoDomain    = "https://job-scheduler-test.auth.ap-northeast-1.amazoncognito.com"
+      identityProvider = null
+    }
+    error_message = "config.json must describe this stack's user pool."
+  }
+
+  assert {
+    condition     = aws_s3_object.console_config.cache_control == "no-cache"
+    error_message = "config.json must not be cached."
+  }
+}
+
+run "custom_domain_is_used_as_console_origin" {
+  command = apply
+
+  variables {
+    domain_name         = "jobs.example.com"
+    acm_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/test"
+  }
+
+  assert {
+    condition     = output.console_url == "https://jobs.example.com"
+    error_message = "The custom domain must be the console origin."
+  }
+}

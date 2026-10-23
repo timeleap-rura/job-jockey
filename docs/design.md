@@ -1,0 +1,307 @@
+# Job Scheduler 設計ドキュメント (Draft)
+
+社内エンジニア向けの AWS 上のジョブスケジューラー。管理コンソールと API から、ジョブ/パイプラインの参照、手動実行、実行履歴・ログの参照ができる。ジョブ・スケジュール・パイプラインの定義はこのリポジトリの設定ファイルで宣言的に管理する。
+
+## 1. 決定事項
+
+| 項目                        | 決定                                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| リージョン                  | ap-northeast-1                                                                                                            |
+| ネットワーク                | CloudFront (WAF で社内 IP / VPN egress IP に制限) → `/*` は S3、`/api/*` は VPC Origin 経由で Internal ALB → API Lambda   |
+| IdP                         | Google Workspace を Cognito User Pool に SAML フェデレーション                                                            |
+| API のプログラム利用        | あり。Cognito の client credentials (M2M)                                                                                 |
+| CI                          | GitHub Actions。API を叩くジョブは WireGuard で社内 VPN に参加し、VPN の egress IP から CloudFront にアクセスする         |
+| ジョブ登録                  | 各チームがデプロイした Lambda / ECS Task Definition の ARN を、このリポジトリの設定ファイルに登録する                     |
+| コンソール / API からの変更 | 永続的な変更は不可 (読み取り専用)。手動実行時のワンショットの上書き (input など) だけ許可し、その上書きは定義に保存しない |
+| アカウント                  | ジョブは同一 AWS アカウント内。環境ごと (dev / stg / prd) に AWS アカウントを分ける                                       |
+| 規模                        | まずは最小構成                                                                                                            |
+| 同時実行制御                | ジョブごとに設定                                                                                                          |
+| 依存関係                    | パイプライン (DAG) で定義する。fan-out と fan-in に対応                                                                   |
+| 通知                        | Slack Incoming Webhook。宛先はジョブ / パイプラインごとに指定                                                             |
+| ログ                        | コンソールと API からジョブのログを参照できる                                                                             |
+| IaC                         | Terraform                                                                                                                 |
+| API                         | TypeScript + Hono                                                                                                         |
+
+## 2. アーキテクチャ
+
+```
+[Browser / GitHub Actions(WireGuard)] ─▶ CloudFront + WAF(IP制限) ─┬─ /*     ─▶ S3 (React SPA, OAC)
+                                                                   └─ /api/* ─▶ VPC Origin ─▶ Internal ALB ─▶ API Lambda (Hono)
+                                                                                                                │
+ Cognito User Pool ◀─ SAML ─ Google Workspace                         JWT 検証 (aws-jwt-verify) ◀───────────────┤
+   ├ App client (SPA, PKCE)                                                                                     ├─▶ Aurora Serverless v2 PostgreSQL (RDS Data API)
+   └ App client (M2M, client credentials, scopes)                                                               ├─▶ Step Functions (StartExecution / StopExecution)
+                                                                                                                └─▶ CloudWatch Logs (ジョブログ取得)
+
+GitHub Actions ─(OIDC/IAM)─▶ config-apply Lambda ─▶ Aurora / EventBridge Scheduler   (設定の反映。VPN 不要)
+
+EventBridge Scheduler ─▶ Step Functions (Standard) "job-runner"       (ジョブ単体の実行)
+                     └─▶ orchestrator Lambda ("start pipeline run")   (パイプラインの実行)
+
+job-runner: Prepare ─▶ (Choice) ─┬─▶ lambda:invoke
+                                 └─▶ ecs:runTask.sync
+            ─▶ Finalize
+
+Step Functions Execution Status Change ─▶ EventBridge Rule ─▶ orchestrator Lambda
+                                                                 ├─▶ Aurora (確定ステータス)
+                                                                 ├─▶ パイプラインの下流ノードの起動 (fan-in 評価)
+                                                                 └─▶ SQS ─▶ notifier Lambda ─▶ Slack Incoming Webhook
+
+reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検出・修復、取りこぼしたイベントの補正
+```
+
+### 2.1 ネットワーク / 認証
+
+- CloudFront VPC Origin で Internal ALB に接続する。ALB はインターネットに出ない。SPA と API が同一オリジンになるので CORS は不要。
+- CloudFront から ALB へは HTTP で接続する。通信は VPC Origin 経由で AWS 内に閉じている。
+- VPC にはプライベートサブネットだけを置き、Internal ALB と Aurora を配置する。CloudFront VPC Origin の要件で Internet Gateway は attach するが、ルートは持たせない。
+- Lambda は VPC にアタッチしない。外部からの入口は Internal ALB だけなので、アクセス経路は閉じたままになる。AWS API (Data API、Step Functions、Logs など) へも直接出られるので、NAT Gateway や VPC Endpoint が不要になる。
+- WAF: 社内 egress IP と VPN egress IP の IP set で allow し、それ以外は block。マネージドルール (Common / KnownBadInputs) も付ける。
+- 人の認証: Cognito Managed Login → Google Workspace SAML。SAML の group membership 属性を Pre Token Generation トリガーで `roles` claim に変換する。
+  - ロール: `operator` (手動実行・停止) / `viewer`。定義の変更は PR で行うので admin ロールは不要。
+- 機械の認証: Cognito resource server を作り、scope (`read`, `execute`) を持つ M2M クライアントを Terraform で払い出す。トークンは期限まで呼び出し側でキャッシュする (Cognito M2M はトークン発行ごとに課金されるため)。
+- API Lambda は Hono のミドルウェアで JWT を検証し、ユーザーの `roles` / クライアントの `scope` で認可する。
+
+### 2.2 GitHub Actions からのアクセス
+
+- **設定の反映 (apply)**: VPN を使わず、OIDC で AssumeRole した IAM ロールで `config-apply` Lambda を直接 Invoke する。CloudFront を通らないので WAF の影響を受けず、M2M のトークンも要らない。
+- **API を叩くワークフロー** (他リポジトリからの手動実行など): WireGuard で社内 VPN に参加し、VPN の egress IP から CloudFront にアクセスする。
+  - WireGuard の peer は公開鍵で識別される。同じ鍵を並行実行するジョブで共有すると、endpoint が奪い合いになって通信が不安定になるので、次のどちらかで回避する。
+    - (a) `concurrency` group で、同じ peer を使うジョブを直列化する
+    - (b) peer を複数用意し、matrix などで割り当てる
+  - 秘密鍵は GitHub Environments の secret に置き、protection rule をかける。
+  - 将来的には ephemeral な鍵を発行できる仕組み (Tailscale など) も検討の余地がある。
+- Terraform の plan / apply は AWS API を叩くだけなので VPN は不要。DB マイグレーションも RDS Data API 経由なので不要 (§2.7)。
+
+### 2.3 ジョブの実行 (Step Functions)
+
+- ステートマシンは汎用の `job-runner` を 1 本 (Standard Workflow) にする。ジョブごとには作らない。
+- 入力: `{ jobId, scheduleId?, trigger: scheduled|manual|pipeline, scheduledAt?, override?, pipelineRunId?, nodeId? }`
+- `Prepare` (Lambda): ジョブ定義を DB から解決し、`override` をマージし、同時実行ポリシーを評価し (§2.4)、`executions` レコードを作成。実際に使った定義のスナップショットを返す。
+- `Run`: runner に応じて `lambda:invoke` または `ecs:runTask.sync`。タイムアウトとリトライは定義の値を使う。
+- `Finalize` (Lambda): 出力・ログ参照情報 (Lambda RequestId / ECS task ARN) を記録する。
+- 確定ステータスは **Execution Status Change イベント**で記録する。ステートマシン内の記録だけでは、TIMED_OUT や ABORTED を取りこぼすため。
+- 権限の境界: Step Functions のロールが起動できるのは、タグ `job-scheduler:managed=true` を持つ Lambda / Task Definition だけにする。`iam:PassRole` はパス `/job-scheduler/` 配下のロールに限定する。apply 時にも同じ検証をする。
+
+### 2.4 同時実行制御 (ジョブごと)
+
+```yaml
+concurrency:
+  policy: allow | skip | queue # 初期実装は allow / skip。queue は後続
+  max: 1
+```
+
+- `Prepare` で `SELECT ... FOR UPDATE` (ジョブ行ロック) を取り、実行中件数を数える。
+- `skip`: 実行を `SKIPPED` として記録し、正常終了する。
+- `queue` (後続): Wait + ポーリングのループで、最大待機時間を超えたら `SKIPPED`。
+- パイプラインにも同じ設定を持たせる (パイプライン run 単位)。
+
+### 2.5 パイプライン (依存関係, fan-out / fan-in)
+
+依存関係はパイプライン (DAG) として定義する。ジョブ単体の定義には依存を書かない。
+
+```yaml
+apiVersion: job-scheduler/v1
+kind: Pipeline
+metadata:
+  name: nightly-sales
+spec:
+  schedules:
+    - name: nightly
+      cron: "0 2 * * ? *"
+      timezone: Asia/Tokyo
+  concurrency: { policy: skip, max: 1 }
+  timeoutSeconds: 7200
+  nodes:
+    - id: ingest-pos
+      job: ingest-pos
+    - id: ingest-ec
+      job: ingest-ec
+    - id: aggregate
+      job: aggregate-sales
+      dependsOn: [ingest-pos, ingest-ec] # fan-in
+      triggerRule: all_success # all_success (default) | all_done | one_failed
+      input: { date: "{{ run.scheduledDate }}" }
+    - id: report
+      job: daily-report
+      dependsOn: [aggregate]
+    - id: alert-on-failure
+      job: notify-oncall
+      dependsOn: [aggregate]
+      triggerRule: one_failed
+  notifications:
+    - on: [failure, timeout]
+      destination: data-platform-alerts
+```
+
+**実行モデル: DB 上の状態機械 + イベント駆動**
+
+任意の DAG は Step Functions の Parallel / Map にきれいに対応しないため、ノードごとの状態は DB で管理する。各ノードの実行は `job-runner` に任せる。
+1. パイプライン run の開始 (スケジュールか手動実行) で `pipeline_runs` を 1 行作り、全ノードを `pipeline_run_nodes` に `PENDING` で作る。上流のないノードを起動する。
+2. ノードの `job-runner` 実行が完了すると、orchestrator が Execution Status Change イベントを受ける。
+3. orchestrator は `pipeline_runs` の行を `SELECT ... FOR UPDATE` でロックし、完了したノードの直下にあるノードの `triggerRule` を評価する。ロックするのは、複数の上流が同時に完了したときに下流を二重起動しないため。
+   - 条件を満たしたノード → `job-runner` を起動して `RUNNING`
+   - 条件を満たせないことが確定したノード → `UPSTREAM_FAILED` (推移的に伝播させる)
+4. 全ノードが終端状態になったら、パイプライン run のステータスを確定させて通知する。
+5. Step Functions の起動では `name` を `<pipelineRunId>-<nodeId>` にして、二重起動を防ぐ (同名の実行は 90 日間作成できない)。
+6. reconciler が、イベントの取りこぼしで `RUNNING` のまま止まったノードを、Step Functions の DescribeExecution で補正する。
+
+- apply 時に、循環の検出、存在しないジョブやノードの参照、未知の `triggerRule` を検証する。
+- 後続の候補: 失敗したノードからの再実行 (`retry from failed`)。
+
+### 2.6 ログ
+
+- Lambda: invoke レスポンスの RequestId を記録し、関数のロググループ (定義で上書き可、デフォルト `/aws/lambda/<name>`) を `FilterLogEvents` で RequestId 絞り込みして返す。JSON ログ形式を推奨する。
+- ECS: Task Definition の `logConfiguration` (awslogs) から、ロググループと stream (`<prefix>/<container>/<taskId>`) を確定させ、`GetLogEvents` で返す。
+- API: `GET /api/v1/executions/{id}/logs?nextToken=` でページング。コンソールでは実行中だけポーリングで追従表示する。
+
+### 2.7 通知
+
+- Incoming Webhook の URL は 1 チャンネルに紐づく。設定ファイルでは、宛先を名前付きの `NotificationDestination` として定義し、ジョブ / パイプラインからは名前で参照する。
+- Webhook の URL はリポジトリに置かない。Secrets Manager (`job-scheduler/slack/<destination>`) に格納し、設定ファイルにはシークレット名だけを書く。値の投入は手動か別途の運用手順で行う。
+- 通知イベントは `failure` / `success` / `timeout` / `skipped` / `long_running`。
+- orchestrator → SQS → notifier Lambda → Slack。リトライと DLQ は SQS で持つ。notifier は VPC 外で動かす (NAT 不要)。
+
+```yaml
+apiVersion: job-scheduler/v1
+kind: NotificationDestination
+metadata:
+  name: data-platform-alerts
+spec:
+  slack:
+    webhookSecret: job-scheduler/slack/data-platform-alerts # 値は Secrets Manager
+    channelLabel: "#data-platform-alerts" # 表示用
+```
+
+### 2.8 DB
+
+- Aurora Serverless v2 PostgreSQL。dev は min 0 ACU (auto-pause)、prd は min 0.5 ACU 以上。
+- アクセスは RDS Data API + Drizzle ORM (`drizzle-orm/aws-data-api/pg`)。コネクション管理が不要になる。auto-pause から復帰するときのエラーはリトライで吸収する。
+- マイグレーションは Data API 経由で実行する。CI から `migrate` Lambda を Invoke する。
+
+## 3. データモデル
+
+| テーブル                    | 主なカラム                                                                                                                                                                                                                                                                                                              |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `jobs`                      | id, name (unique), description, runner (`lambda`/`ecs`), target jsonb, default_input jsonb, timeout_sec, retry jsonb, concurrency jsonb, notifications jsonb, log_config jsonb, owner_team, config_revision, deleted_at                                                                                                 |
+| `pipelines`                 | id, name (unique), description, nodes jsonb, concurrency jsonb, timeout_sec, notifications jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                               |
+| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, expression, timezone, enabled, input jsonb, start_at, end_at, scheduler_name                                                                                                                                                                                       |
+| `notification_destinations` | id, name (unique), type (`slack_webhook`), secret_name, channel_label                                                                                                                                                                                                                                                   |
+| `executions`                | id, job_id, schedule_id, trigger (`scheduled`/`manual`/`pipeline`), triggered_by, pipeline_run_id, node_id, override jsonb, sfn_execution_arn, status (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`TIMED_OUT`/`ABORTED`/`SKIPPED`), scheduled_at, started_at, finished_at, error jsonb, log_ref jsonb, job_snapshot jsonb |
+| `pipeline_runs`             | id, pipeline_id, schedule_id, trigger, triggered_by, override jsonb, status, pipeline_snapshot jsonb, scheduled_at, started_at, finished_at                                                                                                                                                                             |
+| `pipeline_run_nodes`        | pipeline_run_id, node_id, status (+ `UPSTREAM_FAILED`), execution_id                                                                                                                                                                                                                                                    |
+| `config_revisions`          | id, git_sha, applied_by, applied_at, diff jsonb                                                                                                                                                                                                                                                                         |
+| `audit_logs`                | id, actor, actor_type (`user`/`client`/`ci`), action, resource_type, resource_id, detail jsonb, at                                                                                                                                                                                                                      |
+
+削除されたジョブ / パイプラインは `deleted_at` を立てる論理削除にする。実行履歴から参照され続けるため。
+
+## 4. 設定ファイル
+
+このリポジトリの `config/` に集約する。
+
+```
+config/
+  jobs/<name>.yaml
+  pipelines/<name>.yaml
+  notifications/<name>.yaml
+  envs/{dev,stg,prd}.yaml     # 環境差分 (変数、ジョブ単位の上書き、enabled など)
+```
+
+```yaml
+# config/jobs/daily-report.yaml
+apiVersion: job-scheduler/v1
+kind: Job
+metadata:
+  name: daily-report
+  ownerTeam: data-platform
+spec:
+  runner: lambda
+  target:
+    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:jobs-daily-report
+  input: { reportType: daily }
+  timeoutSeconds: 600
+  retry: { maxAttempts: 2, intervalSeconds: 30, backoffRate: 2 }
+  concurrency: { policy: skip, max: 1 }
+  schedules:
+    - name: weekday-morning
+      cron: "0 9 ? * MON-FRI *"
+      timezone: Asia/Tokyo
+  notifications:
+    - on: [failure, timeout]
+      destination: data-platform-alerts
+  manualRun:
+    overridable: [input, timeoutSeconds] # 手動実行時に上書きを許すフィールド
+```
+
+### 反映フロー
+
+- PR: `jobctl validate` (スキーマ検証) と `jobctl diff --env dev|stg|prd` を実行し、差分を PR にコメントする。
+- main へのマージ: dev に自動で apply する。stg / prd は GitHub Environments の承認を経て apply する。
+- apply はサーバー側 (`config-apply` Lambda) で 1 トランザクションで処理する: 差分計算 → 検証 (ARN の存在とタグ、DAG の検証、宛先シークレットの存在) → DB 更新 → Scheduler 反映。`config_revisions` に git SHA と差分を記録する。
+- 設定ファイルから消えたリソースは削除扱い (Scheduler も削除、DB は論理削除)。
+
+### コンソール / API からの操作
+
+- 永続的な変更 (定義、スケジュール、有効/無効) は一切できない。変更は PR で行う。
+- 許可する操作:
+  - ジョブ / パイプラインの手動実行。`manualRun.overridable` に列挙したフィールドだけ、その実行限りで上書きできる。上書き内容は `executions.override` に記録するが、定義には保存しない。
+  - 実行中の execution / pipeline run の停止。停止は定義の変更ではなく実行への操作なので許可する (`operator` ロール / `execute` scope)。
+- スケジュールの一時停止は、緊急時も含めて PR で `enabled: false` にして行う。
+
+## 5. API (v1)
+
+```
+GET    /api/v1/me
+GET    /api/v1/jobs                          GET /api/v1/jobs/{name}
+GET    /api/v1/pipelines                     GET /api/v1/pipelines/{name}
+GET    /api/v1/schedules?targetType=&target=
+POST   /api/v1/jobs/{name}/runs              (手動実行。override 付き。Idempotency-Key ヘッダ対応)
+POST   /api/v1/pipelines/{name}/runs         (手動実行。override 付き。Idempotency-Key ヘッダ対応)
+GET    /api/v1/executions?job=&status=&from=&to=&cursor=
+GET    /api/v1/executions/{id}
+POST   /api/v1/executions/{id}:stop
+GET    /api/v1/executions/{id}/logs?nextToken=
+GET    /api/v1/pipeline-runs?pipeline=&status=&cursor=
+GET    /api/v1/pipeline-runs/{id}            (ノードごとの状態を含む)
+POST   /api/v1/pipeline-runs/{id}:stop
+GET    /api/v1/config/revisions
+```
+
+- `@hono/zod-openapi` でスキーマを定義し、OpenAPI を生成する。SPA からは Hono RPC クライアント (`hc`) で型安全に呼ぶ。
+- Hono の `hono/aws-lambda` アダプタで ALB イベントを処理する。
+
+## 6. リポジトリ構成
+
+```
+apps/
+  web/              React + Vite + TanStack Query/Router
+  api/              Hono (ALB → Lambda)
+  workers/          config-apply, migrate, sfn-prepare, sfn-finalize, orchestrator, notifier, reconciler
+  jobctl/           設定ファイルの validate / diff / apply CLI
+packages/
+  core/             ドメインロジック, Drizzle スキーマ, 設定スキーマ (zod), DAG 評価
+config/             ジョブ / パイプライン / 通知先の定義
+infra/
+  modules/          network, auth, database, api, frontend, scheduler, runner, observability
+  envs/{dev,stg,prd}/   アカウントごとの root module (S3 backend + use_lockfile)
+  bootstrap/        tfstate バケット, GitHub Actions 用 OIDC ロール
+docs/
+```
+
+- pnpm workspaces。Lambda は esbuild でバンドルする。
+- Terraform は Lambda の zip を参照する。CI でビルドしてから `terraform apply` する。
+- CI からは各アカウントに OIDC で AssumeRole する。
+
+## 7. 未決事項
+
+1. 環境ごとの AWS アカウント ID、CloudFront のカスタムドメインとその ACM 証明書、社内 / VPN の egress IP
+2. Google Workspace の SAML アプリ作成 (Workspace 管理者の作業) と、ロールに対応させる Google グループ名
+
+## 8. マイルストーン
+
+1. **基盤**: bootstrap, network, Aurora, Cognito (SAML + M2M), API の骨組み (Hono + JWT 認証), フロントエンド配信 (S3 + CloudFront + WAF + VPC Origin), CI, マイグレーション
+2. **設定と同期**: 設定スキーマ、`jobctl` (validate / diff)、`config-apply`、Scheduler との同期、reconciler
+3. **ジョブの実行**: job-runner ステートマシン、手動実行 (override) と停止、実行の記録、同時実行制御 (allow / skip)、ログ取得
+4. **パイプライン**: DAG の検証、orchestrator、fan-out / fan-in、`triggerRule`
+5. **コンソール**: ジョブ / パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run の可視化、ログビューア
+6. **通知と運用**: Slack 通知、監査ログ、queue ポリシー、ダッシュボードとアラーム、long_running 通知、失敗したノードからの再実行

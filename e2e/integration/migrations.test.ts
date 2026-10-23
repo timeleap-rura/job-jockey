@@ -1,0 +1,114 @@
+// Applies the migrations exactly as bundled into the migrate Lambda to a real PostgreSQL with the
+// same major version as the Aurora cluster. The Lambda itself talks to the RDS Data API, which has
+// no local equivalent, so the driver differs (node-postgres) but the SQL and the journal are the
+// same files.
+import { join } from "node:path";
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bundles } from "../support/paths.ts";
+
+const migrationsFolder = join(bundles.migrate, "migrations");
+
+let container: StartedPostgreSqlContainer;
+let pool: pg.Pool;
+
+beforeAll(async () => {
+  container = await new PostgreSqlContainer("postgres:16-alpine").start();
+  pool = new pg.Pool({ connectionString: container.getConnectionUri() });
+});
+
+afterAll(async () => {
+  await pool?.end();
+  await container?.stop();
+});
+
+const query = async <T extends pg.QueryResultRow>(sql: string, params: unknown[] = []) =>
+  (await pool.query<T>(sql, params)).rows;
+
+const expectViolation = async (sql: string, params: unknown[], code: string) => {
+  await expect(pool.query(sql, params)).rejects.toMatchObject({ code });
+};
+
+describe("database migrations", () => {
+  it("apply cleanly to an empty database", async () => {
+    await migrate(drizzle(pool), { migrationsFolder });
+    const tables = await query<{ table_name: string }>(
+      "select table_name from information_schema.tables where table_schema = 'public' order by 1",
+    );
+    expect(tables.map((t) => t.table_name)).toEqual([
+      "audit_logs",
+      "config_revisions",
+      "executions",
+      "idempotency_keys",
+      "jobs",
+      "notification_destinations",
+      "pipeline_run_nodes",
+      "pipeline_runs",
+      "pipelines",
+      "schedules",
+    ]);
+  });
+
+  it("are idempotent", async () => {
+    await migrate(drizzle(pool), { migrationsFolder });
+    const [{ count }] = (await query<{ count: string }>(
+      "select count(*) from drizzle.__drizzle_migrations",
+    )) as [{ count: string }];
+    expect(Number(count)).toBe(1);
+  });
+
+  const insertJob = (name: string, deletedAt: Date | null = null) =>
+    query<{ id: string }>(
+      `insert into jobs (name, owner_team, runner, target, timeout_sec, concurrency, deleted_at)
+       values ($1, 'team', 'lambda', '{}', 60, '{}', $2) returning id`,
+      [name, deletedAt],
+    );
+
+  it("allow reusing the name of a soft-deleted job but not of an active one", async () => {
+    await insertJob("daily-report", new Date());
+    await insertJob("daily-report");
+    await expectViolation(
+      `insert into jobs (name, owner_team, runner, target, timeout_sec, concurrency)
+       values ('daily-report', 'team', 'lambda', '{}', 60, '{}')`,
+      [],
+      "23505", // unique_violation
+    );
+  });
+
+  it("reject unknown enum values", async () => {
+    await expectViolation(
+      `insert into jobs (name, owner_team, runner, target, timeout_sec, concurrency)
+       values ('x', 'team', 'k8s', '{}', 60, '{}')`,
+      [],
+      "22P02", // invalid_text_representation
+    );
+  });
+
+  it("keep executions linked to their job and pipeline run", async () => {
+    const [job] = (await insertJob("linked")) as [{ id: string }];
+    await expectViolation(
+      `insert into executions (job_id, trigger, triggered_by, status, pipeline_run_id)
+       values ($1, 'manual', 'alice', 'PENDING', gen_random_uuid())`,
+      [job.id],
+      "23503", // foreign_key_violation
+    );
+    const [execution] = (await query<{ status: string; created_at: Date }>(
+      `insert into executions (job_id, trigger, triggered_by, status)
+       values ($1, 'manual', 'alice', 'PENDING') returning status, created_at`,
+      [job.id],
+    )) as [{ status: string; created_at: Date }];
+    expect(execution.status).toBe("PENDING");
+    expect(execution.created_at).toBeInstanceOf(Date);
+  });
+
+  it("scope idempotency keys per principal", async () => {
+    const insert = `insert into idempotency_keys (principal, key, request_hash, response)
+                    values ($1, 'k1', 'h', '{}')`;
+    await query(insert, ["alice"]);
+    await query(insert, ["bob"]);
+    await expectViolation(insert, ["alice"], "23505");
+  });
+});
