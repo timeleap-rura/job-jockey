@@ -1,12 +1,12 @@
 // The job and execution routes against real SQL (PGlite) and in-memory AWS ports.
-import { type Db, schema } from "@job-scheduler/core/db";
-import type { ExecutionServiceDeps } from "@job-scheduler/core/executions";
+import { type Db, schema } from "@job-jockey/core/db";
+import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import {
   MemoryLogStore,
   MemoryResourceInspector,
   MemoryWorkflowEngine,
-} from "@job-scheduler/core/testing";
-import { createTestDb } from "@job-scheduler/core/testing/db";
+} from "@job-jockey/core/testing";
+import { createTestDb } from "@job-jockey/core/testing/db";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,7 @@ const claims = (extra: object) =>
 const tokens: Record<string, CognitoAccessTokenPayload> = {
   operator: claims({ username: "google_alice", roles: ["operator"] }),
   viewer: claims({ username: "google_bob", roles: ["viewer"] }),
-  m2m: claims({ client_id: "ci", scope: "job-scheduler/read job-scheduler/execute" }),
+  m2m: claims({ client_id: "ci", scope: "job-jockey/read job-jockey/execute" }),
 };
 
 let db: Db;

@@ -1,4 +1,4 @@
-import { isRole, type Role } from "@job-scheduler/core";
+import { isRole, type Role } from "@job-jockey/core";
 import type { PreTokenGenerationV2TriggerHandler } from "aws-lambda";
 
 // Maps Google Workspace group names (sent as the SAML group membership attribute and stored in

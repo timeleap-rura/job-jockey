@@ -1,11 +1,11 @@
-import type { ConfigServiceDeps } from "@job-scheduler/core/config";
+import type { ConfigServiceDeps } from "@job-jockey/core/config";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const planConfig = vi.fn();
 const applyConfig = vi.fn();
 const configServiceFromEnv = vi.fn();
-vi.mock("@job-scheduler/core/config", () => ({ planConfig, applyConfig }));
-vi.mock("@job-scheduler/core/aws", () => ({ configServiceFromEnv }));
+vi.mock("@job-jockey/core/config", () => ({ planConfig, applyConfig }));
+vi.mock("@job-jockey/core/aws", () => ({ configServiceFromEnv }));
 
 const deps = { env: "dev" } as ConfigServiceDeps;
 const files = { "envs/dev.yaml": "x" };

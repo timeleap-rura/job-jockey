@@ -43,7 +43,7 @@ beforeEach(async () => {
       .add(functionArn("ingest"), managed)
       .add(functionArn("report"), managed)
       .add(functionArn("extra"), managed),
-    secrets: new MemorySecretStore().add("job-scheduler/slack/alerts"),
+    secrets: new MemorySecretStore().add("job-jockey/slack/alerts"),
     env: "dev",
     accountId: ACCOUNT,
     region: REGION,
@@ -87,7 +87,7 @@ describe("planConfig", () => {
     const unchecked = await planConfig(deps, baseFiles());
     expect(unchecked).toMatchObject({ ok: false, plan: null });
     expect(unchecked.errors).toEqual([
-      expect.objectContaining({ message: 'secret "job-scheduler/slack/alerts" does not exist' }),
+      expect.objectContaining({ message: 'secret "job-jockey/slack/alerts" does not exist' }),
     ]);
   });
 
@@ -135,7 +135,7 @@ describe("applyConfig", () => {
       { id: "report", job: "report", dependsOn: ["ingest"], triggerRule: "all_success", input: {} },
     ]);
     expect(await deps.db.select().from(notificationDestinations)).toMatchObject([
-      { name: "alerts", type: "slack_webhook", secretName: "job-scheduler/slack/alerts" },
+      { name: "alerts", type: "slack_webhook", secretName: "job-jockey/slack/alerts" },
     ]);
 
     const scheduleRows = await deps.db.select().from(schedules);

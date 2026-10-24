@@ -31,7 +31,7 @@ override_data {
 }
 
 variables {
-  name                = "job-scheduler-test"
+  name                = "job-jockey-test"
   notifier_source_dir = "dist/notifier"
   console_url         = "https://jobs.example.com"
 }
@@ -63,7 +63,7 @@ run "notifier_reads_only_webhook_secrets" {
 
   assert {
     condition = [for s in jsondecode(output.notifier_policy_jsons[0]).Statement : s.Resource if s.Action == "secretsmanager:GetSecretValue"] == [
-      "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:job-scheduler/*",
+      "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:job-jockey/*",
     ]
     error_message = "The notifier may only read the secrets config apply accepts."
   }

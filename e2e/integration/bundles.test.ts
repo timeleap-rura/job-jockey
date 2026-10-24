@@ -23,7 +23,7 @@ beforeAll(() => {
   process.env.ROLE_GROUP_MAPPING = JSON.stringify({ operator: ["job-operators"] });
   process.env.DB_CLUSTER_ARN = "arn:aws:rds:ap-northeast-1:000000000000:cluster:e2e";
   process.env.DB_SECRET_ARN = "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:e2e";
-  process.env.DB_NAME = "job_scheduler";
+  process.env.DB_NAME = "job_jockey";
 });
 
 const albEvent = (path: string, headers: Record<string, string> = {}) => ({

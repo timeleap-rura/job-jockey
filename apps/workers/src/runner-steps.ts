@@ -1,7 +1,7 @@
 // The Lambda steps of the job-runner state machine (infra/modules/runner): Prepare, and the step
 // after each attempt of the job (docs/design.md §2.3). Step Functions passes the state as is.
-import { createDb, type Db, dbConfigFromEnv } from "@job-scheduler/core/db";
-import { finishAttempt, prepareRun, type RunState } from "@job-scheduler/core/executions";
+import { createDb, type Db, dbConfigFromEnv } from "@job-jockey/core/db";
+import { finishAttempt, prepareRun, type RunState } from "@job-jockey/core/executions";
 import { z } from "zod";
 
 const eventSchema = z.discriminatedUnion("step", [

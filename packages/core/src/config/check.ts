@@ -4,7 +4,7 @@
 import type { ResourceInspector, SecretStore } from "../ports/index.ts";
 import type { ConfigError, DesiredState } from "./model.ts";
 
-export const MANAGED_TAG = "job-scheduler:managed";
+export const MANAGED_TAG = "job-jockey:managed";
 
 export type CheckDeps = {
   inspector: ResourceInspector;

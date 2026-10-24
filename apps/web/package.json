@@ -1,5 +1,5 @@
 {
-  "name": "@job-scheduler/web",
+  "name": "@job-jockey/web",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,7 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@job-scheduler/api": "workspace:*",
+    "@job-jockey/api": "workspace:*",
     "@tanstack/react-query": "^5.104.5",
     "@tanstack/react-router": "^1.170.46",
     "hono": "^4.13.13",

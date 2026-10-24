@@ -5,10 +5,10 @@ const advanceAfterExecution = vi.fn();
 const executionServiceFromEnv = vi.fn();
 const notificationDepsFromEnv = vi.fn();
 const queueFinishedNotifications = vi.fn();
-vi.mock("@job-scheduler/core/executions", () => ({ recordWorkflowOutcome }));
-vi.mock("@job-scheduler/core/pipelines", () => ({ advanceAfterExecution }));
-vi.mock("@job-scheduler/core/aws", () => ({ executionServiceFromEnv, notificationDepsFromEnv }));
-vi.mock("@job-scheduler/core/notifications", () => ({ queueFinishedNotifications }));
+vi.mock("@job-jockey/core/executions", () => ({ recordWorkflowOutcome }));
+vi.mock("@job-jockey/core/pipelines", () => ({ advanceAfterExecution }));
+vi.mock("@job-jockey/core/aws", () => ({ executionServiceFromEnv, notificationDepsFromEnv }));
+vi.mock("@job-jockey/core/notifications", () => ({ queueFinishedNotifications }));
 
 const db = { db: true };
 const deps = { db, engine: true };

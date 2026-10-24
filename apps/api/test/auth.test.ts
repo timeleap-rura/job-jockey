@@ -10,7 +10,7 @@ describe("principalFromClaims", () => {
   it("treats tokens without username as machine clients and keeps only our scopes", () => {
     expect(
       principalFromClaims(
-        claims({ scope: "job-scheduler/read other-api/execute job-scheduler/unknown openid" }),
+        claims({ scope: "job-jockey/read other-api/execute job-jockey/unknown openid" }),
       ),
     ).toEqual({ type: "client", id: "client-1", permissions: ["read"] });
   });

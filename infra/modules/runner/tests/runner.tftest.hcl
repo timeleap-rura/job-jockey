@@ -10,7 +10,7 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:events:ap-northeast-1:123456789012:rule/mock" }
   }
   mock_resource "aws_sfn_state_machine" {
-    defaults = { arn = "arn:aws:states:ap-northeast-1:123456789012:stateMachine:job-scheduler-test-job-runner" }
+    defaults = { arn = "arn:aws:states:ap-northeast-1:123456789012:stateMachine:job-jockey-test-job-runner" }
   }
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{}" }
@@ -44,7 +44,7 @@ override_data {
 }
 
 variables {
-  name                        = "job-scheduler-test"
+  name                        = "job-jockey-test"
   runner_steps_source_dir     = "dist/runner-steps"
   orchestrator_source_dir     = "dist/orchestrator"
   pipeline_starter_source_dir = "dist/pipeline-starter"
@@ -76,18 +76,18 @@ run "state_machine_only_runs_managed_jobs" {
     condition = {
       for s in jsondecode(output.job_runner_policy_json).Statement : s.Sid => try(s.Condition, null) if can(s.Sid)
       } == {
-      InvokeLambdaJobs     = { StringEquals = { "aws:ResourceTag/job-scheduler:managed" = "true" } }
-      RunEcsJobs           = { StringEquals = { "aws:ResourceTag/job-scheduler:managed" = "true" } }
+      InvokeLambdaJobs     = { StringEquals = { "aws:ResourceTag/job-jockey:managed" = "true" } }
+      RunEcsJobs           = { StringEquals = { "aws:ResourceTag/job-jockey:managed" = "true" } }
       PassJobTaskRoles     = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
       NeverPassSystemRoles = null
     }
-    error_message = "Jobs must be tagged job-scheduler:managed=true, and roles may only be passed to ECS tasks."
+    error_message = "Jobs must be tagged job-jockey:managed=true, and roles may only be passed to ECS tasks."
   }
 
   assert {
     condition = [
       for s in jsondecode(output.job_runner_policy_json).Statement : s.Resource if try(s.Sid, "") == "NeverPassSystemRoles" && s.Effect == "Deny"
-    ] == ["arn:aws:iam::123456789012:role/job-scheduler/system/*"]
+    ] == ["arn:aws:iam::123456789012:role/job-jockey/system/*"]
     error_message = "Job tasks must never get this system's own roles."
   }
 }
@@ -141,7 +141,7 @@ run "api_policies_are_limited_to_this_state_machine" {
   assert {
     condition = [for s in jsondecode(output.execute_policy_json).Statement : [s.Action, s.Resource]] == [
       ["states:StartExecution", aws_sfn_state_machine.job_runner.arn],
-      [["states:StopExecution", "states:DescribeExecution"], "arn:aws:states:ap-northeast-1:123456789012:execution:job-scheduler-test-job-runner:*"],
+      [["states:StopExecution", "states:DescribeExecution"], "arn:aws:states:ap-northeast-1:123456789012:execution:job-jockey-test-job-runner:*"],
     ]
     error_message = "The API may only start, stop and describe job runner executions."
   }
@@ -159,7 +159,7 @@ run "pipeline_lambdas_can_only_start_job_runner_executions" {
   assert {
     condition = [for s in jsondecode(output.start_nodes_policy_json).Statement : [s.Action, s.Resource]] == [
       ["states:StartExecution", aws_sfn_state_machine.job_runner.arn],
-      ["states:DescribeExecution", "arn:aws:states:ap-northeast-1:123456789012:execution:job-scheduler-test-job-runner:*"],
+      ["states:DescribeExecution", "arn:aws:states:ap-northeast-1:123456789012:execution:job-jockey-test-job-runner:*"],
     ]
     error_message = "Pipeline nodes may only be started as job-runner executions."
   }
@@ -181,7 +181,7 @@ run "pipeline_lambdas_can_only_start_job_runner_executions" {
   }
 
   assert {
-    condition     = module.pipeline_starter.function_name == "job-scheduler-test-pipeline-starter"
+    condition     = module.pipeline_starter.function_name == "job-jockey-test-pipeline-starter"
     error_message = "The pipeline-starter must have the name the scheduler module targets."
   }
 }

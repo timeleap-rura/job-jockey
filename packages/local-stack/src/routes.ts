@@ -1,5 +1,5 @@
-import { createApp } from "@job-scheduler/api/app";
-import type { ExecutionServiceDeps } from "@job-scheduler/core/executions";
+import { createApp } from "@job-jockey/api/app";
+import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import { Hono } from "hono";
 import { type LocalUser, SPA_CLIENT_ID } from "./constants.ts";
 import type { MockIdp } from "./idp.ts";

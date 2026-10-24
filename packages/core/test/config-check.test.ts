@@ -24,7 +24,7 @@ const state = (jobs: DesiredJob[], secrets: string[] = []): DesiredState => ({
   destinations: secrets.map((s) => ({
     name: s,
     type: "slack_webhook",
-    secretName: `job-scheduler/slack/${s}`,
+    secretName: `job-jockey/slack/${s}`,
     channelLabel: null,
   })),
 });
@@ -41,7 +41,7 @@ test("passes when every target exists, is managed and every secret exists", asyn
     .add(functionArn("a"), managed)
     .add(taskDefinition, managed)
     .add(cluster);
-  const secrets = new MemorySecretStore().add("job-scheduler/slack/alerts");
+  const secrets = new MemorySecretStore().add("job-jockey/slack/alerts");
   expect(
     await checkResources(
       state([lambdaJob("a"), ecsJob("b")], ["alerts"]),
@@ -93,7 +93,7 @@ test("reports missing, unmanaged and foreign targets and missing secrets", async
     {
       file: "notifications/alerts.yaml",
       path: "spec.slack.webhookSecret",
-      message: 'secret "job-scheduler/slack/alerts" does not exist',
+      message: 'secret "job-jockey/slack/alerts" does not exist',
     },
   ]);
 });

@@ -32,7 +32,7 @@ override_data {
 }
 
 variables {
-  name           = "job-scheduler-test"
+  name           = "job-jockey-test"
   vpc_id         = "vpc-0123456789abcdef0"
   vpc_cidr_block = "10.40.0.0/16"
   subnet_ids     = ["subnet-a", "subnet-c"]

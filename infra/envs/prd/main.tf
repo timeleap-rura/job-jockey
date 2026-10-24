@@ -8,7 +8,7 @@ terraform {
 
   # bucket is passed with -backend-config (see .github/workflows/deploy.yml).
   backend "s3" {
-    key          = "job-scheduler/terraform.tfstate"
+    key          = "job-jockey/terraform.tfstate"
     region       = "ap-northeast-1"
     use_lockfile = true
   }
@@ -78,7 +78,7 @@ variable "alarm_emails" {
 }
 
 locals {
-  default_tags = { Project = "job-scheduler", Env = var.env, ManagedBy = "terraform" }
+  default_tags = { Project = "job-jockey", Env = var.env, ManagedBy = "terraform" }
 }
 
 provider "aws" {

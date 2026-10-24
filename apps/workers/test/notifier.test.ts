@@ -2,11 +2,11 @@ import type { SQSEvent } from "aws-lambda";
 import { beforeEach, expect, test, vi } from "vitest";
 
 const secretStoreFromEnv = vi.fn();
-vi.mock("@job-scheduler/core/aws", () => ({ secretStoreFromEnv }));
+vi.mock("@job-jockey/core/aws", () => ({ secretStoreFromEnv }));
 
 const message = (destination: string) => ({
   destination,
-  secretName: `job-scheduler/slack/${destination}`,
+  secretName: `job-jockey/slack/${destination}`,
   event: "failure",
   subject: { type: "execution", id: "e1", name: "ingest" },
   slack: { text: `to ${destination}` },

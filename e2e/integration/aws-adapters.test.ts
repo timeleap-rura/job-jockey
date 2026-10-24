@@ -28,9 +28,9 @@ import {
   AwsScheduleRegistry,
   AwsSecretStore,
   AwsWorkflowEngine,
-} from "@job-scheduler/core/aws";
-import { canonicalJson } from "@job-scheduler/core/config";
-import type { ScheduleSpec } from "@job-scheduler/core/ports";
+} from "@job-jockey/core/aws";
+import { canonicalJson } from "@job-jockey/core/config";
+import type { ScheduleSpec } from "@job-jockey/core/ports";
 import { strToU8, zipSync } from "fflate";
 import type { StartedTestContainer } from "testcontainers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -127,7 +127,7 @@ describe("AwsResourceInspector", () => {
         Code: {
           ZipFile: zipSync({ "index.mjs": strToU8("export const handler = async () => ({});") }),
         },
-        Tags: { "job-scheduler:managed": "true", team: "platform" },
+        Tags: { "job-jockey:managed": "true", team: "platform" },
       }),
     );
     const td = await ecs.send(
@@ -138,21 +138,21 @@ describe("AwsResourceInspector", () => {
         cpu: "256",
         memory: "512",
         containerDefinitions: [{ name: "main", image: "busybox", essential: true }],
-        tags: [{ key: "job-scheduler:managed", value: "true" }],
+        tags: [{ key: "job-jockey:managed", value: "true" }],
       }),
     );
     const cluster = await ecs.send(new CreateClusterCommand({ clusterName: "jobs" }));
 
     const inspector = new AwsResourceInspector(lambda, ecs);
     expect(await inspector.getTags(fn.FunctionArn as string)).toEqual({
-      "job-scheduler:managed": "true",
+      "job-jockey:managed": "true",
       team: "platform",
     });
     expect(
       await inspector.getTags(`arn:aws:lambda:${REGION}:${ACCOUNT_ID}:function:missing`),
     ).toBeNull();
     expect(await inspector.getTags(td.taskDefinition?.taskDefinitionArn as string)).toEqual({
-      "job-scheduler:managed": "true",
+      "job-jockey:managed": "true",
     });
     expect(
       await inspector.getTags(`arn:aws:ecs:${REGION}:${ACCOUNT_ID}:task-definition/missing:1`),
@@ -300,20 +300,20 @@ describe("AwsSecretStore", () => {
   it("tells whether a secret exists", async () => {
     const client = new SecretsManagerClient(config);
     await client.send(
-      new CreateSecretCommand({ Name: "job-scheduler/slack/alerts", SecretString: "x" }),
+      new CreateSecretCommand({ Name: "job-jockey/slack/alerts", SecretString: "x" }),
     );
     await client.send(
-      new CreateSecretCommand({ Name: "job-scheduler/slack/deleted", SecretString: "x" }),
+      new CreateSecretCommand({ Name: "job-jockey/slack/deleted", SecretString: "x" }),
     );
     await client.send(
-      new DeleteSecretCommand({ SecretId: "job-scheduler/slack/deleted", RecoveryWindowInDays: 7 }),
+      new DeleteSecretCommand({ SecretId: "job-jockey/slack/deleted", RecoveryWindowInDays: 7 }),
     );
     const store = new AwsSecretStore(client);
-    expect(await store.exists("job-scheduler/slack/alerts")).toBe(true);
-    expect(await store.exists("job-scheduler/slack/missing")).toBe(false);
-    expect(await store.exists("job-scheduler/slack/deleted")).toBe(false);
-    expect(await store.get("job-scheduler/slack/alerts")).toBe("x");
-    await expect(store.get("job-scheduler/slack/missing")).rejects.toThrow();
+    expect(await store.exists("job-jockey/slack/alerts")).toBe(true);
+    expect(await store.exists("job-jockey/slack/missing")).toBe(false);
+    expect(await store.exists("job-jockey/slack/deleted")).toBe(false);
+    expect(await store.get("job-jockey/slack/alerts")).toBe("x");
+    await expect(store.get("job-jockey/slack/missing")).rejects.toThrow();
   });
 });
 

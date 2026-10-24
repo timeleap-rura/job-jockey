@@ -10,7 +10,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
 };
 
 // OAuth scopes are "<resource server identifier>/<permission>".
-export const RESOURCE_SERVER_IDENTIFIER = "job-scheduler";
+export const RESOURCE_SERVER_IDENTIFIER = "job-jockey";
 export const scopeFor = (permission: Permission) => `${RESOURCE_SERVER_IDENTIFIER}/${permission}`;
 
 export const isRole = (v: string): v is Role => (ROLES as readonly string[]).includes(v);

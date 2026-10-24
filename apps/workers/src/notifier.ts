@@ -1,8 +1,8 @@
 // Posts queued notifications to Slack (docs/design.md §2.7): an SQS event source with partial batch
 // responses, so only the messages that failed are delivered again.
-import { secretStoreFromEnv } from "@job-scheduler/core/aws";
-import { deliverNotification, type NotificationMessage } from "@job-scheduler/core/notifications";
-import type { SecretStore } from "@job-scheduler/core/ports";
+import { secretStoreFromEnv } from "@job-jockey/core/aws";
+import { deliverNotification, type NotificationMessage } from "@job-jockey/core/notifications";
+import type { SecretStore } from "@job-jockey/core/ports";
 import type { SQSBatchResponse, SQSEvent } from "aws-lambda";
 
 // Webhook URLs rarely change; read each once per Lambda instance, for a while.

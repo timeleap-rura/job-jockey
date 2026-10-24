@@ -11,7 +11,7 @@ mock_provider "aws" {
 }
 
 variables {
-  name       = "job-scheduler-test"
+  name       = "job-jockey-test"
   vpc_id     = "vpc-0123456789abcdef0"
   subnet_ids = ["subnet-a", "subnet-c"]
 }

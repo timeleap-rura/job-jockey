@@ -1,5 +1,5 @@
 {
-  "name": "@job-scheduler/api",
+  "name": "@job-jockey/api",
   "private": true,
   "type": "module",
   "exports": {
@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
-    "@job-scheduler/core": "workspace:*",
+    "@job-jockey/core": "workspace:*",
     "aws-jwt-verify": "^5.2.1",
     "hono": "^4.13.13",
     "zod": "^4.6.7"

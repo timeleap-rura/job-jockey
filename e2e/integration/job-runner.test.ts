@@ -9,10 +9,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PutSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { DescribeExecutionCommand, SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
-import { createApp } from "@job-scheduler/api/app";
-import { executionServiceFromEnv } from "@job-scheduler/core/aws";
-import { createDb, type Db, schema } from "@job-scheduler/core/db";
-import { prepareRun } from "@job-scheduler/core/executions";
+import { createApp } from "@job-jockey/api/app";
+import { executionServiceFromEnv } from "@job-jockey/core/aws";
+import { createDb, type Db, schema } from "@job-jockey/core/db";
+import { prepareRun } from "@job-jockey/core/executions";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -39,7 +39,7 @@ type Execution = {
 };
 
 const ACCOUNT = "000000000000";
-const job = (name: string, spec: string) => `apiVersion: job-scheduler/v1
+const job = (name: string, spec: string) => `apiVersion: job-jockey/v1
 kind: Job
 metadata:
   name: ${name}
@@ -54,7 +54,7 @@ spec:
 ${spec}`;
 
 const files = {
-  "envs/local.yaml": `apiVersion: job-scheduler/v1
+  "envs/local.yaml": `apiVersion: job-jockey/v1
 kind: Environment
 metadata:
   name: local
@@ -80,13 +80,13 @@ spec:
       longRunningAfterSeconds: 600`,
   ),
   // The secret is created by infra/envs/local; its value is pointed at this suite's receiver.
-  "notifications/e2e-alerts.yaml": `apiVersion: job-scheduler/v1
+  "notifications/e2e-alerts.yaml": `apiVersion: job-jockey/v1
 kind: NotificationDestination
 metadata:
   name: e2e-alerts
 spec:
   slack:
-    webhookSecret: job-scheduler/slack/local-alerts`,
+    webhookSecret: job-jockey/slack/local-alerts`,
 };
 
 let environment: LocalEnvironment;
@@ -389,7 +389,7 @@ describe("notifications", () => {
     const { port } = server.address() as AddressInfo;
     await new SecretsManagerClient(clientConfig(environment.endpoint)).send(
       new PutSecretValueCommand({
-        SecretId: "job-scheduler/slack/local-alerts",
+        SecretId: "job-jockey/slack/local-alerts",
         SecretString: `http://host.docker.internal:${port}/`,
       }),
     );

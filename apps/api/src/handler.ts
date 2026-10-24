@@ -1,5 +1,5 @@
-import { executionServiceFromEnv } from "@job-scheduler/core/aws";
-import type { ExecutionServiceDeps } from "@job-scheduler/core/executions";
+import { executionServiceFromEnv } from "@job-jockey/core/aws";
+import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { handle } from "hono/aws-lambda";
 import { createApp } from "./app.ts";

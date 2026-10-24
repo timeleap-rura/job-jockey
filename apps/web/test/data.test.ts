@@ -1,4 +1,4 @@
-import { createClient } from "@job-scheduler/api/client";
+import { createClient } from "@job-jockey/api/client";
 import { describe, expect, it, vi } from "vitest";
 import type { Api } from "../src/api.ts";
 import { createConsoleApi } from "../src/data.ts";

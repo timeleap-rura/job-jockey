@@ -4,8 +4,8 @@ const prepareRun = vi.fn();
 const finishAttempt = vi.fn();
 const createDb = vi.fn();
 const dbConfigFromEnv = vi.fn();
-vi.mock("@job-scheduler/core/executions", () => ({ prepareRun, finishAttempt }));
-vi.mock("@job-scheduler/core/db", () => ({ createDb, dbConfigFromEnv }));
+vi.mock("@job-jockey/core/executions", () => ({ prepareRun, finishAttempt }));
+vi.mock("@job-jockey/core/db", () => ({ createDb, dbConfigFromEnv }));
 
 const db = { db: true };
 const executionId = "8d6e6c3e-6f4b-4a4e-9a4c-2b3f0c1d2e3f";

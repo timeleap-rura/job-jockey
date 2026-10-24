@@ -1,17 +1,17 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ConfigResult } from "@job-scheduler/core/config";
+import type { ConfigResult } from "@job-jockey/core/config";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { readConfigDir } from "../src/files.ts";
 import { render, run, type TransportFactory, USAGE } from "../src/main.ts";
 
-const ENV = (name: string) => `apiVersion: job-scheduler/v1
+const ENV = (name: string) => `apiVersion: job-jockey/v1
 kind: Environment
 metadata:
   name: ${name}
 `;
-const JOB = `apiVersion: job-scheduler/v1
+const JOB = `apiVersion: job-jockey/v1
 kind: Job
 metadata:
   name: hello
@@ -112,7 +112,7 @@ describe("diff", () => {
     expect(await jobctl("diff", "--env", "dev")).toBe(0);
     expect(createTransport).toHaveBeenCalledWith({
       local: false,
-      functionName: "job-scheduler-dev-config-plan",
+      functionName: "job-jockey-dev-config-plan",
       env: { HOME: "/home/me", ENV_NAME: "dev" },
     });
     expect(transport.plan).toHaveBeenCalledWith({
@@ -172,7 +172,7 @@ describe("apply", () => {
     );
     expect(out).toContain("Applied as revision rev-1.");
     expect(createTransport).toHaveBeenCalledWith(
-      expect.objectContaining({ functionName: "job-scheduler-prd-config-apply" }),
+      expect.objectContaining({ functionName: "job-jockey-prd-config-apply" }),
     );
     expect(transport.apply).toHaveBeenCalledWith(expect.any(Object), {
       gitSha: "abc",

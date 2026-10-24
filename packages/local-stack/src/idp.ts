@@ -2,7 +2,7 @@
 // the "current user", which can be switched at runtime (see routes.ts: PUT /__dev/user).
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { AccessTokenVerifier } from "@job-scheduler/api/app";
+import type { AccessTokenVerifier } from "@job-jockey/api/app";
 import { JwtVerifier } from "aws-jwt-verify";
 import type { Jwk } from "aws-jwt-verify/jwk";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";

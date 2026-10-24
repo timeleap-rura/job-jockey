@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import type { ConfigFiles } from "@job-scheduler/core/config";
+import type { ConfigFiles } from "@job-jockey/core/config";
 
 // Reads every YAML file under the config directory, keyed by its path relative to it with "/"
 // separators. Other files (READMEs, etc.) are not sent to the server.

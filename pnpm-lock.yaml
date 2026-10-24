@@ -190,7 +190,7 @@ importers:
       '@hono/zod-openapi':
         specifier: ^1.6.3
         version: 1.6.3(hono@4.13.13)(zod@4.6.7)
-      '@job-scheduler/core':
+      '@job-jockey/core':
         specifier: workspace:*
         version: link:../../packages/core
       aws-jwt-verify:
@@ -215,13 +215,13 @@ importers:
       '@aws-sdk/client-lambda':
         specifier: ^3.1156.0
         version: 3.1156.0
-      '@job-scheduler/core':
+      '@job-jockey/core':
         specifier: workspace:*
         version: link:../../packages/core
 
   apps/web:
     dependencies:
-      '@job-scheduler/api':
+      '@job-jockey/api':
         specifier: workspace:*
         version: link:../api
       '@tanstack/react-query':
@@ -267,7 +267,7 @@ importers:
 
   apps/workers:
     dependencies:
-      '@job-scheduler/core':
+      '@job-jockey/core':
         specifier: workspace:*
         version: link:../../packages/core
       drizzle-orm:
@@ -307,13 +307,13 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.5
         version: 2.1.5(hono@4.13.13)
-      '@job-scheduler/api':
+      '@job-jockey/api':
         specifier: workspace:*
         version: link:../apps/api
-      '@job-scheduler/core':
+      '@job-jockey/core':
         specifier: workspace:*
         version: link:../packages/core
-      '@job-scheduler/local-stack':
+      '@job-jockey/local-stack':
         specifier: workspace:*
         version: link:../packages/local-stack
       '@playwright/test':
@@ -398,13 +398,13 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.5
         version: 2.1.5(hono@4.13.13)
-      '@job-scheduler/api':
+      '@job-jockey/api':
         specifier: workspace:*
         version: link:../../apps/api
-      '@job-scheduler/core':
+      '@job-jockey/core':
         specifier: workspace:*
         version: link:../core
-      '@job-scheduler/jobctl':
+      '@job-jockey/jobctl':
         specifier: workspace:*
         version: link:../../apps/jobctl
       aws-jwt-verify:

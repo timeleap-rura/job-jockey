@@ -8,7 +8,7 @@ mock_provider "aws" {
 }
 
 variables {
-  name                     = "job-scheduler-test"
+  name                     = "job-jockey-test"
   function_names           = { api = "fn-api", orchestrator = "fn-orchestrator", notifier = "fn-notifier" }
   reconciler_function_name = "fn-reconciler"
   dead_letter_queues       = { notifications = "q-notifications-dlq", scheduler = "q-scheduler-dlq" }

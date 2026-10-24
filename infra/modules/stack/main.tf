@@ -70,7 +70,7 @@ variable "alarm_emails" {
 }
 
 locals {
-  name      = "job-scheduler-${var.env}"
+  name      = "job-jockey-${var.env}"
   repo_root = "${path.module}/../../.."
 }
 

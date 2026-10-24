@@ -22,7 +22,7 @@ export const App = ({
   if (me.error) {
     return (
       <main className="content">
-        <h1>Job Scheduler</h1>
+        <h1>Job Jockey</h1>
         <ErrorMessage error={me.error} />
         <button type="button" onClick={onLogout}>
           Logout

@@ -2,12 +2,12 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 const startScheduledRun = vi.fn();
 const executionServiceFromEnv = vi.fn();
-vi.mock("@job-scheduler/core/pipelines", async (original) => ({
-  starterInputSchema: (await original<typeof import("@job-scheduler/core/pipelines")>())
+vi.mock("@job-jockey/core/pipelines", async (original) => ({
+  starterInputSchema: (await original<typeof import("@job-jockey/core/pipelines")>())
     .starterInputSchema,
   startScheduledRun,
 }));
-vi.mock("@job-scheduler/core/aws", () => ({ executionServiceFromEnv }));
+vi.mock("@job-jockey/core/aws", () => ({ executionServiceFromEnv }));
 
 const deps = { db: true, engine: true };
 

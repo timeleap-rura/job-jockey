@@ -8,7 +8,7 @@ import {
   loadConfig,
   renderErrors,
   renderPlan,
-} from "@job-scheduler/core/config";
+} from "@job-jockey/core/config";
 import { readConfigDir } from "./files.ts";
 import { LambdaTransport, LocalTransport, type Transport } from "./transport.ts";
 
@@ -22,8 +22,8 @@ export const USAGE = `Usage:
 
 Options:
   --config-dir <dir>   Config directory (default: ./config)
-  --function <name>    Lambda to invoke (default: job-scheduler-<env>-config-plan for diff,
-                       job-scheduler-<env>-config-apply for apply)
+  --function <name>    Lambda to invoke (default: job-jockey-<env>-config-plan for diff,
+                       job-jockey-<env>-config-apply for apply)
   --local              Run in-process against DATABASE_URL and AWS_ENDPOINT_URL instead of the
                        Lambda (local development; see pnpm dev:apply)
 `;
@@ -133,7 +133,7 @@ async function dispatch(
   if (values.local && values.function)
     throw new UsageError("--local and --function cannot be combined");
   const functionName =
-    values.function ?? `job-scheduler-${env}-config-${command === "diff" ? "plan" : "apply"}`;
+    values.function ?? `job-jockey-${env}-config-${command === "diff" ? "plan" : "apply"}`;
   const transport = createTransport({
     local: values.local,
     functionName,

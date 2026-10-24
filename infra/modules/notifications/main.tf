@@ -69,7 +69,7 @@ module "notifier" {
         # Webhook URLs; config apply only accepts secret names under this prefix.
         Effect   = "Allow"
         Action   = "secretsmanager:GetSecretValue"
-        Resource = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:job-scheduler/*"
+        Resource = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:job-jockey/*"
       },
     ]
   })]

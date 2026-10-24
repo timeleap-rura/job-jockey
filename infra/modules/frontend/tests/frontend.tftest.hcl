@@ -15,7 +15,7 @@ mock_provider "aws" {
 }
 
 variables {
-  name             = "job-scheduler-test"
+  name             = "job-jockey-test"
   api_alb_arn      = "arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:loadbalancer/app/api/0123"
   api_alb_dns_name = "internal-api.ap-northeast-1.elb.amazonaws.com"
   allowed_cidrs    = ["192.0.2.10/32", "198.51.100.0/24"]

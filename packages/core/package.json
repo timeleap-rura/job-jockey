@@ -1,5 +1,5 @@
 {
-  "name": "@job-scheduler/core",
+  "name": "@job-jockey/core",
   "private": true,
   "type": "module",
   "exports": {

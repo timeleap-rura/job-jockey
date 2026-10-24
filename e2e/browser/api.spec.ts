@@ -17,9 +17,7 @@ test.describe("API through the console origin", () => {
 
   test("the OpenAPI document is public", async ({ request }) => {
     const res = await request.get("/api/v1/openapi.json");
-    expect(((await res.json()) as { info: { title: string } }).info.title).toBe(
-      "Job Scheduler API",
-    );
+    expect(((await res.json()) as { info: { title: string } }).info.title).toBe("Job Jockey API");
   });
 
   test("rejects requests without a valid token", async ({ request }) => {
@@ -29,7 +27,7 @@ test.describe("API through the console origin", () => {
   });
 
   test("authorizes M2M clients by scope", async ({ request }) => {
-    const token = await clientCredentialsToken(request, "job-scheduler/read job-scheduler/execute");
+    const token = await clientCredentialsToken(request, "job-jockey/read job-jockey/execute");
     const res = await request.get("/api/v1/me", { headers: { authorization: `Bearer ${token}` } });
     expect(await res.json()).toEqual({
       type: "client",
@@ -39,7 +37,7 @@ test.describe("API through the console origin", () => {
   });
 
   test("forbids M2M clients without the required scope", async ({ request }) => {
-    const token = await clientCredentialsToken(request, "job-scheduler/execute");
+    const token = await clientCredentialsToken(request, "job-jockey/execute");
     const res = await request.get("/api/v1/me", { headers: { authorization: `Bearer ${token}` } });
     expect(res.status()).toBe(403);
   });
@@ -51,14 +49,14 @@ test.describe("jobs", () => {
   const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 
   test("lists the jobs applied from the config", async ({ request }) => {
-    const token = await clientCredentialsToken(request, "job-scheduler/read");
+    const token = await clientCredentialsToken(request, "job-jockey/read");
     const res = await request.get("/api/v1/jobs", { headers: auth(token) });
     const { items } = (await res.json()) as { items: { name: string }[] };
     expect(items.map((j) => j.name)).toEqual(expect.arrayContaining(["extract", "load"]));
   });
 
   test("runs a job manually and shows its result and logs", async ({ request }) => {
-    const token = await clientCredentialsToken(request, "job-scheduler/read job-scheduler/execute");
+    const token = await clientCredentialsToken(request, "job-jockey/read job-jockey/execute");
     const res = await request.post("/api/v1/jobs/extract/runs", {
       headers: { ...auth(token), "idempotency-key": crypto.randomUUID() },
       data: { input: { from: "e2e" } },
@@ -96,7 +94,7 @@ test.describe("jobs", () => {
   });
 
   test("stops a running job", async ({ request }) => {
-    const token = await clientCredentialsToken(request, "job-scheduler/read job-scheduler/execute");
+    const token = await clientCredentialsToken(request, "job-jockey/read job-jockey/execute");
     const res = await request.post("/api/v1/jobs/extract/runs", {
       headers: auth(token),
       data: { input: { sleepSeconds: 60 } },
@@ -115,7 +113,7 @@ test.describe("jobs", () => {
   });
 
   test("forbids running jobs without the execute scope", async ({ request }) => {
-    const token = await clientCredentialsToken(request, "job-scheduler/read");
+    const token = await clientCredentialsToken(request, "job-jockey/read");
     const res = await request.post("/api/v1/jobs/extract/runs", { headers: auth(token), data: {} });
     expect(res.status()).toBe(403);
   });
@@ -126,7 +124,7 @@ test.describe("pipelines", () => {
   const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 
   test("runs a pipeline manually and shows each node", async ({ request }) => {
-    const token = await clientCredentialsToken(request, "job-scheduler/read job-scheduler/execute");
+    const token = await clientCredentialsToken(request, "job-jockey/read job-jockey/execute");
     const listed = (await (
       await request.get("/api/v1/pipelines", { headers: auth(token) })
     ).json()) as { items: { name: string }[] };
@@ -151,7 +149,7 @@ test.describe("pipelines", () => {
   });
 
   test("forbids running pipelines without the execute scope", async ({ request }) => {
-    const token = await clientCredentialsToken(request, "job-scheduler/read");
+    const token = await clientCredentialsToken(request, "job-jockey/read");
     const res = await request.post("/api/v1/pipelines/sample-etl/runs", {
       headers: auth(token),
       data: {},

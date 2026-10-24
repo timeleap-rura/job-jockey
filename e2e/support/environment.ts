@@ -3,9 +3,9 @@
 // inside MiniStack reach the database. Needs the Lambda bundles (`pnpm build`).
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { configServiceFromEnv } from "@job-scheduler/core/aws";
-import { applyConfig } from "@job-scheduler/core/config";
-import { runMigrations } from "@job-scheduler/core/db";
+import { configServiceFromEnv } from "@job-jockey/core/aws";
+import { applyConfig } from "@job-jockey/core/config";
+import { runMigrations } from "@job-jockey/core/db";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { Network } from "testcontainers";
 import { applyLocalInfra, awsEnv, startMiniStack } from "./ministack.ts";
@@ -19,7 +19,7 @@ export type LocalEnvironment = {
   stop(): Promise<void>;
 };
 
-const DB = { user: "job_scheduler", password: "job_scheduler", name: "job_scheduler" };
+const DB = { user: "job_jockey", password: "job_jockey", name: "job_jockey" };
 
 export async function startLocalEnvironment(): Promise<LocalEnvironment> {
   const network = await new Network().start();

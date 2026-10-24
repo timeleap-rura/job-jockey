@@ -15,7 +15,7 @@ import {
 
 const env = {
   DATABASE_URL: "postgres://u:p@localhost:5432/db",
-  SCHEDULE_GROUP: "job-scheduler",
+  SCHEDULE_GROUP: "job-jockey",
   ENV_NAME: "dev",
   AWS_ACCOUNT_ID: "123456789012",
   AWS_REGION: "ap-northeast-1",

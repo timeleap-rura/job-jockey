@@ -35,11 +35,11 @@ override_data {
 }
 
 variables {
-  name                    = "job-scheduler-test"
+  name                    = "job-jockey-test"
   env                     = "test"
   config_apply_source_dir = "dist/config-apply"
   reconciler_source_dir   = "dist/reconciler"
-  environment             = { DATABASE_URL = "postgres://test", SCHEDULE_GROUP = "job-scheduler-test" }
+  environment             = { DATABASE_URL = "postgres://test", SCHEDULE_GROUP = "job-jockey-test" }
   data_api_policy_json    = "{\"Statement\":\"data-api\"}"
   sync_policy_json        = "{\"Statement\":\"sync\"}"
   inspect_policy_json     = "{\"Statement\":\"inspect\"}"
@@ -80,7 +80,7 @@ run "config_apply_and_reconciler_can_sync" {
   assert {
     condition = alltrue([
       for f in [module.config_apply, module.config_plan, module.reconciler] :
-      f.environment.ENV_NAME == "test" && f.environment.DATABASE_URL == "postgres://test" && f.environment.SCHEDULE_GROUP == "job-scheduler-test"
+      f.environment.ENV_NAME == "test" && f.environment.DATABASE_URL == "postgres://test" && f.environment.SCHEDULE_GROUP == "job-jockey-test"
     ])
     error_message = "Every function must get the environment name and the given settings."
   }

@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { run } from "@job-scheduler/jobctl";
+import { run } from "@job-jockey/jobctl";
 import { localAwsEnv, repoRoot } from "./aws-env.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));

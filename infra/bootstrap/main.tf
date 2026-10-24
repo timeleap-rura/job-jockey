@@ -18,19 +18,19 @@ variable "aws_account_id" {
 
 variable "github_repository" {
   type    = string
-  default = "timeleap-rura/job-scheduler"
+  default = "timeleap-rura/job-jockey"
 }
 
 provider "aws" {
   region              = "ap-northeast-1"
   allowed_account_ids = [var.aws_account_id]
   default_tags {
-    tags = { Project = "job-scheduler", Env = var.env, ManagedBy = "terraform-bootstrap" }
+    tags = { Project = "job-jockey", Env = var.env, ManagedBy = "terraform-bootstrap" }
   }
 }
 
 resource "aws_s3_bucket" "tfstate" {
-  bucket = "job-scheduler-tfstate-${var.aws_account_id}"
+  bucket = "job-jockey-tfstate-${var.aws_account_id}"
   lifecycle {
     prevent_destroy = true
   }
@@ -88,7 +88,7 @@ data "aws_iam_policy_document" "deploy_assume" {
 }
 
 resource "aws_iam_role" "deploy" {
-  name               = "job-scheduler-deploy"
+  name               = "job-jockey-deploy"
   assume_role_policy = data.aws_iam_policy_document.deploy_assume.json
 }
 
@@ -122,7 +122,7 @@ data "aws_iam_policy_document" "config_plan_assume" {
 }
 
 resource "aws_iam_role" "config_plan" {
-  name               = "job-scheduler-config-plan"
+  name               = "job-jockey-config-plan"
   assume_role_policy = data.aws_iam_policy_document.config_plan_assume.json
 }
 
@@ -134,7 +134,7 @@ resource "aws_iam_role_policy" "config_plan" {
     Statement = [{
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
-      Resource = "arn:aws:lambda:ap-northeast-1:${var.aws_account_id}:function:job-scheduler-${var.env}-config-plan"
+      Resource = "arn:aws:lambda:ap-northeast-1:${var.aws_account_id}:function:job-jockey-${var.env}-config-plan"
     }]
   })
 }

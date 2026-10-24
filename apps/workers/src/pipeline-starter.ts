@@ -1,13 +1,13 @@
 // Starts a scheduled pipeline run: EventBridge Scheduler invokes it with the pipeline and schedule
 // ids (config/sync.ts). Records the run and its nodes, and starts the nodes without upstream
 // (docs/design.md §2.5).
-import { executionServiceFromEnv } from "@job-scheduler/core/aws";
+import { executionServiceFromEnv } from "@job-jockey/core/aws";
 import {
   type PipelineDeps,
   type StartedRun,
   starterInputSchema,
   startScheduledRun,
-} from "@job-scheduler/core/pipelines";
+} from "@job-jockey/core/pipelines";
 import { z } from "zod";
 
 // Errors fail the invocation, and Lambda retries it (a repeated start finds the first run).

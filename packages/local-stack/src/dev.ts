@@ -4,9 +4,9 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { executionServiceFromEnv } from "@job-scheduler/core/aws";
-import { runMigrations } from "@job-scheduler/core/db";
-import type { ExecutionServiceDeps } from "@job-scheduler/core/executions";
+import { executionServiceFromEnv } from "@job-jockey/core/aws";
+import { runMigrations } from "@job-jockey/core/db";
+import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import { localAwsEnv } from "./aws-env.ts";
 import { LOCAL_API_PORT, LOCAL_IDP_PORT } from "./constants.ts";
 import { startMockIdp } from "./idp.ts";

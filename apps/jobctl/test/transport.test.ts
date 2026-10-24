@@ -4,8 +4,8 @@ import { describe, expect, test, vi } from "vitest";
 const planConfig = vi.fn(async () => ({ mode: "plan" }));
 const applyConfig = vi.fn(async () => ({ mode: "apply" }));
 const configServiceFromEnv = vi.fn(() => ({ env: "local" }));
-vi.mock("@job-scheduler/core/config", () => ({ planConfig, applyConfig }));
-vi.mock("@job-scheduler/core/aws", () => ({ configServiceFromEnv }));
+vi.mock("@job-jockey/core/config", () => ({ planConfig, applyConfig }));
+vi.mock("@job-jockey/core/aws", () => ({ configServiceFromEnv }));
 
 const { LambdaTransport, LocalTransport } = await import("../src/transport.ts");
 

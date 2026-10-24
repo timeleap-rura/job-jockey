@@ -4,7 +4,7 @@ import {
   permissionsForRoles,
   RESOURCE_SERVER_IDENTIFIER,
   type Role,
-} from "@job-scheduler/core";
+} from "@job-jockey/core";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";

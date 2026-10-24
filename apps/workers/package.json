@@ -1,5 +1,5 @@
 {
-  "name": "@job-scheduler/workers",
+  "name": "@job-jockey/workers",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,7 +16,7 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@job-scheduler/core": "workspace:*",
+    "@job-jockey/core": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"
   },

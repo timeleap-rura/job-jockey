@@ -57,7 +57,7 @@ locals {
   # Known before the state machine exists, so the Lambdas it calls can start it too.
   state_machine_arn = "arn:aws:states:${local.region}:${local.account_id}:stateMachine:${local.state_machine_name}"
   executions_arn    = "arn:aws:states:${local.region}:${local.account_id}:execution:${local.state_machine_name}:*"
-  managed_tag       = { "aws:ResourceTag/job-scheduler:managed" = "true" }
+  managed_tag       = { "aws:ResourceTag/job-jockey:managed" = "true" }
 
   # Starting pipeline nodes: each is a job-runner execution, checked for before it is started.
   start_nodes_policy_json = jsonencode({
@@ -100,7 +100,7 @@ module "pipeline_starter" {
 
 resource "aws_iam_role" "job_runner" {
   name = local.state_machine_name
-  path = "/job-scheduler/system/"
+  path = "/job-jockey/system/"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -112,8 +112,8 @@ resource "aws_iam_role" "job_runner" {
   })
 }
 
-# Jobs can only be Lambda functions and task definitions tagged job-scheduler:managed=true (the
-# same check config apply makes), and their tasks can only use roles under /job-scheduler/ that are
+# Jobs can only be Lambda functions and task definitions tagged job-jockey:managed=true (the
+# same check config apply makes), and their tasks can only use roles under /job-jockey/ that are
 # not this system's own roles.
 resource "aws_iam_role_policy" "job_runner" {
   name = "run-jobs"
@@ -151,14 +151,14 @@ resource "aws_iam_role_policy" "job_runner" {
         Sid       = "PassJobTaskRoles"
         Effect    = "Allow"
         Action    = "iam:PassRole"
-        Resource  = "arn:aws:iam::${local.account_id}:role/job-scheduler/*"
+        Resource  = "arn:aws:iam::${local.account_id}:role/job-jockey/*"
         Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
       },
       {
         Sid      = "NeverPassSystemRoles"
         Effect   = "Deny"
         Action   = "iam:PassRole"
-        Resource = "arn:aws:iam::${local.account_id}:role/job-scheduler/system/*"
+        Resource = "arn:aws:iam::${local.account_id}:role/job-jockey/system/*"
       },
     ]
   })

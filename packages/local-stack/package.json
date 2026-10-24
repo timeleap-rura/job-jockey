@@ -1,5 +1,5 @@
 {
-  "name": "@job-scheduler/local-stack",
+  "name": "@job-jockey/local-stack",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,9 +13,9 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",
-    "@job-scheduler/api": "workspace:*",
-    "@job-scheduler/core": "workspace:*",
-    "@job-scheduler/jobctl": "workspace:*",
+    "@job-jockey/api": "workspace:*",
+    "@job-jockey/core": "workspace:*",
+    "@job-jockey/jobctl": "workspace:*",
     "aws-jwt-verify": "^5.2.1",
     "hono": "^4.13.13",
     "oauth2-mock-server": "^9.3.0"

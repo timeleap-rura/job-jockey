@@ -16,6 +16,6 @@ describe("auth model", () => {
   });
 
   it("builds resource server scopes", () => {
-    expect(scopeFor("execute")).toBe("job-scheduler/execute");
+    expect(scopeFor("execute")).toBe("job-jockey/execute");
   });
 });

@@ -27,7 +27,7 @@ variable "slack_webhook_url" {
 variable "database_url" {
   description = "PostgreSQL as the Lambdas inside MiniStack reach it (the compose service name)."
   type        = string
-  default     = "postgres://job_scheduler:job_scheduler@postgres:5432/job_scheduler"
+  default     = "postgres://job_jockey:job_jockey@postgres:5432/job_jockey"
 }
 
 provider "aws" {
@@ -53,7 +53,7 @@ provider "aws" {
 }
 
 locals {
-  name      = "job-scheduler-local"
+  name      = "job-jockey-local"
   repo_root = "${path.module}/../../.."
 }
 
@@ -89,7 +89,7 @@ data "archive_file" "sample_job" {
 }
 
 resource "aws_iam_role" "sample_job" {
-  name = "job-scheduler-local-sample-job"
+  name = "job-jockey-local-sample-job"
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "lambda.amazonaws.com" } }]
@@ -104,11 +104,11 @@ resource "aws_lambda_function" "sample_job" {
   timeout          = 300
   filename         = data.archive_file.sample_job.output_path
   source_code_hash = data.archive_file.sample_job.output_base64sha256
-  tags             = { "job-scheduler:managed" = "true" }
+  tags             = { "job-jockey:managed" = "true" }
 }
 
 resource "aws_secretsmanager_secret" "local_alerts" {
-  name                    = "job-scheduler/slack/local-alerts"
+  name                    = "job-jockey/slack/local-alerts"
   recovery_window_in_days = 0
 }
 

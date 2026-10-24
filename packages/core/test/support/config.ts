@@ -11,13 +11,13 @@ const indent = (text: string, n: number) =>
     .map((l) => (l ? " ".repeat(n) + l : l))
     .join("\n");
 
-export const envFile = (env: string, spec = "") => `apiVersion: job-scheduler/v1
+export const envFile = (env: string, spec = "") => `apiVersion: job-jockey/v1
 kind: Environment
 metadata:
   name: ${env}
 ${spec ? `spec:\n${indent(spec, 2)}` : ""}`;
 
-export const jobFile = (name: string, spec = "") => `apiVersion: job-scheduler/v1
+export const jobFile = (name: string, spec = "") => `apiVersion: job-jockey/v1
 kind: Job
 metadata:
   name: ${name}
@@ -28,7 +28,7 @@ spec:
     functionArn: arn:aws:lambda:${REGION}:\${AWS_ACCOUNT_ID}:function:${name}
 ${indent(spec, 2)}`;
 
-export const pipelineFile = (name: string, spec: string) => `apiVersion: job-scheduler/v1
+export const pipelineFile = (name: string, spec: string) => `apiVersion: job-jockey/v1
 kind: Pipeline
 metadata:
   name: ${name}
@@ -36,13 +36,13 @@ metadata:
 spec:
 ${indent(spec, 2)}`;
 
-export const destinationFile = (name: string) => `apiVersion: job-scheduler/v1
+export const destinationFile = (name: string) => `apiVersion: job-jockey/v1
 kind: NotificationDestination
 metadata:
   name: ${name}
 spec:
   slack:
-    webhookSecret: job-scheduler/slack/${name}
+    webhookSecret: job-jockey/slack/${name}
     channelLabel: "#${name}"`;
 
 // A small but complete config: two jobs, a pipeline and a destination.

@@ -29,7 +29,7 @@ function Shell() {
     <>
       <header className="topbar">
         <Link to="/" className="brand">
-          Job Scheduler
+          Job Jockey
         </Link>
         <nav aria-label="main">
           <Link to="/jobs" activeProps={{ className: "active" }}>

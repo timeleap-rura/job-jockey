@@ -137,14 +137,14 @@ resource "aws_cognito_identity_provider" "google" {
 
 resource "aws_cognito_resource_server" "this" {
   user_pool_id = aws_cognito_user_pool.this.id
-  identifier   = "job-scheduler"
-  name         = "job-scheduler"
+  identifier   = "job-jockey"
+  name         = "job-jockey"
 
   dynamic "scope" {
     for_each = local.scopes
     content {
       scope_name        = scope.value
-      scope_description = "job-scheduler ${scope.value}"
+      scope_description = "job-jockey ${scope.value}"
     }
   }
 }

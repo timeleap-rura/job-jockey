@@ -28,7 +28,7 @@ mock_provider "aws" {
     defaults = { id = "ap-northeast-1_test", arn = "arn:aws:cognito-idp:ap-northeast-1:000000000000:userpool/ap-northeast-1_test" }
   }
   mock_resource "aws_cognito_resource_server" {
-    defaults = { identifier = "job-scheduler" }
+    defaults = { identifier = "job-jockey" }
   }
 }
 
@@ -41,8 +41,8 @@ override_data {
 }
 
 variables {
-  name                            = "job-scheduler-test"
-  domain_prefix                   = "job-scheduler-test"
+  name                            = "job-jockey-test"
+  domain_prefix                   = "job-jockey-test"
   app_origins                     = ["https://jobs.example.com"]
   role_group_mapping              = { operator = ["job-operators"], viewer = ["engineering"] }
   m2m_clients                     = { github-actions = ["read", "execute"], reporter = ["read"] }
@@ -122,8 +122,8 @@ run "m2m_clients_get_only_their_scopes" {
     condition = {
       for k, c in aws_cognito_user_pool_client.m2m : k => c.allowed_oauth_scopes
       } == {
-      github-actions = toset(["job-scheduler/read", "job-scheduler/execute"])
-      reporter       = toset(["job-scheduler/read"])
+      github-actions = toset(["job-jockey/read", "job-jockey/execute"])
+      reporter       = toset(["job-jockey/read"])
     }
     error_message = "M2M clients must get exactly their configured scopes."
   }

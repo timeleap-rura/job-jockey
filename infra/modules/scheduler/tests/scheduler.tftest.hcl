@@ -15,7 +15,7 @@ mock_provider "aws" {
 }
 
 variables {
-  name = "job-scheduler-test"
+  name = "job-jockey-test"
 }
 
 run "scheduler_role_only_starts_the_runners" {
@@ -33,8 +33,8 @@ run "scheduler_role_only_starts_the_runners" {
 
   assert {
     condition = [for s in jsondecode(aws_iam_role_policy.scheduler.policy).Statement : [s.Action, s.Resource]] == [
-      ["states:StartExecution", "arn:aws:states:ap-northeast-1:123456789012:stateMachine:job-scheduler-test-job-runner"],
-      ["lambda:InvokeFunction", "arn:aws:lambda:ap-northeast-1:123456789012:function:job-scheduler-test-pipeline-starter"],
+      ["states:StartExecution", "arn:aws:states:ap-northeast-1:123456789012:stateMachine:job-jockey-test-job-runner"],
+      ["lambda:InvokeFunction", "arn:aws:lambda:ap-northeast-1:123456789012:function:job-jockey-test-pipeline-starter"],
       ["sqs:SendMessage", aws_sqs_queue.dead_letter.arn],
     ]
     error_message = "The scheduler role must only start the job runner and the pipeline starter, and use the DLQ."
@@ -47,9 +47,9 @@ run "environment_describes_this_scheduler" {
   assert {
     condition = output.environment == {
       AWS_ACCOUNT_ID       = "123456789012"
-      SCHEDULE_GROUP       = "job-scheduler-test"
-      JOB_RUNNER_ARN       = "arn:aws:states:ap-northeast-1:123456789012:stateMachine:job-scheduler-test-job-runner"
-      PIPELINE_STARTER_ARN = "arn:aws:lambda:ap-northeast-1:123456789012:function:job-scheduler-test-pipeline-starter"
+      SCHEDULE_GROUP       = "job-jockey-test"
+      JOB_RUNNER_ARN       = "arn:aws:states:ap-northeast-1:123456789012:stateMachine:job-jockey-test-job-runner"
+      PIPELINE_STARTER_ARN = "arn:aws:lambda:ap-northeast-1:123456789012:function:job-jockey-test-pipeline-starter"
       SCHEDULER_ROLE_ARN   = aws_iam_role.scheduler.arn
       SCHEDULER_DLQ_ARN    = aws_sqs_queue.dead_letter.arn
     }
@@ -62,7 +62,7 @@ run "sync_policy_is_limited_to_this_group" {
 
   assert {
     condition = jsondecode(output.sync_policy_json).Statement[0].Resource == (
-      "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/job-scheduler-test/*"
+      "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/job-jockey-test/*"
     )
     error_message = "Schedule writes must be limited to this system's group."
   }
@@ -80,9 +80,9 @@ run "sync_policy_is_limited_to_this_group" {
   assert {
     condition = (
       jsondecode(output.inspect_policy_json).Statement[3].Resource ==
-      "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:job-scheduler/*"
+      "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:job-jockey/*"
     )
-    error_message = "Only the job-scheduler/ secrets may be described."
+    error_message = "Only the job-jockey/ secrets may be described."
   }
 
   assert {

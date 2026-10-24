@@ -3,18 +3,18 @@
 // (stops, timeouts and failures outside those steps, docs/design.md §2.3), and advances the
 // pipeline run of node executions: starts the downstream nodes that can run (§2.5), and queues the
 // notifications of what finished (§2.7).
-import { executionServiceFromEnv, notificationDepsFromEnv } from "@job-scheduler/core/aws";
-import { type RecordedOutcome, recordWorkflowOutcome } from "@job-scheduler/core/executions";
+import { executionServiceFromEnv, notificationDepsFromEnv } from "@job-jockey/core/aws";
+import { type RecordedOutcome, recordWorkflowOutcome } from "@job-jockey/core/executions";
 import {
   type NotificationDeps,
   queueFinishedNotifications,
   type SweepResult,
-} from "@job-scheduler/core/notifications";
+} from "@job-jockey/core/notifications";
 import {
   type AdvanceResult,
   advanceAfterExecution,
   type PipelineDeps,
-} from "@job-scheduler/core/pipelines";
+} from "@job-jockey/core/pipelines";
 import { z } from "zod";
 
 const eventSchema = z.object({

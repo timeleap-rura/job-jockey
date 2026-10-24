@@ -28,8 +28,8 @@ beforeEach(async () => {
   queue = new MemoryEventQueue();
   deps = { db, queue, consoleUrl: CONSOLE };
   await db.insert(notificationDestinations).values([
-    { name: "alerts", type: "slack_webhook", secretName: "job-scheduler/slack/alerts" },
-    { name: "team", type: "slack_webhook", secretName: "job-scheduler/slack/team" },
+    { name: "alerts", type: "slack_webhook", secretName: "job-jockey/slack/alerts" },
+    { name: "team", type: "slack_webhook", secretName: "job-jockey/slack/team" },
   ]);
 });
 afterEach(async () => {
@@ -60,7 +60,7 @@ describe("finished runs", () => {
     expect(sent().map((m) => m.destination)).toEqual(["alerts", "team"]);
     expect(sent()[0]).toEqual({
       destination: "alerts",
-      secretName: "job-scheduler/slack/alerts",
+      secretName: "job-jockey/slack/alerts",
       event: "failure",
       subject: { type: "execution", id: failed.id, name: "ingest" },
       slack: {
@@ -239,7 +239,7 @@ describe("long running", () => {
 describe("deliverNotification", () => {
   const message: NotificationMessage = {
     destination: "alerts",
-    secretName: "job-scheduler/slack/alerts",
+    secretName: "job-jockey/slack/alerts",
     event: "failure",
     subject: { type: "execution", id: "e1", name: "ingest" },
     slack: { text: "hello" },
@@ -252,7 +252,7 @@ describe("deliverNotification", () => {
       message,
     );
     expect(fetch).toHaveBeenCalledWith(
-      "https://hooks.example.com/job-scheduler/slack/alerts",
+      "https://hooks.example.com/job-jockey/slack/alerts",
       expect.objectContaining({
         method: "POST",
         headers: { "content-type": "application/json" },

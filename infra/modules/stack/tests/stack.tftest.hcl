@@ -47,7 +47,7 @@ mock_provider "aws" {
   }
   mock_resource "aws_rds_cluster" {
     defaults = {
-      arn                = "arn:aws:rds:ap-northeast-1:000000000000:cluster:job-scheduler-test"
+      arn                = "arn:aws:rds:ap-northeast-1:000000000000:cluster:job-jockey-test"
       master_user_secret = [{ secret_arn = "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:db" }]
     }
   }
@@ -58,13 +58,13 @@ mock_provider "aws" {
     defaults = { id = "ap-northeast-1_test", arn = "arn:aws:cognito-idp:ap-northeast-1:000000000000:userpool/ap-northeast-1_test" }
   }
   mock_resource "aws_cognito_user_pool_domain" {
-    defaults = { domain = "job-scheduler-test" }
+    defaults = { domain = "job-jockey-test" }
   }
   mock_resource "aws_cognito_resource_server" {
-    defaults = { identifier = "job-scheduler" }
+    defaults = { identifier = "job-jockey" }
   }
   mock_resource "aws_sfn_state_machine" {
-    defaults = { arn = "arn:aws:states:ap-northeast-1:000000000000:stateMachine:job-scheduler-test-job-runner" }
+    defaults = { arn = "arn:aws:states:ap-northeast-1:000000000000:stateMachine:job-jockey-test-job-runner" }
   }
 }
 
@@ -144,7 +144,7 @@ variables {
   env                   = "test"
   vpc_cidr_block        = "10.40.0.0/16"
   allowed_cidrs         = ["192.0.2.10/32"]
-  cognito_domain_prefix = "job-scheduler-test"
+  cognito_domain_prefix = "job-jockey-test"
   role_group_mapping    = { operator = ["job-operators"] }
   database = {
     min_capacity        = 0
@@ -165,7 +165,7 @@ run "console_config_points_at_this_stack" {
     condition = jsondecode(aws_s3_object.console_config.content) == {
       authority        = "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_test"
       clientId         = module.auth.spa_client_id
-      cognitoDomain    = "https://job-scheduler-test.auth.ap-northeast-1.amazoncognito.com"
+      cognitoDomain    = "https://job-jockey-test.auth.ap-northeast-1.amazoncognito.com"
       identityProvider = null
     }
     error_message = "config.json must describe this stack's user pool."
@@ -178,8 +178,8 @@ run "console_config_points_at_this_stack" {
 
   assert {
     condition = (
-      output.config_apply_function_name == "job-scheduler-test-config-apply" &&
-      output.config_plan_function_name == "job-scheduler-test-config-plan"
+      output.config_apply_function_name == "job-jockey-test-config-apply" &&
+      output.config_plan_function_name == "job-jockey-test-config-plan"
     )
     error_message = "jobctl derives these function names from the environment name."
   }

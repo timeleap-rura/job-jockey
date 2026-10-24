@@ -11,9 +11,9 @@ import {
   SchedulerClient,
   UpdateScheduleCommand,
 } from "@aws-sdk/client-scheduler";
-import { AwsScheduleRegistry } from "@job-scheduler/core/aws";
-import type { ConfigResult } from "@job-scheduler/core/config";
-import { runMigrations } from "@job-scheduler/core/db";
+import { AwsScheduleRegistry } from "@job-jockey/core/aws";
+import type { ConfigResult } from "@job-jockey/core/config";
+import { runMigrations } from "@job-jockey/core/db";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import pg from "pg";
 import type { StartedTestContainer } from "testcontainers";

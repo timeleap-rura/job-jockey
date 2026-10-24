@@ -1,4 +1,4 @@
-# Job Scheduler 設計ドキュメント (Draft)
+# Job Jockey 設計ドキュメント (Draft)
 
 社内エンジニア向けの AWS 上のジョブスケジューラー。管理コンソールと API から、ジョブ/パイプラインの参照、手動実行、実行履歴・ログの参照ができる。ジョブ・スケジュール・パイプラインの定義はこのリポジトリの設定ファイルで宣言的に管理する。
 
@@ -85,7 +85,7 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 - `FinishAttempt` (Lambda `runner-steps`): 試行の結果 (成功時の出力、失敗時のエラー、ログを探すための Lambda RequestId / ECS task ARN) を `executions.attempts` に記録し、成功・リトライ・失敗を決める。リトライの回数と間隔はジョブごとに違うので、ステートマシンの `Retry` ではなくここで決め、`Wait` で待って `Run` に戻る。
 - 確定ステータス: 成功・失敗・タイムアウトは `FinishAttempt` が記録する。停止 (`ABORTED`)、ステートマシン自体のタイムアウト、ステップの外での失敗 (`Prepare` が失敗したなど) は、**Execution Status Change イベント**を受ける orchestrator が記録する。どちらも確定済みの execution は上書きしない。イベントの取りこぼしは reconciler が `DescribeExecution` で補正する。
 - 停止: API が `StopExecution` を呼び、その場で結果を記録する (イベントを待たない)。誰が止めたかを `error.cause` に残す。
-- 権限の境界: Step Functions のロールが起動できるのは、タグ `job-scheduler:managed=true` を持つ Lambda / Task Definition だけにする。`iam:PassRole` はパス `/job-scheduler/` 配下のロールに限り、このシステム自身のロール (`/job-scheduler/system/`) は明示的に拒否する。apply 時にも同じ検証をする。
+- 権限の境界: Step Functions のロールが起動できるのは、タグ `job-jockey:managed=true` を持つ Lambda / Task Definition だけにする。`iam:PassRole` はパス `/job-jockey/` 配下のロールに限り、このシステム自身のロール (`/job-jockey/system/`) は明示的に拒否する。apply 時にも同じ検証をする。
 
 ### 2.4 同時実行制御 (ジョブごと)
 
@@ -110,7 +110,7 @@ concurrency:
 依存関係はパイプライン (DAG) として定義する。ジョブ単体の定義には依存を書かない。
 
 ```yaml
-apiVersion: job-scheduler/v1
+apiVersion: job-jockey/v1
 kind: Pipeline
 metadata:
   name: nightly-sales
@@ -179,7 +179,7 @@ spec:
 ### 2.7 通知
 
 - Incoming Webhook の URL は 1 チャンネルに紐づく。設定ファイルでは、宛先を名前付きの `NotificationDestination` として定義し、ジョブ / パイプラインからは名前で参照する。
-- Webhook の URL はリポジトリに置かない。Secrets Manager (`job-scheduler/slack/<destination>`) に格納し、設定ファイルにはシークレット名だけを書く。値の投入は手動か別途の運用手順で行う。
+- Webhook の URL はリポジトリに置かない。Secrets Manager (`job-jockey/slack/<destination>`) に格納し、設定ファイルにはシークレット名だけを書く。値の投入は手動か別途の運用手順で行う。
 - 通知イベントは `failure` (`FAILED`) / `success` (`SUCCEEDED`) / `timeout` (`TIMED_OUT`) / `skipped` (`SKIPPED`) / `long_running`。`ABORTED` (人が止めた、または run の停止・タイムアウトに巻き込まれた) は通知しない。
   - ジョブの通知設定は、そのジョブの execution すべて (パイプラインのノードを含む) に効く。パイプラインの設定は run の結果に効く。
   - `long_running` は宛先ごとに `longRunningAfterSeconds` を持ち、実行中の execution / run が `started_at` からその時間を過ぎたら 1 回送る。判定は reconciler (10 分ごと) なので、その分遅れる。
@@ -192,13 +192,13 @@ spec:
 - ローカル: `local-stack` が `/__dev/slack` で Webhook の代わりに受けてログに出す。MiniStack の中の notifier は `host.docker.internal` 経由で届く (compose.yaml の `extra_hosts`)。
 
 ```yaml
-apiVersion: job-scheduler/v1
+apiVersion: job-jockey/v1
 kind: NotificationDestination
 metadata:
   name: data-platform-alerts
 spec:
   slack:
-    webhookSecret: job-scheduler/slack/data-platform-alerts # 値は Secrets Manager
+    webhookSecret: job-jockey/slack/data-platform-alerts # 値は Secrets Manager
     channelLabel: "#data-platform-alerts" # 表示用
 ```
 
@@ -327,7 +327,7 @@ config/
 
 ```yaml
 # config/jobs/daily-report.yaml
-apiVersion: job-scheduler/v1
+apiVersion: job-jockey/v1
 kind: Job
 metadata:
   name: daily-report
@@ -356,7 +356,7 @@ spec:
 - PR: CI が `jobctl validate` (全環境の静的な検証) を実行する。`config/` を変える PR では、`jobctl diff --env dev|stg|prd` の結果を環境ごとに PR にコメントする (`.github/workflows/config.yml`)。
 - main へのマージ: dev に自動で apply する。stg / prd は GitHub Environments の承認を経て apply する (`deploy` ワークフロー)。
 - `jobctl` は `config/` の YAML を読んで Lambda に送るだけで、検証と反映はサーバー側で行う。クライアントを信用しないため。
-- **検証**: 静的な検証 (スキーマ、名前とファイル名の一致、変数の置換、参照、DAG の循環) と、AWS 側の確認 (ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり `job-scheduler:managed=true` タグを持つこと、ECS クラスターと通知先シークレットがあること)。どちらも plan の時点で行うので、PR で分かる。
+- **検証**: 静的な検証 (スキーマ、名前とファイル名の一致、変数の置換、参照、DAG の循環) と、AWS 側の確認 (ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり `job-jockey:managed=true` タグを持つこと、ECS クラスターと通知先シークレットがあること)。どちらも plan の時点で行うので、PR で分かる。
 - **apply**: `config-apply` Lambda が、advisory lock を取った 1 トランザクションの中で、現在の状態の読み込み → 差分計算 → DB 更新を行う。変更があれば `config_revisions` に git SHA と差分を、`audit_logs` に実行者を記録する。
 - **Scheduler への反映**: DB のコミット後に、DB の状態に Scheduler を合わせる (作成・更新・削除)。DB が正であり、Scheduler の更新に失敗しても DB は戻さない。失敗は apply の結果として返し、次の apply か reconciler (10 分ごと) が直す。変更がない apply でも同期は行う。
 - 設定ファイルから消えたリソースは削除扱い (Scheduler も削除、DB は論理削除。通知先は参照されないので物理削除)。

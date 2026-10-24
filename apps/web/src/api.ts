@@ -1,4 +1,4 @@
-import { createClient } from "@job-scheduler/api/client";
+import { createClient } from "@job-jockey/api/client";
 import type { UserManager } from "oidc-client-ts";
 
 export const createApi = (userManager: UserManager) =>

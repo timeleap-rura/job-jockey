@@ -65,7 +65,7 @@ describe("loadConfig", () => {
       {
         name: "alerts",
         type: "slack_webhook",
-        secretName: "job-scheduler/slack/alerts",
+        secretName: "job-jockey/slack/alerts",
         channelLabel: "#alerts",
       },
     ]);
@@ -74,7 +74,7 @@ describe("loadConfig", () => {
   test("keeps every field of a fully specified job", () => {
     const files = {
       "envs/dev.yaml": envFile("dev", `variables:\n  AWS_ACCOUNT_ID: "${ACCOUNT}"`),
-      "jobs/full.yml": `apiVersion: job-scheduler/v1
+      "jobs/full.yml": `apiVersion: job-jockey/v1
 kind: Job
 metadata:
   name: full
@@ -383,18 +383,15 @@ spec:
     ]);
   });
 
-  test("requires webhook secrets under the job-scheduler/ prefix", () => {
+  test("requires webhook secrets under the job-jockey/ prefix", () => {
     const files = {
       ...baseFiles(),
-      "notifications/alerts.yaml": destinationFile("alerts").replace(
-        "job-scheduler/slack/",
-        "other/",
-      ),
+      "notifications/alerts.yaml": destinationFile("alerts").replace("job-jockey/slack/", "other/"),
     };
     expect(errorsOf(files)).toContainEqual(
       expect.objectContaining({
         path: "spec.slack.webhookSecret",
-        message: 'must start with "job-scheduler/"',
+        message: 'must start with "job-jockey/"',
       }),
     );
   });

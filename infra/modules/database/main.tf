@@ -23,7 +23,7 @@ variable "engine_version" {
 
 variable "database_name" {
   type    = string
-  default = "job_scheduler"
+  default = "job_jockey"
 }
 
 variable "min_capacity" {

@@ -1,4 +1,4 @@
-# job-scheduler
+# job-jockey
 
 社内向けのジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.md) を参照。
 
@@ -61,7 +61,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 
   ```sh
   token=$(curl -s localhost:4174/token -d grant_type=client_credentials -d client_id=local-m2m \
-    -d scope="job-scheduler/read job-scheduler/execute" | jq -r .access_token)
+    -d scope="job-jockey/read job-jockey/execute" | jq -r .access_token)
   curl -s localhost:5173/api/v1/me -H "authorization: Bearer $token"
   ```
 
@@ -92,18 +92,18 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
   pnpm dev:jobctl diff                        # 差分だけ見る
   ```
 
-- MiniStack には AWS CLI で入れる: `AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws --endpoint-url http://localhost:45660 --region ap-northeast-1 scheduler list-schedules --group-name job-scheduler-local`
-- DB には `psql postgres://job_scheduler:job_scheduler@localhost:54329/job_scheduler` で入れる。
-- デプロイ済み環境の API と Cognito を使う場合は `API_ORIGIN=https://<console domain> pnpm --filter @job-scheduler/web dev` とする。その環境の Cognito で `http://localhost:5173` がコールバックとして許可されている必要がある (dev の tfvars では許可済み)。
+- MiniStack には AWS CLI で入れる: `AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws --endpoint-url http://localhost:45660 --region ap-northeast-1 scheduler list-schedules --group-name job-jockey-local`
+- DB には `psql postgres://job_jockey:job_jockey@localhost:54329/job_jockey` で入れる。
+- デプロイ済み環境の API と Cognito を使う場合は `API_ORIGIN=https://<console domain> pnpm --filter @job-jockey/web dev` とする。その環境の Cognito で `http://localhost:5173` がコールバックとして許可されている必要がある (dev の tfvars では許可済み)。
 
 ### テスト
 
-| 種類           | コマンド                                   | 内容                                                                                                                                                                                                                                                    |
-| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ユニット       | `pnpm test`                                | 各パッケージの `test/` に置く。Vitest でカバレッジを取り、閾値 (lines / functions / statements 90%、branches 85%) を下回ると失敗する。AWS はポートのインメモリ実装 (`@job-scheduler/core/testing`)、DB は PGlite (プロセス内の PostgreSQL) で置き換える |
-| e2e            | `pnpm test:e2e`                            | `e2e/`。ビルドしたうえで、下の内訳を実行する。Docker、Terraform と Playwright の Chromium (`pnpm --filter @job-scheduler/e2e exec playwright install chromium`) が必要                                                                                  |
-| e2e (開発環境) | `pnpm --filter @job-scheduler/e2e e2e:dev` | 同じブラウザ e2e を `pnpm dev` の環境に対して実行する。起動中ならそれを使い、なければ起動する                                                                                                                                                           |
-| Terraform      | `pnpm test:infra`                          | `infra/modules/*/tests/`。`terraform test` をモック provider で実行するので、AWS の認証情報は不要                                                                                                                                                       |
+| 種類           | コマンド                                | 内容                                                                                                                                                                                                                                                 |
+| -------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ユニット       | `pnpm test`                             | 各パッケージの `test/` に置く。Vitest でカバレッジを取り、閾値 (lines / functions / statements 90%、branches 85%) を下回ると失敗する。AWS はポートのインメモリ実装 (`@job-jockey/core/testing`)、DB は PGlite (プロセス内の PostgreSQL) で置き換える |
+| e2e            | `pnpm test:e2e`                         | `e2e/`。ビルドしたうえで、下の内訳を実行する。Docker、Terraform と Playwright の Chromium (`pnpm --filter @job-jockey/e2e exec playwright install chromium`) が必要                                                                                  |
+| e2e (開発環境) | `pnpm --filter @job-jockey/e2e e2e:dev` | 同じブラウザ e2e を `pnpm dev` の環境に対して実行する。起動中ならそれを使い、なければ起動する                                                                                                                                                        |
+| Terraform      | `pnpm test:infra`                       | `infra/modules/*/tests/`。`terraform test` をモック provider で実行するので、AWS の認証情報は不要                                                                                                                                                    |
 
 e2e の内訳:
 - **browser** (Playwright): `e2e/support/stack.ts` でローカルに次を立て、ブラウザからログイン、ディープリンク、権限エラー、セッション失効時の再ログイン、ログアウト、M2M 認可、API からのジョブの手動実行・ログ・停止、パイプラインの手動実行、コンソールの画面 (ジョブの上書き付き手動実行からログまで、停止、パイプライン run のグラフ、viewer の制限) を通しで確認する。
@@ -133,7 +133,7 @@ e2e の内訳:
 スキーマを変えたらマイグレーションを生成する。
 
 ```sh
-pnpm --filter @job-scheduler/core db:generate --name <change>
+pnpm --filter @job-jockey/core db:generate --name <change>
 ```
 
 ローカルの DB だけに当てる場合は `pnpm dev:migrate` を使う。

@@ -21,7 +21,7 @@ pnpm jobctl validate                  # 構文と参照の検証 (AWS には触�
 ```
 
 PR では CI が `jobctl diff` を環境ごとに実行し、差分を PR にコメントする。`diff` は AWS 側の確認もする:
-- ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり、タグ `job-scheduler:managed=true` が付いていること
+- ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり、タグ `job-jockey:managed=true` が付いていること
 - ECS のクラスターがあること
 - 通知先のシークレットがあること
 
@@ -30,7 +30,7 @@ PR では CI が `jobctl diff` を環境ごとに実行し、差分を PR にコ
 ## Job
 
 ```yaml
-apiVersion: job-scheduler/v1
+apiVersion: job-jockey/v1
 kind: Job
 metadata:
   name: daily-report
@@ -119,12 +119,12 @@ spec:
   - `long_running`: 実行が `longRunningAfterSeconds` を過ぎてもまだ動いていたら 1 回送る。判定は 10 分ごとなので、その分遅れる。
 - ジョブの通知はそのジョブのすべての実行 (パイプラインのノードとして動いたものも) に、パイプラインの通知は run の結果に効く。
 - メッセージには結果、エラーの要約、コンソールへのリンクが入る。
-- 起動できるのはタグ `job-scheduler:managed=true` の付いた Lambda / Task Definition だけ。ECS のタスクロール・実行ロールは IAM パス `/job-scheduler/` の下に置く (`/job-scheduler/system/` はこのシステム自身のロール用で、渡せない)。
+- 起動できるのはタグ `job-jockey:managed=true` の付いた Lambda / Task Definition だけ。ECS のタスクロール・実行ロールは IAM パス `/job-jockey/` の下に置く (`/job-jockey/system/` はこのシステム自身のロール用で、渡せない)。
 
 ## Pipeline
 
 ```yaml
-apiVersion: job-scheduler/v1
+apiVersion: job-jockey/v1
 kind: Pipeline
 metadata:
   name: nightly-sales
@@ -177,22 +177,22 @@ spec:
 ## NotificationDestination
 
 ```yaml
-apiVersion: job-scheduler/v1
+apiVersion: job-jockey/v1
 kind: NotificationDestination
 metadata:
   name: data-platform-alerts
 spec:
   slack:
-    webhookSecret: job-scheduler/slack/data-platform-alerts # Secrets Manager のシークレット名
+    webhookSecret: job-jockey/slack/data-platform-alerts # Secrets Manager のシークレット名
     channelLabel: "#data-platform-alerts" # 表示用
 ```
 
-Webhook の URL はリポジトリに置かない。シークレットは `job-scheduler/` で始まる名前で、各環境に手で作る。
+Webhook の URL はリポジトリに置かない。シークレットは `job-jockey/` で始まる名前で、各環境に手で作る。
 
 ## Environment
 
 ```yaml
-apiVersion: job-scheduler/v1
+apiVersion: job-jockey/v1
 kind: Environment
 metadata:
   name: dev

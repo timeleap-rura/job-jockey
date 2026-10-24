@@ -1,18 +1,20 @@
 # Local development dependencies. Started by `pnpm dev`.
+name: job-jockey
+
 services:
   postgres:
     # Same major version as the Aurora cluster (infra/modules/database).
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: job_scheduler
-      POSTGRES_PASSWORD: job_scheduler
-      POSTGRES_DB: job_scheduler
+      POSTGRES_USER: job_jockey
+      POSTGRES_PASSWORD: job_jockey
+      POSTGRES_DB: job_jockey
     ports:
       - "54329:5432"
     volumes:
       - postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U job_scheduler -d job_scheduler"]
+      test: ["CMD-SHELL", "pg_isready -U job_jockey -d job_jockey"]
       interval: 2s
       timeout: 3s
       retries: 30

@@ -35,7 +35,7 @@ resource "aws_sqs_queue" "dead_letter" {
 
 resource "aws_iam_role" "scheduler" {
   name = "${var.name}-scheduler"
-  path = "/job-scheduler/system/"
+  path = "/job-jockey/system/"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -114,7 +114,7 @@ output "inspect_policy_json" {
       {
         Effect   = "Allow"
         Action   = "secretsmanager:DescribeSecret"
-        Resource = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:job-scheduler/*"
+        Resource = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:job-jockey/*"
       },
     ]
   })

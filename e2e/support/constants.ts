@@ -1,10 +1,10 @@
-import { LOCAL_IDP_PORT } from "@job-scheduler/local-stack";
+import { LOCAL_IDP_PORT } from "@job-jockey/local-stack";
 
 export {
   type LocalUser as TestUser,
   M2M_CLIENT_ID,
   SPA_CLIENT_ID,
-} from "@job-scheduler/local-stack";
+} from "@job-jockey/local-stack";
 
 // E2E_TARGET=dev runs the browser suite against the local development environment (`pnpm dev`:
 // Vite + local-stack) instead of the built console served by support/stack.ts. The default target

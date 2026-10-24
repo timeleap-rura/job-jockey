@@ -2,7 +2,7 @@
 // fail validation instead of being silently ignored.
 import { z } from "zod";
 
-export const API_VERSION = "job-scheduler/v1";
+export const API_VERSION = "job-jockey/v1";
 
 // Also used in EventBridge Scheduler names, so keep to lowercase letters, digits and hyphens.
 export const nameSchema = z
@@ -188,7 +188,7 @@ export const pipelineSpecSchema = z.strictObject({
 });
 
 // Webhook URLs live in Secrets Manager; only the secret name is in the repository.
-export const SECRET_PREFIX = "job-scheduler/";
+export const SECRET_PREFIX = "job-jockey/";
 export const destinationSpecSchema = z.strictObject({
   slack: z.strictObject({
     webhookSecret: z

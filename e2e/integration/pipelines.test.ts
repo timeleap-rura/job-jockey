@@ -5,11 +5,11 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DescribeExecutionCommand, SFNClient } from "@aws-sdk/client-sfn";
-import { createApp } from "@job-scheduler/api/app";
-import { executionServiceFromEnv } from "@job-scheduler/core/aws";
-import { createDb, type Db, schema } from "@job-scheduler/core/db";
-import { advanceRun, startManualPipelineRun } from "@job-scheduler/core/pipelines";
-import { MemoryWorkflowEngine } from "@job-scheduler/core/testing";
+import { createApp } from "@job-jockey/api/app";
+import { executionServiceFromEnv } from "@job-jockey/core/aws";
+import { createDb, type Db, schema } from "@job-jockey/core/db";
+import { advanceRun, startManualPipelineRun } from "@job-jockey/core/pipelines";
+import { MemoryWorkflowEngine } from "@job-jockey/core/testing";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -33,7 +33,7 @@ type Run = {
 type Execution = { id: string; status: string; output: unknown; input: unknown };
 
 const ACCOUNT = "000000000000";
-const job = (name: string, input = `{ job: ${name} }`) => `apiVersion: job-scheduler/v1
+const job = (name: string, input = `{ job: ${name} }`) => `apiVersion: job-jockey/v1
 kind: Job
 metadata:
   name: ${name}
@@ -44,7 +44,7 @@ spec:
     functionArn: arn:aws:lambda:ap-northeast-1:\${AWS_ACCOUNT_ID}:function:sample-job
   input: ${input}
 `;
-const pipeline = (name: string, spec: string) => `apiVersion: job-scheduler/v1
+const pipeline = (name: string, spec: string) => `apiVersion: job-jockey/v1
 kind: Pipeline
 metadata:
   name: ${name}
@@ -55,7 +55,7 @@ spec:
 ${spec}`;
 
 const files = {
-  "envs/local.yaml": `apiVersion: job-scheduler/v1
+  "envs/local.yaml": `apiVersion: job-jockey/v1
 kind: Environment
 metadata:
   name: local

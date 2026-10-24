@@ -1,5 +1,5 @@
 {
-  "name": "job-scheduler",
+  "name": "job-jockey",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.15.0",
@@ -7,19 +7,19 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "pnpm dev:infra && pnpm dev:apply && pnpm --parallel --filter @job-scheduler/local-stack --filter @job-scheduler/web run dev",
-    "dev:infra": "docker compose up -d --wait && pnpm --silent --filter @job-scheduler/workers build > /dev/null && terraform -chdir=infra/envs/local init -input=false > /dev/null && terraform -chdir=infra/envs/local apply -auto-approve -input=false > /dev/null && echo 'infra/envs/local applied to MiniStack'",
+    "dev": "pnpm dev:infra && pnpm dev:apply && pnpm --parallel --filter @job-jockey/local-stack --filter @job-jockey/web run dev",
+    "dev:infra": "docker compose up -d --wait && pnpm --silent --filter @job-jockey/workers build > /dev/null && terraform -chdir=infra/envs/local init -input=false > /dev/null && terraform -chdir=infra/envs/local apply -auto-approve -input=false > /dev/null && echo 'infra/envs/local applied to MiniStack'",
     "dev:apply": "pnpm dev:migrate && pnpm dev:jobctl apply",
-    "dev:migrate": "DATABASE_URL=${DATABASE_URL:-postgres://job_scheduler:job_scheduler@localhost:54329/job_scheduler} pnpm db:migrate",
-    "dev:jobctl": "pnpm --silent --filter @job-scheduler/local-stack run jobctl",
+    "dev:migrate": "DATABASE_URL=${DATABASE_URL:-postgres://job_jockey:job_jockey@localhost:54329/job_jockey} pnpm db:migrate",
+    "dev:jobctl": "pnpm --silent --filter @job-jockey/local-stack run jobctl",
     "dev:down": "docker compose down",
-    "dev:user": "pnpm --filter @job-scheduler/local-stack run dev:user",
-    "db:migrate": "pnpm --filter @job-scheduler/core run db:migrate",
+    "dev:user": "pnpm --filter @job-jockey/local-stack run dev:user",
+    "db:migrate": "pnpm --filter @job-jockey/core run db:migrate",
     "jobctl": "node apps/jobctl/src/cli.ts",
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
-    "test:e2e": "pnpm build && pnpm --filter @job-scheduler/e2e e2e",
+    "test:e2e": "pnpm build && pnpm --filter @job-jockey/e2e e2e",
     "test:infra": "for m in infra/modules/*/; do [ -d \"$m/tests\" ] || continue; terraform -chdir=\"$m\" init -backend=false -input=false >/dev/null && terraform -chdir=\"$m\" test || exit 1; done",
     "lint": "biome check .",
     "format": "biome check --write ."

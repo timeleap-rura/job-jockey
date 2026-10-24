@@ -1,12 +1,12 @@
 // The pipeline routes against real SQL (PGlite) and in-memory AWS ports.
-import { type Db, schema } from "@job-scheduler/core/db";
-import type { ExecutionServiceDeps } from "@job-scheduler/core/executions";
+import { type Db, schema } from "@job-jockey/core/db";
+import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import {
   MemoryLogStore,
   MemoryResourceInspector,
   MemoryWorkflowEngine,
-} from "@job-scheduler/core/testing";
-import { createTestDb } from "@job-scheduler/core/testing/db";
+} from "@job-jockey/core/testing";
+import { createTestDb } from "@job-jockey/core/testing/db";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";

@@ -1,14 +1,14 @@
 // How `jobctl diff` / `apply` reach the config service: by invoking the config-plan / config-apply
 // Lambda (CI), or in-process against DATABASE_URL and AWS_ENDPOINT_URL (local development).
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { configServiceFromEnv } from "@job-scheduler/core/aws";
+import { configServiceFromEnv } from "@job-jockey/core/aws";
 import {
   applyConfig,
   type ConfigFiles,
   type ConfigResult,
   planConfig,
   type RevisionInfo,
-} from "@job-scheduler/core/config";
+} from "@job-jockey/core/config";
 
 export interface Transport {
   plan(files: ConfigFiles): Promise<ConfigResult>;

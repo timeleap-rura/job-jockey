@@ -1,4 +1,4 @@
-apiVersion: job-scheduler/v1
+apiVersion: job-jockey/v1
 kind: Job
 metadata:
   name: extract

@@ -1,6 +1,6 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import type { Permission } from "@job-scheduler/core";
-import { getConfigRevision, listAuditLogs, listConfigRevisions } from "@job-scheduler/core/audit";
+import type { Permission } from "@job-jockey/core";
+import { getConfigRevision, listAuditLogs, listConfigRevisions } from "@job-jockey/core/audit";
 import {
   type Actor,
   type ExecutionServiceDeps,
@@ -13,7 +13,7 @@ import {
   listSchedules,
   startManualRun,
   stopExecution,
-} from "@job-scheduler/core/executions";
+} from "@job-jockey/core/executions";
 import {
   getPipeline,
   getPipelineRun,
@@ -22,7 +22,7 @@ import {
   retryPipelineRun,
   startManualPipelineRun,
   stopPipelineRun,
-} from "@job-scheduler/core/pipelines";
+} from "@job-jockey/core/pipelines";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import {
@@ -387,7 +387,7 @@ export const createApp = ({ verifier, executions }: AppDeps) => {
   });
   app.doc31("/openapi.json", {
     openapi: "3.1.0",
-    info: { title: "Job Scheduler API", version: "v1" },
+    info: { title: "Job Jockey API", version: "v1" },
   });
 
   const principal = (c: Context<AuthEnv>) => c.var.principal;

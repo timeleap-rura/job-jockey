@@ -1,9 +1,9 @@
-apiVersion: job-scheduler/v1
+apiVersion: job-jockey/v1
 kind: NotificationDestination
 metadata:
   name: local-alerts
 spec:
   slack:
     # Created by infra/envs/local with a dummy URL.
-    webhookSecret: job-scheduler/slack/local-alerts
+    webhookSecret: job-jockey/slack/local-alerts
     channelLabel: "#local-alerts"

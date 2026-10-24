@@ -28,7 +28,7 @@ const tokens: Record<string, CognitoAccessTokenPayload> = {
     ...baseClaims,
     client_id: "ci",
     sub: "ci",
-    scope: "job-scheduler/read job-scheduler/execute",
+    scope: "job-jockey/read job-jockey/execute",
   },
 };
 

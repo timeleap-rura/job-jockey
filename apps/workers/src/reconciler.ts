@@ -7,27 +7,23 @@ import {
   configServiceFromEnv,
   executionServiceFromEnv,
   notificationDepsFromEnv,
-} from "@job-scheduler/core/aws";
-import {
-  type ConfigServiceDeps,
-  type SyncResult,
-  syncFromDatabase,
-} from "@job-scheduler/core/config";
+} from "@job-jockey/core/aws";
+import { type ConfigServiceDeps, type SyncResult, syncFromDatabase } from "@job-jockey/core/config";
 import {
   type ExecutionServiceDeps,
   type ReconcileExecutionsResult,
   reconcileExecutions,
-} from "@job-scheduler/core/executions";
+} from "@job-jockey/core/executions";
 import {
   type NotificationDeps,
   queueFinishedNotifications,
   queueLongRunningNotifications,
   type SweepResult,
-} from "@job-scheduler/core/notifications";
+} from "@job-jockey/core/notifications";
 import {
   type ReconcilePipelineRunsResult,
   reconcilePipelineRuns,
-} from "@job-scheduler/core/pipelines";
+} from "@job-jockey/core/pipelines";
 
 export type ReconcilerDeps = {
   config: ConfigServiceDeps;

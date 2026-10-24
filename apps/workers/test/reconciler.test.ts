@@ -9,15 +9,15 @@ const executionServiceFromEnv = vi.fn();
 const notificationDepsFromEnv = vi.fn();
 const queueFinishedNotifications = vi.fn();
 const queueLongRunningNotifications = vi.fn();
-vi.mock("@job-scheduler/core/config", () => ({ syncFromDatabase }));
-vi.mock("@job-scheduler/core/executions", () => ({ reconcileExecutions }));
-vi.mock("@job-scheduler/core/pipelines", () => ({ reconcilePipelineRuns }));
-vi.mock("@job-scheduler/core/aws", () => ({
+vi.mock("@job-jockey/core/config", () => ({ syncFromDatabase }));
+vi.mock("@job-jockey/core/executions", () => ({ reconcileExecutions }));
+vi.mock("@job-jockey/core/pipelines", () => ({ reconcilePipelineRuns }));
+vi.mock("@job-jockey/core/aws", () => ({
   configServiceFromEnv,
   executionServiceFromEnv,
   notificationDepsFromEnv,
 }));
-vi.mock("@job-scheduler/core/notifications", () => ({
+vi.mock("@job-jockey/core/notifications", () => ({
   queueFinishedNotifications,
   queueLongRunningNotifications,
 }));
