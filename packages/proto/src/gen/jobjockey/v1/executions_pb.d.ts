@@ -172,7 +172,7 @@ export declare const Execution_AttemptSchema: GenMessage<Execution_Attempt>;
 
 /**
  * The body of POST /jobs/{name}/runs; `name` comes from the path. Each override must be listed in
- * the job's manual_run.overridable.
+ * the job's manualRun.overridable.
  *
  * @generated from message jobjockey.v1.RunJobRequest
  */
@@ -242,7 +242,7 @@ export declare type ListExecutionsRequest = Message<"jobjockey.v1.ListExecutions
   to?: Timestamp | undefined;
 
   /**
-   * Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+   * Lists return `nextCursor`, unset on the last page; pass it back as `cursor`.
    *
    * @generated from field: optional string cursor = 5;
    */

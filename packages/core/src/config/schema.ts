@@ -109,8 +109,10 @@ const concurrencySchema = z
   )
   .default({ policy: "allow", max: 1 });
 
-const MAX_TIMEOUT_SECONDS = 365 * 24 * 60 * 60; // Standard workflows run for up to a year.
-const timeoutSchema = z.int().min(1).max(MAX_TIMEOUT_SECONDS);
+// Standard workflows run for up to a year. The API's protovalidate rules repeat these bounds and
+// the name pattern (apps/api/test/rules.test.ts checks that they agree).
+export const MAX_TIMEOUT_SECONDS = 365 * 24 * 60 * 60;
+export const timeoutSchema = z.int().min(1).max(MAX_TIMEOUT_SECONDS);
 
 const metadataSchema = z.strictObject({
   name: nameSchema,

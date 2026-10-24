@@ -68,7 +68,7 @@ message ListAuditLogsRequest {
   optional string action = 1;
   optional string actor = 2;
   optional string resource_id = 3;
-  // Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+  // Lists return `nextCursor`, unset on the last page; pass it back as `cursor`.
   optional string cursor = 4 [(buf.validate.field).string.uuid = true];
   // 50 when unset.
   optional int32 limit = 5 [(buf.validate.field).int32 = {
@@ -83,7 +83,7 @@ message ListAuditLogsResponse {
 }
 
 message ListConfigRevisionsRequest {
-  // Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+  // Lists return `nextCursor`, unset on the last page; pass it back as `cursor`.
   optional string cursor = 1 [(buf.validate.field).string.uuid = true];
   // 50 when unset.
   optional int32 limit = 2 [(buf.validate.field).int32 = {

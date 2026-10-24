@@ -16,10 +16,10 @@ jobs:
       - uses: jdx/mise-action@v3
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
-      - name: generated code is up to date
+      - name: generated code and API reference are up to date
         run: |
           pnpm proto:generate
-          git status --porcelain -- packages/proto/src/gen | tee /dev/stderr | (! grep -q .)
+          git status --porcelain -- packages/proto/src/gen packages/proto/doc | tee /dev/stderr | (! grep -q .)
       - name: no breaking API changes
         if: github.event_name == 'pull_request'
         run: |

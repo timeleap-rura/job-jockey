@@ -44,7 +44,7 @@ message Execution {
 }
 
 // The body of POST /jobs/{name}/runs; `name` comes from the path. Each override must be listed in
-// the job's manual_run.overridable.
+// the job's manualRun.overridable.
 message RunJobRequest {
   string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
   // Merged over the job's input (shallow).
@@ -64,7 +64,7 @@ message ListExecutionsRequest {
   ExecutionStatus status = 2 [(buf.validate.field).enum.defined_only = true];
   google.protobuf.Timestamp from = 3;
   google.protobuf.Timestamp to = 4;
-  // Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+  // Lists return `nextCursor`, unset on the last page; pass it back as `cursor`.
   optional string cursor = 5 [(buf.validate.field).string.uuid = true];
   // 50 when unset.
   optional int32 limit = 6 [(buf.validate.field).int32 = {

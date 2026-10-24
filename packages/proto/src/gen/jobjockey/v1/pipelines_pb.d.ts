@@ -304,7 +304,7 @@ export declare const GetPipelineResponseSchema: GenMessage<GetPipelineResponse>;
 
 /**
  * The body of POST /pipelines/{name}/runs; `name` comes from the path. Each override must be
- * listed in the pipeline's manual_run.overridable.
+ * listed in the pipeline's manualRun.overridable.
  *
  * @generated from message jobjockey.v1.RunPipelineRequest
  */
@@ -366,7 +366,7 @@ export declare type ListPipelineRunsRequest = Message<"jobjockey.v1.ListPipeline
   status: ExecutionStatus;
 
   /**
-   * Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+   * Lists return `nextCursor`, unset on the last page; pass it back as `cursor`.
    *
    * @generated from field: optional string cursor = 3;
    */

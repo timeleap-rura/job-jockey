@@ -9,4 +9,9 @@ plugins:
       - import_extension=js
       # buf/validate/validate.proto is generated in @bufbuild/protovalidate already.
       - rewrite_imports=./buf/validate/*_pb.js:@bufbuild/protovalidate/gen
+  # The API reference (doc/api.md), with the paths and permissions of the (http) and
+  # (permission) options.
+  - local: ["node", "scripts/protoc-gen-api-doc.ts"]
+    out: doc
+    strategy: all
 clean: true

@@ -7,7 +7,13 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!pnpm-lock.yaml", "!**/migrations", "!packages/proto/src/gen"]
+    "includes": [
+      "**",
+      "!pnpm-lock.yaml",
+      "!**/migrations",
+      "!packages/proto/src/gen",
+      "!packages/proto/doc"
+    ]
   },
   "formatter": {
     "enabled": true,

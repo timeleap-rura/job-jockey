@@ -415,6 +415,7 @@ GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 - ボディは `application/x-protobuf` か、protobuf の JSON 形式の `application/json`。応答は `Accept` に protobuf があればバイナリ、なければ JSON (curl 向け)。GET は path と query (キーは JSON のフィールド名) から、POST はボディからリクエストを組み立てる (path の値がボディより優先)。知らない query パラメータは 400。
 - 入力の形 (UUID、名前、範囲、enum) は protovalidate で検証する。DB や状態に依存する規則 (overridable、存在、409) は core のサービスで見る。`config/` の YAML の検証は API とは別で、zod のまま。
 - SPA と e2e は `@job-jockey/proto` の `createClient` で型安全に呼ぶ (バイナリ)。
+- リファレンスは `packages/proto/doc/api.md`。`buf generate` のときに自前のプラグイン (`packages/proto/src/doc.ts`) が `.proto` のコメント・`(http)`・`(permission)`・protovalidate のルールから生成し、CI で最新か確かめる。
 - エラーは `jobjockey.v1.Error { message }` で返す (入力の検証エラーも同じ形)。手動実行の `override` が `manualRun.overridable` にない項目を含むときは 400。
 - パイプラインの手動実行は、run を記録したあとノードの起動に失敗しても 202 を返す (起動できなかったノードは reconciler が起動する)。同時実行ポリシーで飛ばされたときも 202 で、run は `SKIPPED`。
 - `Idempotency-Key` は呼び出し元 (ユーザー / M2M クライアント) ごと。同じキーで同じリクエストなら最初の execution を返し、違うリクエストなら 400、最初のリクエストが処理中なら 409。起動に失敗したときはキーを解放する。

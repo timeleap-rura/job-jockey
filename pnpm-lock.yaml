@@ -441,6 +441,9 @@ importers:
       '@bufbuild/protoc-gen-es':
         specifier: ^2.16.0
         version: 2.16.0(@bufbuild/protobuf@2.16.0)
+      '@bufbuild/protoplugin':
+        specifier: ^2.16.0
+        version: 2.16.0
 
 packages:
 

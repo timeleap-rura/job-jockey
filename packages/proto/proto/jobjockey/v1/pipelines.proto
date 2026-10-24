@@ -93,7 +93,7 @@ message GetPipelineResponse {
 }
 
 // The body of POST /pipelines/{name}/runs; `name` comes from the path. Each override must be
-// listed in the pipeline's manual_run.overridable.
+// listed in the pipeline's manualRun.overridable.
 message RunPipelineRequest {
   string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
   // Merged over every node's input (shallow).
@@ -112,7 +112,7 @@ message RunPipelineResponse {
 message ListPipelineRunsRequest {
   optional string pipeline = 1;
   ExecutionStatus status = 2 [(buf.validate.field).enum.defined_only = true];
-  // Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+  // Lists return `nextCursor`, unset on the last page; pass it back as `cursor`.
   optional string cursor = 3 [(buf.validate.field).string.uuid = true];
   // 50 when unset.
   optional int32 limit = 4 [(buf.validate.field).int32 = {

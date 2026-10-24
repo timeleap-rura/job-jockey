@@ -244,7 +244,7 @@ export declare type ListAuditLogsRequest = Message<"jobjockey.v1.ListAuditLogsRe
   resourceId?: string | undefined;
 
   /**
-   * Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+   * Lists return `nextCursor`, unset on the last page; pass it back as `cursor`.
    *
    * @generated from field: optional string cursor = 4;
    */
@@ -290,7 +290,7 @@ export declare const ListAuditLogsResponseSchema: GenMessage<ListAuditLogsRespon
  */
 export declare type ListConfigRevisionsRequest = Message<"jobjockey.v1.ListConfigRevisionsRequest"> & {
   /**
-   * Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+   * Lists return `nextCursor`, unset on the last page; pass it back as `cursor`.
    *
    * @generated from field: optional string cursor = 1;
    */
