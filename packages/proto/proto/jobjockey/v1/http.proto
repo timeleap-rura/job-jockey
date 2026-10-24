@@ -1,0 +1,33 @@
+// How the RPCs of this package are served over plain HTTP. There is no gRPC: a `service` here is
+// only a catalog of endpoints, and these options let the server and the client derive the routes
+// and the required permission from the generated descriptors instead of keeping a separate table.
+syntax = "proto3";
+
+package jobjockey.v1;
+
+import "google/protobuf/descriptor.proto";
+
+enum HttpMethod {
+  HTTP_METHOD_UNSPECIFIED = 0;
+  HTTP_METHOD_GET = 1;
+  HTTP_METHOD_POST = 2;
+}
+
+enum Permission {
+  PERMISSION_UNSPECIFIED = 0;
+  PERMISSION_READ = 1;
+  PERMISSION_EXECUTE = 2;
+}
+
+message HttpRule {
+  HttpMethod method = 1;
+  // Relative to /api/v1. `{field}` binds a field of the request message.
+  string path = 2;
+  // Status of a successful response; 200 when unset.
+  int32 success_status = 3;
+}
+
+extend google.protobuf.MethodOptions {
+  HttpRule http = 51000;
+  Permission permission = 51001;
+}

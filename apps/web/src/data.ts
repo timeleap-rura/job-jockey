@@ -1,30 +1,60 @@
-// What the console reads and does through the API, as plain functions over the typed Hono client
-// (so screens depend on this interface, and tests can replace it).
-import type { InferResponseType } from "hono/client";
-import type { Api } from "./api.ts";
-import { ApiError } from "./query.ts";
+// What the console reads and does through the API, as plain functions over the generated clients
+// (so screens depend on this interface, and tests can replace it). Screens get the API's messages
+// as they are, except log events (milliseconds, to follow with `since`) and the nodes of a run
+// (flattened for the graph and the table).
+import type { JsonObject } from "@bufbuild/protobuf";
+import { type Timestamp, timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
+import {
+  ApiError,
+  type AuditLog,
+  AuditService,
+  type ConfigRevision,
+  createClient,
+  type Execution,
+  ExecutionService,
+  ExecutionStatusSchema,
+  enumValue,
+  type Job,
+  JobService,
+  type Me,
+  MeService,
+  type NodeStatus,
+  Permission,
+  type Pipeline,
+  type PipelineRun,
+  PipelineService,
+  type TransportOptions,
+  type TriggerRule,
+} from "@job-jockey/proto";
+import type { StatusLabel } from "./format.ts";
 
-type V1 = Api["api"]["v1"];
+export type {
+  AuditLog,
+  ConfigRevision,
+  Execution,
+  Job,
+  Me,
+  NodeStatus,
+  Pipeline,
+  PipelineRun,
+  Schedule,
+} from "@job-jockey/proto";
 
-export type Me = InferResponseType<V1["me"]["$get"], 200>;
-export type Job = InferResponseType<V1["jobs"][":name"]["$get"], 200>;
-export type Pipeline = InferResponseType<V1["pipelines"][":name"]["$get"], 200>;
-export type Schedule = InferResponseType<V1["schedules"]["$get"], 200>["items"][number];
-export type Execution = InferResponseType<V1["executions"][":id"]["$get"], 200>;
-export type ExecutionPage = InferResponseType<V1["executions"]["$get"], 200>;
-export type PipelineRun = InferResponseType<V1["pipeline-runs"][":id"]["$get"], 200>;
-export type PipelineRunPage = InferResponseType<V1["pipeline-runs"]["$get"], 200>;
-export type LogPage = InferResponseType<V1["executions"][":id"]["logs"]["$get"], 200>;
-export type AuditLogPage = InferResponseType<V1["audit-logs"]["$get"], 200>;
-export type ConfigRevision = InferResponseType<V1["config"]["revisions"][":id"]["$get"], 200>;
-export type Status = Execution["status"];
-export type NodeStatus = PipelineRun["nodes"][number]["status"];
+export type Page<T> = { items: T[]; nextCursor?: string };
+export type LogEvent = { timestamp: number; message: string };
+export type LogPage = { events: LogEvent[]; nextToken?: string; running: boolean };
 
-export type RunOverride = { input?: Record<string, unknown>; timeoutSeconds?: number };
-export type ExecutionFilter = { job?: string; status?: Status; cursor?: string; limit?: number };
+export type RunOverride = { input?: JsonObject; timeoutSeconds?: number };
+// Statuses by their label ("FAILED"), as the addresses of the history pages carry them.
+export type ExecutionFilter = {
+  job?: string;
+  status?: StatusLabel;
+  cursor?: string;
+  limit?: number;
+};
 export type PipelineRunFilter = {
   pipeline?: string;
-  status?: Status;
+  status?: StatusLabel;
   cursor?: string;
   limit?: number;
 };
@@ -35,121 +65,198 @@ export interface ConsoleApi {
   getJob(name: string): Promise<Job>;
   listPipelines(): Promise<Pipeline[]>;
   getPipeline(name: string): Promise<Pipeline>;
-  listExecutions(filter: ExecutionFilter): Promise<ExecutionPage>;
+  listExecutions(filter: ExecutionFilter): Promise<Page<Execution>>;
   getExecution(id: string): Promise<Execution>;
   getLogs(id: string, query: { nextToken?: string; since?: number }): Promise<LogPage>;
-  listPipelineRuns(filter: PipelineRunFilter): Promise<PipelineRunPage>;
+  listPipelineRuns(filter: PipelineRunFilter): Promise<Page<PipelineRun>>;
   getPipelineRun(id: string): Promise<PipelineRun>;
   runJob(name: string, override: RunOverride, idempotencyKey: string): Promise<Execution>;
   runPipeline(name: string, override: RunOverride, idempotencyKey: string): Promise<PipelineRun>;
   stopExecution(id: string): Promise<Execution>;
   stopPipelineRun(id: string): Promise<PipelineRun>;
   retryPipelineRun(id: string, idempotencyKey: string): Promise<PipelineRun>;
-  listAuditLogs(filter: { action?: string; cursor?: string }): Promise<AuditLogPage>;
+  listAuditLogs(filter: { action?: string; cursor?: string }): Promise<Page<AuditLog>>;
   getConfigRevision(id: string): Promise<ConfigRevision>;
 }
 
-// Throws ApiError with the API's message ({ error: { message } }) for unsuccessful responses.
-async function read<T>(what: string, res: Response, ok: number = 200): Promise<T> {
-  if (res.status === ok) return (await res.json()) as T;
-  let message = `${what} failed: ${res.status}`;
+// The principal's permissions, whichever kind it is.
+export const permissionsOf = (me: Me): Permission[] => me.principal.value?.permissions ?? [];
+export const canExecute = (me: Me) => permissionsOf(me).includes(Permission.EXECUTE);
+
+// A node of a run with its definition alongside, as the graph and the table show it.
+export type RunNode = {
+  id: string;
+  job: string;
+  dependsOn: string[];
+  triggerRule: TriggerRule;
+  status: NodeStatus;
+  executionId?: string;
+  startedAt?: Timestamp;
+  finishedAt?: Timestamp;
+};
+export const runNodes = (run: PipelineRun): RunNode[] =>
+  run.nodes.map((n) => ({
+    id: n.node?.id ?? "",
+    job: n.node?.job ?? "",
+    dependsOn: n.node?.dependsOn ?? [],
+    triggerRule: n.node?.triggerRule ?? 0,
+    status: n.status,
+    executionId: n.executionId,
+    startedAt: n.startedAt,
+    finishedAt: n.finishedAt,
+  }));
+
+// Puts what was being done in front of the API's message, e.g.
+// `GET /jobs/x failed: 404 (job "x" does not exist)`.
+async function call<T>(what: string, fn: () => Promise<T>): Promise<T> {
   try {
-    const body = (await res.json()) as { error?: { message?: string } };
-    if (body.error?.message) message = `${message} (${body.error.message})`;
-  } catch {
-    // Not JSON; keep the status only.
+    return await fn();
+  } catch (e) {
+    if (e instanceof ApiError) {
+      throw new ApiError(e.status, `${what} failed: ${e.status} (${e.message})`);
+    }
+    throw e;
   }
-  throw new ApiError(res.status, message);
 }
 
-// Query values must be strings; undefined ones are left out.
-const query = (values: Record<string, string | number | undefined>) =>
-  Object.fromEntries(
-    Object.entries(values)
-      .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => [k, String(v)]),
-  );
+// Single-resource responses wrap the resource; the API always sets it.
+async function one<R, T>(what: string, fn: () => Promise<R>, pick: (res: R) => T | undefined) {
+  const value = pick(await call(what, fn));
+  if (value === undefined) throw new ApiError(502, `${what} failed: empty response`);
+  return value;
+}
 
-export const createConsoleApi = (api: Api): ConsoleApi => {
-  const v1 = api.api.v1;
+const status = (label: StatusLabel | undefined) =>
+  label === undefined ? undefined : enumValue(ExecutionStatusSchema, label);
+
+const page = <T>(res: { items: T[]; nextCursor?: string }): Page<T> => ({
+  items: res.items,
+  ...(res.nextCursor ? { nextCursor: res.nextCursor } : {}),
+});
+
+const idempotency = (key: string) => ({ headers: { "idempotency-key": key } });
+
+export const createConsoleApi = (transport: TransportOptions): ConsoleApi => {
+  const me = createClient(MeService, transport);
+  const jobs = createClient(JobService, transport);
+  const executions = createClient(ExecutionService, transport);
+  const pipelines = createClient(PipelineService, transport);
+  const audit = createClient(AuditService, transport);
   return {
-    me: async () => read("GET /me", await v1.me.$get()),
-    listJobs: async () => (await read<{ items: Job[] }>("GET /jobs", await v1.jobs.$get())).items,
-    getJob: async (name) =>
-      read(`GET /jobs/${name}`, await v1.jobs[":name"].$get({ param: { name } })),
-    listPipelines: async () =>
-      (await read<{ items: Pipeline[] }>("GET /pipelines", await v1.pipelines.$get())).items,
-    getPipeline: async (name) =>
-      read(`GET /pipelines/${name}`, await v1.pipelines[":name"].$get({ param: { name } })),
-    listExecutions: async (filter) =>
-      read(
-        "GET /executions",
-        await v1.executions.$get({ query: query(filter) as Record<string, string> }),
+    me: () =>
+      one(
+        "GET /me",
+        () => me.getMe(),
+        (r) => r.me,
       ),
-    getExecution: async (id) =>
-      read(`GET /executions/${id}`, await v1.executions[":id"].$get({ param: { id } })),
-    getLogs: async (id, q) =>
-      read(
-        `GET /executions/${id}/logs`,
-        await v1.executions[":id"].logs.$get({
-          param: { id },
-          query: query(q) as Record<string, string>,
-        }),
+    listJobs: () => call("GET /jobs", async () => (await jobs.listJobs()).items),
+    getJob: (name) => {
+      const what = `GET /jobs/${name}`;
+      return one(
+        what,
+        () => jobs.getJob({ name }),
+        (r) => r.job,
+      );
+    },
+    listPipelines: () =>
+      call("GET /pipelines", async () => (await pipelines.listPipelines()).items),
+    getPipeline: (name) => {
+      const what = `GET /pipelines/${name}`;
+      return one(
+        what,
+        () => pipelines.getPipeline({ name }),
+        (r) => r.pipeline,
+      );
+    },
+    listExecutions: (filter) =>
+      call("GET /executions", async () =>
+        page(await executions.listExecutions({ ...filter, status: status(filter.status) })),
       ),
-    listPipelineRuns: async (filter) =>
-      read(
-        "GET /pipeline-runs",
-        await v1["pipeline-runs"].$get({ query: query(filter) as Record<string, string> }),
+    getExecution: (id) => {
+      const what = `GET /executions/${id}`;
+      return one(
+        what,
+        () => executions.getExecution({ id }),
+        (r) => r.execution,
+      );
+    },
+    getLogs: (id, { nextToken, since }) =>
+      call(`GET /executions/${id}/logs`, async () => {
+        const res = await executions.getExecutionLogs({
+          id,
+          nextToken,
+          ...(since !== undefined ? { since: timestampFromMs(since) } : {}),
+        });
+        return {
+          events: res.events.map((e) => ({
+            timestamp: e.timestamp ? Number(timestampMs(e.timestamp)) : 0,
+            message: e.message,
+          })),
+          ...(res.nextToken ? { nextToken: res.nextToken } : {}),
+          running: res.running,
+        };
+      }),
+    listPipelineRuns: (filter) =>
+      call("GET /pipeline-runs", async () =>
+        page(await pipelines.listPipelineRuns({ ...filter, status: status(filter.status) })),
       ),
-    getPipelineRun: async (id) =>
-      read(`GET /pipeline-runs/${id}`, await v1["pipeline-runs"][":id"].$get({ param: { id } })),
-    runJob: async (name, override, idempotencyKey) =>
-      read(
-        `POST /jobs/${name}/runs`,
-        await v1.jobs[":name"].runs.$post({
-          param: { name },
-          header: { "idempotency-key": idempotencyKey },
-          json: override,
-        }),
-        202,
-      ),
-    runPipeline: async (name, override, idempotencyKey) =>
-      read(
-        `POST /pipelines/${name}/runs`,
-        await v1.pipelines[":name"].runs.$post({
-          param: { name },
-          header: { "idempotency-key": idempotencyKey },
-          json: override,
-        }),
-        202,
-      ),
-    stopExecution: async (id) =>
-      read(
-        `POST /executions/${id}/stop`,
-        await v1.executions[":id"].stop.$post({ param: { id } }),
-        202,
-      ),
-    listAuditLogs: async (filter) =>
-      read(
-        "GET /audit-logs",
-        await v1["audit-logs"].$get({ query: query(filter) as Record<string, string> }),
-      ),
-    getConfigRevision: async (id) =>
-      read(`GET /config/revisions/${id}`, await v1.config.revisions[":id"].$get({ param: { id } })),
-    retryPipelineRun: async (id, idempotencyKey) =>
-      read(
-        `POST /pipeline-runs/${id}/retry`,
-        await v1["pipeline-runs"][":id"].retry.$post({
-          param: { id },
-          header: { "idempotency-key": idempotencyKey },
-        }),
-        202,
-      ),
-    stopPipelineRun: async (id) =>
-      read(
-        `POST /pipeline-runs/${id}/stop`,
-        await v1["pipeline-runs"][":id"].stop.$post({ param: { id } }),
-        202,
-      ),
+    getPipelineRun: (id) => {
+      const what = `GET /pipeline-runs/${id}`;
+      return one(
+        what,
+        () => pipelines.getPipelineRun({ id }),
+        (r) => r.run,
+      );
+    },
+    runJob: (name, override, key) => {
+      const what = `POST /jobs/${name}/runs`;
+      return one(
+        what,
+        () => executions.runJob({ name, ...override }, idempotency(key)),
+        (r) => r.execution,
+      );
+    },
+    runPipeline: (name, override, key) => {
+      const what = `POST /pipelines/${name}/runs`;
+      return one(
+        what,
+        () => pipelines.runPipeline({ name, ...override }, idempotency(key)),
+        (r) => r.run,
+      );
+    },
+    stopExecution: (id) => {
+      const what = `POST /executions/${id}/stop`;
+      return one(
+        what,
+        () => executions.stopExecution({ id }),
+        (r) => r.execution,
+      );
+    },
+    stopPipelineRun: (id) => {
+      const what = `POST /pipeline-runs/${id}/stop`;
+      return one(
+        what,
+        () => pipelines.stopPipelineRun({ id }),
+        (r) => r.run,
+      );
+    },
+    retryPipelineRun: (id, key) => {
+      const what = `POST /pipeline-runs/${id}/retry`;
+      return one(
+        what,
+        () => pipelines.retryPipelineRun({ id }, idempotency(key)),
+        (r) => r.run,
+      );
+    },
+    listAuditLogs: (filter) =>
+      call("GET /audit-logs", async () => page(await audit.listAuditLogs(filter))),
+    getConfigRevision: (id) => {
+      const what = `GET /config/revisions/${id}`;
+      return one(
+        what,
+        () => audit.getConfigRevision({ id }),
+        (r) => r.revision,
+      );
+    },
   };
 };

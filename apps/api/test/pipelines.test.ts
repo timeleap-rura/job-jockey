@@ -1,4 +1,5 @@
-// The pipeline routes against real SQL (PGlite) and in-memory AWS ports.
+// The pipeline and audit RPCs against real SQL (PGlite) and in-memory AWS ports.
+import { toJson } from "@bufbuild/protobuf";
 import { type Db, schema } from "@job-jockey/core/db";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import {
@@ -7,9 +8,18 @@ import {
   MemoryWorkflowEngine,
 } from "@job-jockey/core/testing";
 import { createTestDb } from "@job-jockey/core/testing/db";
+import {
+  ActorType,
+  ExecutionStatus,
+  GetConfigRevisionResponseSchema,
+  NodeStatus,
+  ScheduleTargetType,
+  TriggerRule,
+} from "@job-jockey/proto";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
+import { clientsFor, failure } from "./support.ts";
 
 const claims = (extra: object) =>
   ({
@@ -89,129 +99,141 @@ afterEach(async () => {
   await close();
 });
 
-const request = (method: string, path: string, token: string, body?: unknown, headers = {}) =>
-  app.request(`/api/v1${path}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${token}`,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-      ...headers,
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-const get = (path: string, token = "viewer") => request("GET", path, token);
-const post = (path: string, token: string, body?: unknown, headers = {}) =>
-  request("POST", path, token, body, headers);
-
-type Run = { id: string; status: string; nodes: { id: string; status: string }[] };
+const viewer = () => clientsFor(app, "viewer");
+const operator = () => clientsFor(app, "operator");
 
 describe("pipelines", () => {
   it("lists and shows pipelines with their schedules", async () => {
-    const { items } = (await (await get("/pipelines")).json()) as {
-      items: { name: string; schedules: { name: string }[] }[];
-    };
+    const { items } = await viewer().pipelines.listPipelines();
     expect(items.map((p) => [p.name, p.schedules.map((s) => s.name)])).toEqual([
       ["etl", ["nightly"]],
     ]);
-    expect(((await (await get("/pipelines/etl")).json()) as { name: string }).name).toBe("etl");
-    expect((await get("/pipelines/nope")).status).toBe(404);
-    const schedules = (await (await get("/schedules?targetType=pipeline")).json()) as {
-      items: { target: string }[];
-    };
+    expect(items[0]?.nodes.map((n) => [n.id, n.dependsOn, n.triggerRule])).toEqual([
+      ["extract", [], TriggerRule.ALL_SUCCESS],
+      ["load", ["extract"], TriggerRule.ALL_SUCCESS],
+    ]);
+    expect((await viewer().pipelines.getPipeline({ name: "etl" })).pipeline?.name).toBe("etl");
+    await failure(viewer().pipelines.getPipeline({ name: "nope" }), 404);
+    const schedules = await viewer().jobs.listSchedules({
+      targetType: ScheduleTargetType.PIPELINE,
+    });
     expect(schedules.items.map((s) => s.target)).toEqual(["etl"]);
   });
 });
 
 describe("pipeline runs", () => {
   it("starts a run for operators, with allowed overrides and Idempotency-Key", async () => {
-    expect((await post("/pipelines/etl/runs", "viewer")).status).toBe(403);
-    expect((await post("/pipelines/nope/runs", "operator")).status).toBe(404);
-    expect((await post("/pipelines/etl/runs", "operator", { timeoutSeconds: 60 })).status).toBe(
-      400,
-    );
-    expect((await post("/pipelines/etl/runs", "operator", { other: 1 })).status).toBe(400);
+    await failure(viewer().pipelines.runPipeline({ name: "etl" }), 403);
+    await failure(operator().pipelines.runPipeline({ name: "nope" }), 404);
+    await failure(operator().pipelines.runPipeline({ name: "etl", timeoutSeconds: 60 }), 400);
+    const unknownField = await app.request("/api/v1/pipelines/etl/runs", {
+      method: "POST",
+      headers: { authorization: "Bearer operator", "content-type": "application/json" },
+      body: '{"other":1}',
+    });
+    expect(unknownField.status).toBe(400);
 
     const headers = { "idempotency-key": "k1" };
-    const res = await post("/pipelines/etl/runs", "operator", { input: { day: "x" } }, headers);
-    expect(res.status).toBe(202);
-    const run = (await res.json()) as Run & { triggeredBy: string; input: unknown };
+    const { run } = await operator().pipelines.runPipeline(
+      { name: "etl", input: { day: "x" } },
+      { headers },
+    );
     expect(run).toMatchObject({
-      status: "RUNNING",
+      status: ExecutionStatus.RUNNING,
       triggeredBy: "user:google_alice",
       input: { day: "x" },
-      nodes: [
-        { id: "extract", status: "RUNNING" },
-        { id: "load", status: "PENDING" },
-      ],
     });
-    const again = await post("/pipelines/etl/runs", "operator", { input: { day: "x" } }, headers);
-    expect(((await again.json()) as Run).id).toBe(run.id);
+    expect(run?.nodes.map((n) => [n.node?.id, n.status])).toEqual([
+      ["extract", NodeStatus.RUNNING],
+      ["load", NodeStatus.PENDING],
+    ]);
+    const again = await operator().pipelines.runPipeline(
+      { name: "etl", input: { day: "x" } },
+      { headers },
+    );
+    expect(again.run?.id).toBe(run?.id);
     expect(deps.engine.executions.size).toBe(1);
   });
 
   it("lists, shows and stops runs", async () => {
-    const started = (await (await post("/pipelines/etl/runs", "operator")).json()) as Run;
-    const page = (await (await get("/pipeline-runs?pipeline=etl&limit=1")).json()) as {
-      items: { id: string; nodes?: unknown }[];
-      nextCursor: string | null;
-    };
-    expect(page.items.map((r) => r.id)).toEqual([started.id]);
-    expect(page.items[0]?.nodes).toBeUndefined();
-    expect(page.nextCursor).toBeNull();
-    expect((await get("/pipeline-runs?status=DONE")).status).toBe(400);
+    const id = (await operator().pipelines.runPipeline({ name: "etl" })).run?.id ?? "";
+    const page = await viewer().pipelines.listPipelineRuns({ pipeline: "etl", limit: 1 });
+    expect(page.items.map((r) => r.id)).toEqual([id]);
+    expect(page.items[0]?.nodes).toEqual([]);
+    expect(page.nextCursor).toBeUndefined();
+    const done = await app.request("/api/v1/pipeline-runs?status=DONE", {
+      headers: { authorization: "Bearer viewer" },
+    });
+    expect(done.status).toBe(400);
 
-    const shown = (await (await get(`/pipeline-runs/${started.id}`)).json()) as Run;
-    expect(shown.nodes.map((n) => n.id)).toEqual(["extract", "load"]);
-    expect((await get(`/pipeline-runs/${crypto.randomUUID()}`)).status).toBe(404);
+    const shown = await viewer().pipelines.getPipelineRun({ id });
+    expect(shown.run?.nodes.map((n) => n.node?.id)).toEqual(["extract", "load"]);
+    await failure(viewer().pipelines.getPipelineRun({ id: crypto.randomUUID() }), 404);
 
-    expect((await post(`/pipeline-runs/${started.id}/stop`, "viewer")).status).toBe(403);
-    const stopped = await post(`/pipeline-runs/${started.id}/stop`, "operator");
-    expect(stopped.status).toBe(202);
-    expect(((await stopped.json()) as Run).status).toBe("ABORTED");
-    const again = await post(`/pipeline-runs/${started.id}/stop`, "operator");
-    expect(again.status).toBe(409);
-    expect((await post(`/pipeline-runs/${crypto.randomUUID()}/stop`, "operator")).status).toBe(404);
+    await failure(viewer().pipelines.stopPipelineRun({ id }), 403);
+    const stopped = await operator().pipelines.stopPipelineRun({ id });
+    expect(stopped.run?.status).toBe(ExecutionStatus.ABORTED);
+    await failure(operator().pipelines.stopPipelineRun({ id }), 409);
+    await failure(operator().pipelines.stopPipelineRun({ id: crypto.randomUUID() }), 404);
   });
 
   it("retries a failed run from its failed nodes, for operators", async () => {
-    const started = (await (await post("/pipelines/etl/runs", "operator")).json()) as Run;
-    expect((await post(`/pipeline-runs/${started.id}/retry`, "operator")).status).toBe(409);
-    await post(`/pipeline-runs/${started.id}/stop`, "operator");
-    expect((await post(`/pipeline-runs/${started.id}/retry`, "viewer")).status).toBe(403);
+    const id = (await operator().pipelines.runPipeline({ name: "etl" })).run?.id ?? "";
+    await failure(operator().pipelines.retryPipelineRun({ id }), 409);
+    await operator().pipelines.stopPipelineRun({ id });
+    await failure(viewer().pipelines.retryPipelineRun({ id }), 403);
     const headers = { "idempotency-key": "r1" };
-    const res = await post(`/pipeline-runs/${started.id}/retry`, "operator", undefined, headers);
-    expect(res.status).toBe(202);
-    const retried = (await res.json()) as Run & { retryOf: string };
-    expect(retried).toMatchObject({ retryOf: started.id, status: "RUNNING" });
-    const again = await post(`/pipeline-runs/${started.id}/retry`, "operator", undefined, headers);
-    expect(((await again.json()) as Run).id).toBe(retried.id);
-    expect((await post(`/pipeline-runs/${crypto.randomUUID()}/retry`, "operator")).status).toBe(
-      404,
-    );
+    const { run } = await operator().pipelines.retryPipelineRun({ id }, { headers });
+    expect(run).toMatchObject({ retryOf: id, status: ExecutionStatus.RUNNING });
+    const again = await operator().pipelines.retryPipelineRun({ id }, { headers });
+    expect(again.run?.id).toBe(run?.id);
+    await failure(operator().pipelines.retryPipelineRun({ id: crypto.randomUUID() }), 404);
   });
 });
 
 describe("audit", () => {
   it("lists audit logs and config revisions to readers", async () => {
-    await post("/pipelines/etl/runs", "operator");
-    const logs = (await (await get("/audit-logs?action=pipeline_run.start")).json()) as {
-      items: { actor: string }[];
-    };
-    expect(logs.items.map((e) => e.actor)).toEqual(["user:google_alice"]);
-    expect((await get("/audit-logs?cursor=nope")).status).toBe(400);
+    await operator().pipelines.runPipeline({ name: "etl" });
+    const logs = await viewer().audit.listAuditLogs({ action: "pipeline_run.start" });
+    expect(logs.items.map((e) => [e.actor, e.actorType])).toEqual([
+      ["user:google_alice", ActorType.USER],
+    ]);
+    expect(logs.items[0]?.detail).toBeDefined();
+    await failure(viewer().audit.listAuditLogs({ cursor: "nope" }), 400);
 
     const [revision] = await db
       .insert(schema.configRevisions)
-      .values({ gitSha: "abc", appliedBy: "deploy", diff: { changes: [] } })
+      .values({
+        gitSha: "abc",
+        appliedBy: "deploy",
+        diff: {
+          changes: [
+            {
+              kind: "job",
+              name: "ingest",
+              action: "update",
+              fields: [{ field: "timeoutSeconds", before: 60, after: 120 }],
+            },
+          ],
+        },
+      })
       .returning();
-    const revisions = (await (await get("/config/revisions")).json()) as {
-      items: { gitSha: string }[];
-    };
+    const revisions = await viewer().audit.listConfigRevisions();
     expect(revisions.items.map((r) => r.gitSha)).toEqual(["abc"]);
-    expect(
-      ((await (await get(`/config/revisions/${revision?.id}`)).json()) as { gitSha: string })
-        .gitSha,
-    ).toBe("abc");
-    expect((await get(`/config/revisions/${crypto.randomUUID()}`)).status).toBe(404);
+    const shown = await viewer().audit.getConfigRevision({ id: revision?.id ?? "" });
+    expect(toJson(GetConfigRevisionResponseSchema, shown)).toMatchObject({
+      revision: {
+        gitSha: "abc",
+        changes: [
+          {
+            kind: "KIND_JOB",
+            name: "ingest",
+            action: "ACTION_UPDATE",
+            fields: [{ field: "timeoutSeconds", before: 60, after: 120 }],
+          },
+        ],
+      },
+    });
+    await failure(viewer().audit.getConfigRevision({ id: crypto.randomUUID() }), 404);
   });
 });

@@ -10,7 +10,7 @@ describe("jobs", () => {
     const api = fakeApi();
     api.listJobs.mockResolvedValue([
       job(),
-      job({ name: "load", schedules: [], description: null }),
+      job({ name: "load", schedules: [], description: undefined }),
     ]);
     const { history } = renderConsole("/jobs", api);
     const link = await screen.findByRole("link", { name: "load" });
@@ -41,14 +41,14 @@ describe("jobs", () => {
     const api = fakeApi();
     api.getJob.mockResolvedValue(
       job({
-        description: null,
+        description: undefined,
         retry: { maxAttempts: 0, intervalSeconds: 30, backoffRate: 2 },
-        logGroup: null,
+        logGroup: undefined,
         schedules: [],
         manualRun: { overridable: [] },
       }),
     );
-    api.listExecutions.mockResolvedValue({ items: [], nextCursor: null });
+    api.listExecutions.mockResolvedValue({ items: [] });
     renderConsole("/jobs/extract", api);
     expect(await screen.findByText("from the task definition")).toBeDefined();
     expect(screen.getByText(/No schedules/)).toBeDefined();

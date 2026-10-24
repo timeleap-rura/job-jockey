@@ -5,6 +5,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DescribeExecutionCommand, SFNClient } from "@aws-sdk/client-sfn";
+import type { JsonObject } from "@bufbuild/protobuf";
 import { createApp } from "@job-jockey/api/app";
 import { executionServiceFromEnv } from "@job-jockey/core/aws";
 import { createDb, type Db, schema } from "@job-jockey/core/db";
@@ -13,6 +14,7 @@ import { MemoryWorkflowEngine } from "@job-jockey/core/testing";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { apiClients, executionView, type RunView, runView, statusOf } from "../support/api.ts";
 import {
   applyLocalConfig,
   type LocalEnvironment,
@@ -21,16 +23,8 @@ import {
 import { clientConfig } from "../support/ministack.ts";
 import { bundles } from "../support/paths.ts";
 
-type Node = { id: string; status: string; executionId: string | null };
-type Run = {
-  id: string;
-  status: string;
-  trigger: string;
-  schedule: string | null;
-  error: { error: string; cause: string | null } | null;
-  nodes: Node[];
-};
-type Execution = { id: string; status: string; output: unknown; input: unknown };
+type Run = RunView;
+type Node = Run["nodes"][number];
 
 const ACCOUNT = "000000000000";
 const job = (name: string, input = `{ job: ${name} }`) => `apiVersion: job-jockey/v1
@@ -127,7 +121,7 @@ spec:
 let environment: LocalEnvironment;
 let db: Db;
 let sfn: SFNClient;
-let app: ReturnType<typeof createApp>;
+let api: ReturnType<typeof apiClients>;
 
 beforeAll(async () => {
   environment = await startLocalEnvironment();
@@ -140,34 +134,25 @@ beforeAll(async () => {
     username: "e2e_operator",
     roles: ["operator"],
   } as unknown as CognitoAccessTokenPayload;
-  app = createApp({
-    verifier: { verify: async () => operator },
-    executions: () => executionServiceFromEnv(environment.env, db),
-  });
+  api = apiClients(
+    createApp({
+      verifier: { verify: async () => operator },
+      executions: () => executionServiceFromEnv(environment.env, db),
+    }),
+  );
 });
 
 afterAll(async () => {
   await environment?.stop();
 });
 
-const api = async (method: string, path: string, body?: unknown) => {
-  const res = await app.request(`/api/v1${path}`, {
-    method,
-    headers: {
-      authorization: "Bearer t",
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  return { status: res.status, body: (await res.json()) as unknown };
-};
-const runPipeline = async (name: string, input: object = {}) => {
-  const res = await api("POST", `/pipelines/${name}/runs`, { input });
-  expect(res.status).toBe(202);
-  return res.body as Run;
-};
-const pipelineRun = async (id: string) => (await api("GET", `/pipeline-runs/${id}`)).body as Run;
-const execution = async (id: string) => (await api("GET", `/executions/${id}`)).body as Execution;
+const runPipeline = async (name: string, input: object = {}) =>
+  runView((await api.pipelines.runPipeline({ name, input: input as JsonObject })).run);
+const pipelineRun = async (id: string) => runView((await api.pipelines.getPipelineRun({ id })).run);
+const execution = async (id: string) =>
+  executionView((await api.executions.getExecution({ id })).execution);
+const stopRun = async (id: string) => runView((await api.pipelines.stopPipelineRun({ id })).run);
+const retryRun = async (id: string) => runView((await api.pipelines.retryPipelineRun({ id })).run);
 
 async function waitFor<T>(
   what: string,
@@ -266,20 +251,19 @@ describe("manual pipeline runs", () => {
       () => execution(orders.executionId as string),
       (e) => e.status === "RUNNING",
     );
-    const stopped = await api("POST", `/pipeline-runs/${started.id}/stop`);
-    expect(stopped.status).toBe(202);
-    expect(stopped.body).toMatchObject({
+    const stopped = await stopRun(started.id);
+    expect(stopped).toMatchObject({
       status: "ABORTED",
       error: { error: "Pipeline.Stopped", cause: "stopped by user:e2e_operator" },
     });
-    expect(statuses(stopped.body as Run)).toEqual({
+    expect(statuses(stopped)).toEqual({
       "extract-orders": "ABORTED",
       "extract-customers": "ABORTED",
       load: "ABORTED",
       alert: "ABORTED",
     });
     expect(await workflowStatus(orders.executionId as string)).toBe("ABORTED");
-    expect((await api("POST", `/pipeline-runs/${started.id}/stop`)).status).toBe(409);
+    expect(await statusOf(stopRun(started.id))).toBe(409);
     // The orchestrator's events for the stopped nodes start nothing.
     await new Promise((r) => setTimeout(r, 3000));
     const rows = await db
@@ -327,12 +311,7 @@ it("schedules created by config apply start runs through the pipeline-starter", 
     .where(eq(schema.pipelines.name, "ticking"));
   const runs = await waitFor(
     "a scheduled run of ticking",
-    async () =>
-      (
-        (await api("GET", "/pipeline-runs?pipeline=ticking")).body as {
-          items: Run[];
-        }
-      ).items,
+    async () => (await api.pipelines.listPipelineRuns({ pipeline: "ticking" })).items.map(runView),
     (items) => items.some((r) => r.status === "SUCCEEDED"),
     150_000,
   );
@@ -387,14 +366,12 @@ it("retries a failed run from its failed nodes, keeping what succeeded", async (
     ...files,
     "jobs/flaky.yaml": job("flaky", "{ job: flaky }"),
   });
-  const res = await api("POST", `/pipeline-runs/${failed.id}/retry`);
-  expect(res.status).toBe(202);
-  const retried = res.body as Run & { retryOf: string };
+  const retried = await retryRun(failed.id);
   expect(retried.retryOf).toBe(failed.id);
   const done = await finished(retried.id);
   expect(done.status).toBe("SUCCEEDED");
   const byId = (run: Run) => Object.fromEntries(run.nodes.map((n) => [n.id, n.executionId]));
   expect(byId(done).extract).toBe(byId(failed).extract);
   expect(byId(done).load).not.toBe(byId(failed).load);
-  expect((await api("POST", `/pipeline-runs/${done.id}/retry`)).status).toBe(409);
+  expect(await statusOf(retryRun(done.id))).toBe(409);
 });

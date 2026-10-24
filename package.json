@@ -21,8 +21,9 @@
     "test": "pnpm -r run test",
     "test:e2e": "pnpm build && pnpm --filter @job-jockey/e2e e2e",
     "test:infra": "for m in infra/modules/*/; do [ -d \"$m/tests\" ] || continue; terraform -chdir=\"$m\" init -backend=false -input=false >/dev/null && terraform -chdir=\"$m\" test || exit 1; done",
-    "lint": "biome check .",
-    "format": "biome check --write ."
+    "lint": "biome check . && pnpm --filter @job-jockey/proto lint",
+    "format": "biome check --write . && pnpm --filter @job-jockey/proto exec buf format -w",
+    "proto:generate": "pnpm --filter @job-jockey/proto generate"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.2",

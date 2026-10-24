@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package jobjockey.v1;
+
+import "google/protobuf/struct.proto";
+
+// The body of every non-2xx response.
+message Error {
+  string message = 1;
+}
+
+enum ExecutionStatus {
+  EXECUTION_STATUS_UNSPECIFIED = 0;
+  EXECUTION_STATUS_PENDING = 1;
+  EXECUTION_STATUS_RUNNING = 2;
+  EXECUTION_STATUS_SUCCEEDED = 3;
+  EXECUTION_STATUS_FAILED = 4;
+  EXECUTION_STATUS_TIMED_OUT = 5;
+  EXECUTION_STATUS_ABORTED = 6;
+  EXECUTION_STATUS_SKIPPED = 7;
+}
+
+enum Trigger {
+  TRIGGER_UNSPECIFIED = 0;
+  TRIGGER_SCHEDULED = 1;
+  TRIGGER_MANUAL = 2;
+  TRIGGER_PIPELINE = 3;
+}
+
+enum ConcurrencyPolicy {
+  CONCURRENCY_POLICY_UNSPECIFIED = 0;
+  CONCURRENCY_POLICY_ALLOW = 1;
+  CONCURRENCY_POLICY_SKIP = 2;
+  CONCURRENCY_POLICY_QUEUE = 3;
+}
+
+message Concurrency {
+  ConcurrencyPolicy policy = 1;
+  int32 max = 2;
+  // Only with CONCURRENCY_POLICY_QUEUE.
+  optional int32 max_wait_seconds = 3;
+}
+
+enum NotificationEvent {
+  NOTIFICATION_EVENT_UNSPECIFIED = 0;
+  NOTIFICATION_EVENT_FAILURE = 1;
+  NOTIFICATION_EVENT_SUCCESS = 2;
+  NOTIFICATION_EVENT_TIMEOUT = 3;
+  NOTIFICATION_EVENT_SKIPPED = 4;
+  NOTIFICATION_EVENT_LONG_RUNNING = 5;
+}
+
+message Notification {
+  repeated NotificationEvent on = 1;
+  string destination = 2;
+  // Only with NOTIFICATION_EVENT_LONG_RUNNING.
+  optional int32 long_running_after_seconds = 3;
+}
+
+enum OverridableField {
+  OVERRIDABLE_FIELD_UNSPECIFIED = 0;
+  OVERRIDABLE_FIELD_INPUT = 1;
+  OVERRIDABLE_FIELD_TIMEOUT_SECONDS = 2;
+}
+
+message ManualRun {
+  repeated OverridableField overridable = 1;
+}
+
+enum ScheduleTargetType {
+  SCHEDULE_TARGET_TYPE_UNSPECIFIED = 0;
+  SCHEDULE_TARGET_TYPE_JOB = 1;
+  SCHEDULE_TARGET_TYPE_PIPELINE = 2;
+}
+
+message Schedule {
+  ScheduleTargetType target_type = 1;
+  string target = 2;
+  string name = 3;
+  // e.g. "cron(0 9 ? * MON-FRI *)" or "rate(5 minutes)".
+  string expression = 4;
+  string timezone = 5;
+  bool enabled = 6;
+  google.protobuf.Struct input = 7;
+  // RFC 3339, as written in config/.
+  optional string start_at = 8;
+  optional string end_at = 9;
+}
+
+message ErrorInfo {
+  string error = 1;
+  optional string cause = 2;
+}

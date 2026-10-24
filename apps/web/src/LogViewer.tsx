@@ -2,13 +2,12 @@
 // seconds while the execution runs (GET /executions/{id}/logs with `since`).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useConsole } from "./components.tsx";
-import type { LogPage } from "./data.ts";
+import type { LogEvent, LogPage } from "./data.ts";
 import { formatLogTime } from "./format.ts";
 
-type LogEvent = LogPage["events"][number];
 type State = {
   events: LogEvent[];
-  nextToken: string | null;
+  nextToken: string | undefined;
   loaded: boolean;
   error: string | null;
 };
@@ -29,7 +28,7 @@ const merge = (state: State, page: LogPage): State => {
   };
 };
 
-const empty: State = { events: [], nextToken: null, loaded: false, error: null };
+const empty: State = { events: [], nextToken: undefined, loaded: false, error: null };
 
 export function LogViewer({ executionId, running }: { executionId: string; running: boolean }) {
   const { api } = useConsole();

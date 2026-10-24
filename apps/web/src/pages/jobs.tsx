@@ -12,7 +12,13 @@ import {
   useConsole,
 } from "../components.tsx";
 import type { RunOverride } from "../data.ts";
-import { describeConcurrency, describeNotifications } from "../format.ts";
+import {
+  describeConcurrency,
+  describeNotifications,
+  overridableFields,
+  runnerOf,
+  targetJson,
+} from "../format.ts";
 import { RunForm } from "../RunForm.tsx";
 
 export const LIST_REFRESH_MS = 10_000;
@@ -46,7 +52,7 @@ export function JobsPage() {
                         {j.name}
                       </Link>
                     </td>
-                    <td>{j.runner}</td>
+                    <td>{runnerOf(j)}</td>
                     <td>{j.ownerTeam}</td>
                     <td>
                       {j.schedules.length === 0
@@ -99,27 +105,22 @@ export function JobPage() {
               <KeyValues
                 items={[
                   ["Owner", j.ownerTeam],
-                  ["Runner", j.runner],
+                  ["Runner", runnerOf(j)],
                   ["Timeout", `${j.timeoutSeconds}s per attempt`],
                   [
                     "Retry",
-                    j.retry.maxAttempts === 0
+                    !j.retry || j.retry.maxAttempts === 0
                       ? "none"
                       : `up to ${j.retry.maxAttempts} times, ${j.retry.intervalSeconds}s × ${j.retry.backoffRate}^n`,
                   ],
                   ["Concurrency", describeConcurrency(j.concurrency)],
                   ["Notifications", describeNotifications(j.notifications)],
                   ["Log group", j.logGroup ?? "from the task definition"],
-                  [
-                    "Manual overrides",
-                    j.manualRun.overridable.length > 0
-                      ? j.manualRun.overridable.join(", ")
-                      : "none",
-                  ],
+                  ["Manual overrides", overridableFields(j.manualRun).join(", ") || "none"],
                 ]}
               />
               <h3>Target</h3>
-              <Json value={j.target} label="target" />
+              <Json value={targetJson(j)} label="target" />
               <h3>Input</h3>
               <Json value={j.input} label="input" />
             </Section>
@@ -128,7 +129,7 @@ export function JobPage() {
             </Section>
             <Section title="Run">
               <RunForm
-                overridable={j.manualRun.overridable}
+                overridable={overridableFields(j.manualRun)}
                 onRun={(override, key) => run.mutateAsync({ override, key })}
               />
             </Section>

@@ -1,6 +1,7 @@
 // Starts a manual run. Only the fields the definition lists in manualRun.overridable can be
 // overridden, and only for this run. One Idempotency-Key per form, so a double submit (or a retry
 // after a lost response) starts one run.
+import type { JsonObject } from "@bufbuild/protobuf";
 import { type FormEvent, useState } from "react";
 import { useCanExecute } from "./components.tsx";
 import type { RunOverride } from "./data.ts";
@@ -38,7 +39,7 @@ export function RunForm({
         setError("Input must be a JSON object.");
         return;
       }
-      if (Object.keys(parsed).length > 0) override.input = parsed as Record<string, unknown>;
+      if (Object.keys(parsed).length > 0) override.input = parsed as JsonObject;
     }
     if (overridable.includes("timeoutSeconds") && timeoutSeconds !== "") {
       const seconds = Number(timeoutSeconds);

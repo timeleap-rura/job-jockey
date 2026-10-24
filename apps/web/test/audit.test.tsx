@@ -1,32 +1,34 @@
+import { fromJson, type JsonValue } from "@bufbuild/protobuf";
+import { ValueSchema } from "@bufbuild/protobuf/wkt";
+import { ActorType } from "@job-jockey/proto";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiError } from "../src/query.ts";
-import { fakeApi, renderConsole, searchOf } from "./support/console.tsx";
+import { auditLog, configRevision, fakeApi, renderConsole, searchOf } from "./support/console.tsx";
 
 afterEach(cleanup);
 
-const entry = (resourceType: string, resourceId: string | null, extra = {}) => ({
-  id: crypto.randomUUID(),
-  at: "2026-10-24T01:00:00.000Z",
-  actor: "client:ci",
-  actorType: "client" as const,
-  action: "execution.stop",
-  resourceType,
-  resourceId,
-  detail: null,
-  ...extra,
-});
+const entry = (resourceType: string, resourceId?: string, detail?: JsonValue) =>
+  auditLog({
+    id: crypto.randomUUID(),
+    actor: "client:ci",
+    actorType: ActorType.CLIENT,
+    action: "execution.stop",
+    resourceType,
+    resourceId,
+    detail: detail === undefined ? undefined : fromJson(ValueSchema, detail),
+  });
 
 describe("audit log", () => {
   it("lists who did what, linking each resource, filtered by action in the address", async () => {
     const api = fakeApi();
     api.listAuditLogs.mockResolvedValue({
       items: [
-        entry("execution", "11111111-1111-4111-8111-111111111111", { detail: { job: "extract" } }),
+        entry("execution", "11111111-1111-4111-8111-111111111111", { job: "extract" }),
         entry("pipeline_run", "22222222-2222-4222-8222-222222222222"),
         entry("config_revision", "33333333-3333-4333-8333-333333333333"),
         entry("other", "44444444-4444-4444-8444-444444444444"),
-        entry("other", null),
+        entry("other"),
       ],
       nextCursor: "c1",
     });
@@ -63,14 +65,8 @@ describe("audit log", () => {
 
   it("says when nothing was recorded, and when a revision changed nothing", async () => {
     const api = fakeApi();
-    api.listAuditLogs.mockResolvedValue({ items: [], nextCursor: null });
-    api.getConfigRevision.mockResolvedValue({
-      id: "r",
-      gitSha: "abc",
-      appliedBy: "deploy",
-      appliedAt: "2026-10-24T01:00:00.000Z",
-      changes: [],
-    });
+    api.listAuditLogs.mockResolvedValue({ items: [] });
+    api.getConfigRevision.mockResolvedValue(configRevision({ id: "r", changes: [] }));
     renderConsole("/audit", api);
     expect(await screen.findByText("Nothing has been recorded.")).toBeDefined();
     cleanup();

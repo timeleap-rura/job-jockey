@@ -1,33 +1,18 @@
 import type { UserManager } from "oidc-client-ts";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApi } from "../src/api.ts";
+import { describe, expect, it } from "vitest";
+import { createTransport } from "../src/api.ts";
 
-afterEach(() => vi.unstubAllGlobals());
+const transportFor = (user: { access_token: string } | null) =>
+  createTransport({ getUser: async () => user } as unknown as UserManager);
 
-const capture = () => {
-  const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
-    Response.json({ type: "client", id: "x", permissions: [] }),
-  );
-  vi.stubGlobal("fetch", fetch);
-  return fetch;
-};
-
-const headersOf = (fetch: ReturnType<typeof capture>) =>
-  new Headers(fetch.mock.calls[0]?.[1]?.headers as HeadersInit);
-
-describe("createApi", () => {
-  it("sends the signed-in user's access token", async () => {
-    const fetch = capture();
-    const userManager = { getUser: async () => ({ access_token: "token-1" }) };
-    await createApi(userManager as unknown as UserManager).api.v1.me.$get();
-    expect(String(fetch.mock.calls[0]?.[0])).toBe(`${window.location.origin}/api/v1/me`);
-    expect(headersOf(fetch).get("authorization")).toBe("Bearer token-1");
+describe("createTransport", () => {
+  it("talks to the same origin, with the signed-in user's access token", async () => {
+    const transport = transportFor({ access_token: "token-1" });
+    expect(transport.baseUrl).toBe(`${window.location.origin}/api/v1`);
+    expect(await transport.headers?.()).toEqual({ authorization: "Bearer token-1" });
   });
 
   it("sends no Authorization header when signed out", async () => {
-    const fetch = capture();
-    const userManager = { getUser: async () => null };
-    await createApi(userManager as unknown as UserManager).api.v1.me.$get();
-    expect(headersOf(fetch).has("authorization")).toBe(false);
+    expect(await transportFor(null).headers?.()).toEqual({});
   });
 });

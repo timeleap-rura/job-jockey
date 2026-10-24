@@ -1,0 +1,217 @@
+syntax = "proto3";
+
+package jobjockey.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "jobjockey/v1/common.proto";
+import "jobjockey/v1/http.proto";
+
+enum TriggerRule {
+  TRIGGER_RULE_UNSPECIFIED = 0;
+  TRIGGER_RULE_ALL_SUCCESS = 1;
+  TRIGGER_RULE_ALL_DONE = 2;
+  TRIGGER_RULE_ONE_FAILED = 3;
+}
+
+message Node {
+  string id = 1;
+  string job = 2;
+  repeated string depends_on = 3;
+  TriggerRule trigger_rule = 4;
+  google.protobuf.Struct input = 5;
+}
+
+message Pipeline {
+  string name = 1;
+  optional string description = 2;
+  string owner_team = 3;
+  repeated Node nodes = 4;
+  int32 timeout_seconds = 5;
+  Concurrency concurrency = 6;
+  repeated Notification notifications = 7;
+  ManualRun manual_run = 8;
+  repeated Schedule schedules = 9;
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+enum NodeStatus {
+  NODE_STATUS_UNSPECIFIED = 0;
+  NODE_STATUS_PENDING = 1;
+  NODE_STATUS_RUNNING = 2;
+  NODE_STATUS_SUCCEEDED = 3;
+  NODE_STATUS_FAILED = 4;
+  NODE_STATUS_TIMED_OUT = 5;
+  NODE_STATUS_ABORTED = 6;
+  NODE_STATUS_SKIPPED = 7;
+  NODE_STATUS_UPSTREAM_FAILED = 8;
+}
+
+message PipelineRun {
+  string id = 1;
+  string pipeline = 2;
+  Trigger trigger = 3;
+  string triggered_by = 4;
+  optional string schedule = 5;
+  ExecutionStatus status = 6;
+  // The run this one retries.
+  optional string retry_of = 7;
+  google.protobuf.Struct override = 8;
+  // Merged over each node's input (shallow).
+  google.protobuf.Struct input = 9;
+  int32 timeout_seconds = 10;
+  ErrorInfo error = 11;
+  google.protobuf.Timestamp scheduled_at = 12;
+  google.protobuf.Timestamp started_at = 13;
+  google.protobuf.Timestamp finished_at = 14;
+  google.protobuf.Timestamp created_at = 15;
+  // Empty in ListPipelineRuns; filled by GetPipelineRun and the run, stop and retry RPCs.
+  repeated RunNode nodes = 16;
+
+  message RunNode {
+    Node node = 1;
+    NodeStatus status = 2;
+    optional string execution_id = 3;
+    google.protobuf.Timestamp started_at = 4;
+    google.protobuf.Timestamp finished_at = 5;
+  }
+}
+
+message ListPipelinesRequest {}
+
+message ListPipelinesResponse {
+  repeated Pipeline items = 1;
+}
+
+message GetPipelineRequest {
+  string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+}
+
+message GetPipelineResponse {
+  Pipeline pipeline = 1;
+}
+
+// The body of POST /pipelines/{name}/runs; `name` comes from the path. Each override must be
+// listed in the pipeline's manual_run.overridable.
+message RunPipelineRequest {
+  string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+  // Merged over every node's input (shallow).
+  google.protobuf.Struct input = 2;
+  // Of the whole run.
+  optional int32 timeout_seconds = 3 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 31536000
+  }];
+}
+
+message RunPipelineResponse {
+  PipelineRun run = 1;
+}
+
+message ListPipelineRunsRequest {
+  optional string pipeline = 1;
+  ExecutionStatus status = 2 [(buf.validate.field).enum.defined_only = true];
+  // Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+  optional string cursor = 3 [(buf.validate.field).string.uuid = true];
+  // 50 when unset.
+  optional int32 limit = 4 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 200
+  }];
+}
+
+message ListPipelineRunsResponse {
+  repeated PipelineRun items = 1;
+  optional string next_cursor = 2;
+}
+
+message GetPipelineRunRequest {
+  string id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message GetPipelineRunResponse {
+  PipelineRun run = 1;
+}
+
+message StopPipelineRunRequest {
+  string id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message StopPipelineRunResponse {
+  PipelineRun run = 1;
+}
+
+message RetryPipelineRunRequest {
+  string id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message RetryPipelineRunResponse {
+  // The new run.
+  PipelineRun run = 1;
+}
+
+service PipelineService {
+  rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/pipelines"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  rpc GetPipeline(GetPipelineRequest) returns (GetPipelineResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/pipelines/{name}"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  // Accepts the Idempotency-Key header. The run may come back SKIPPED by the concurrency policy.
+  rpc RunPipeline(RunPipelineRequest) returns (RunPipelineResponse) {
+    option (http) = {
+      method: HTTP_METHOD_POST
+      path: "/pipelines/{name}/runs"
+      success_status: 202
+    };
+    option (permission) = PERMISSION_EXECUTE;
+  }
+
+  rpc ListPipelineRuns(ListPipelineRunsRequest) returns (ListPipelineRunsResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/pipeline-runs"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  rpc GetPipelineRun(GetPipelineRunRequest) returns (GetPipelineRunResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/pipeline-runs/{id}"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  // Stops the running nodes; nodes that have not started will not run. 409 when already finished.
+  rpc StopPipelineRun(StopPipelineRunRequest) returns (StopPipelineRunResponse) {
+    option (http) = {
+      method: HTTP_METHOD_POST
+      path: "/pipeline-runs/{id}/stop"
+      success_status: 202
+    };
+    option (permission) = PERMISSION_EXECUTE;
+  }
+
+  // Runs a failed, timed out or stopped run again as a new run, except the nodes that succeeded.
+  // Accepts the Idempotency-Key header. 409 while running or when it succeeded.
+  rpc RetryPipelineRun(RetryPipelineRunRequest) returns (RetryPipelineRunResponse) {
+    option (http) = {
+      method: HTTP_METHOD_POST
+      path: "/pipeline-runs/{id}/retry"
+      success_status: 202
+    };
+    option (permission) = PERMISSION_EXECUTE;
+  }
+}

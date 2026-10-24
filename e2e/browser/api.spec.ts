@@ -1,3 +1,15 @@
+import { toJson } from "@bufbuild/protobuf";
+import { ValueSchema } from "@bufbuild/protobuf/wkt";
+import {
+  ApiError,
+  createClient,
+  ExecutionService,
+  ExecutionStatus,
+  enumLabel,
+  JobService,
+  NodeStatusSchema,
+  PipelineService,
+} from "@job-jockey/proto";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 import { IDP_URL, M2M_CLIENT_ID } from "../support/constants.ts";
 
@@ -9,15 +21,29 @@ const clientCredentialsToken = async (request: APIRequestContext, scope: string)
   return ((await res.json()) as { access_token: string }).access_token;
 };
 
+// The generated clients, as an M2M client in TypeScript uses them (binary protobuf).
+const clientsFor = (baseURL: string | undefined, token: string) => {
+  const transport = {
+    baseUrl: `${baseURL}/api/v1`,
+    headers: () => ({ authorization: `Bearer ${token}` }),
+  };
+  return {
+    jobs: createClient(JobService, transport),
+    executions: createClient(ExecutionService, transport),
+    pipelines: createClient(PipelineService, transport),
+  };
+};
+
+const statusOf = (call: Promise<unknown>) =>
+  call.then(
+    () => 200,
+    (e: unknown) => (e instanceof ApiError ? e.status : Promise.reject(e)),
+  );
+
 test.describe("API through the console origin", () => {
   test("health check is public", async ({ request }) => {
     const res = await request.get("/api/v1/health");
     expect(await res.json()).toEqual({ status: "ok" });
-  });
-
-  test("the OpenAPI document is public", async ({ request }) => {
-    const res = await request.get("/api/v1/openapi.json");
-    expect(((await res.json()) as { info: { title: string } }).info.title).toBe("Job Jockey API");
   });
 
   test("rejects requests without a valid token", async ({ request }) => {
@@ -26,13 +52,12 @@ test.describe("API through the console origin", () => {
     expect(forged.status()).toBe(401);
   });
 
-  test("authorizes M2M clients by scope", async ({ request }) => {
+  test("authorizes M2M clients by scope, answering curl in JSON", async ({ request }) => {
     const token = await clientCredentialsToken(request, "job-jockey/read job-jockey/execute");
     const res = await request.get("/api/v1/me", { headers: { authorization: `Bearer ${token}` } });
+    expect(res.headers()["content-type"]).toBe("application/json");
     expect(await res.json()).toEqual({
-      type: "client",
-      id: M2M_CLIENT_ID,
-      permissions: ["read", "execute"],
+      me: { client: { id: M2M_CLIENT_ID, permissions: ["PERMISSION_READ", "PERMISSION_EXECUTE"] } },
     });
   });
 
@@ -45,115 +70,93 @@ test.describe("API through the console origin", () => {
 
 // Against the sample config (packages/local-stack/config): jobs run for real on MiniStack.
 test.describe("jobs", () => {
-  type Execution = { id: string; status: string; output: unknown };
-  const auth = (token: string) => ({ authorization: `Bearer ${token}` });
-
-  test("lists the jobs applied from the config", async ({ request }) => {
+  test("lists the jobs applied from the config", async ({ request, baseURL }) => {
     const token = await clientCredentialsToken(request, "job-jockey/read");
-    const res = await request.get("/api/v1/jobs", { headers: auth(token) });
-    const { items } = (await res.json()) as { items: { name: string }[] };
+    const { items } = await clientsFor(baseURL, token).jobs.listJobs();
     expect(items.map((j) => j.name)).toEqual(expect.arrayContaining(["extract", "load"]));
   });
 
-  test("runs a job manually and shows its result and logs", async ({ request }) => {
+  test("runs a job manually and shows its result and logs", async ({ request, baseURL }) => {
     const token = await clientCredentialsToken(request, "job-jockey/read job-jockey/execute");
-    const res = await request.post("/api/v1/jobs/extract/runs", {
-      headers: { ...auth(token), "idempotency-key": crypto.randomUUID() },
-      data: { input: { from: "e2e" } },
+    const { executions } = clientsFor(baseURL, token);
+    const started = await executions.runJob(
+      { name: "extract", input: { from: "e2e" } },
+      { headers: { "idempotency-key": crypto.randomUUID() } },
+    );
+    const id = started.execution?.id ?? "";
+
+    await expect
+      .poll(async () => (await executions.getExecution({ id })).execution?.status, {
+        timeout: 60_000,
+      })
+      .toBe(ExecutionStatus.SUCCEEDED);
+    const { execution } = await executions.getExecution({ id });
+    expect(execution?.output && toJson(ValueSchema, execution.output)).toEqual({
+      ok: true,
+      input: { step: "extract", from: "e2e" },
     });
-    expect(res.status()).toBe(202);
-    const { id } = (await res.json()) as Execution;
 
     await expect
       .poll(
         async () =>
-          (
-            (await (
-              await request.get(`/api/v1/executions/${id}`, { headers: auth(token) })
-            ).json()) as Execution
-          ).status,
-        { timeout: 60_000 },
-      )
-      .toBe("SUCCEEDED");
-    const execution = (await (
-      await request.get(`/api/v1/executions/${id}`, { headers: auth(token) })
-    ).json()) as Execution;
-    expect(execution.output).toEqual({ ok: true, input: { step: "extract", from: "e2e" } });
-
-    await expect
-      .poll(
-        async () => {
-          const logs = (await (
-            await request.get(`/api/v1/executions/${id}/logs`, { headers: auth(token) })
-          ).json()) as { events: { message: string }[] };
-          return logs.events.some((e) => e.message.includes("sample job ran"));
-        },
+          (await executions.getExecutionLogs({ id })).events.some((e) =>
+            e.message.includes("sample job ran"),
+          ),
         { timeout: 30_000 },
       )
       .toBe(true);
   });
 
-  test("stops a running job", async ({ request }) => {
+  test("stops a running job", async ({ request, baseURL }) => {
     const token = await clientCredentialsToken(request, "job-jockey/read job-jockey/execute");
-    const res = await request.post("/api/v1/jobs/extract/runs", {
-      headers: auth(token),
-      data: { input: { sleepSeconds: 60 } },
-    });
-    const { id } = (await res.json()) as Execution;
-    const status = async () =>
-      (
-        (await (
-          await request.get(`/api/v1/executions/${id}`, { headers: auth(token) })
-        ).json()) as Execution
-      ).status;
-    await expect.poll(status, { timeout: 60_000 }).toBe("RUNNING");
-    const stopped = await request.post(`/api/v1/executions/${id}/stop`, { headers: auth(token) });
-    expect(stopped.status()).toBe(202);
-    expect(((await stopped.json()) as Execution).status).toBe("ABORTED");
+    const { executions } = clientsFor(baseURL, token);
+    const started = await executions.runJob({ name: "extract", input: { sleepSeconds: 60 } });
+    const id = started.execution?.id ?? "";
+    await expect
+      .poll(async () => (await executions.getExecution({ id })).execution?.status, {
+        timeout: 60_000,
+      })
+      .toBe(ExecutionStatus.RUNNING);
+    const stopped = await executions.stopExecution({ id });
+    expect(stopped.execution?.status).toBe(ExecutionStatus.ABORTED);
   });
 
-  test("forbids running jobs without the execute scope", async ({ request }) => {
+  test("forbids running jobs without the execute scope", async ({ request, baseURL }) => {
     const token = await clientCredentialsToken(request, "job-jockey/read");
-    const res = await request.post("/api/v1/jobs/extract/runs", { headers: auth(token), data: {} });
-    expect(res.status()).toBe(403);
+    const { executions } = clientsFor(baseURL, token);
+    expect(await statusOf(executions.runJob({ name: "extract" }))).toBe(403);
   });
 });
 
 test.describe("pipelines", () => {
-  type Run = { id: string; status: string; nodes: { id: string; status: string }[] };
-  const auth = (token: string) => ({ authorization: `Bearer ${token}` });
-
-  test("runs a pipeline manually and shows each node", async ({ request }) => {
+  test("runs a pipeline manually and shows each node", async ({ request, baseURL }) => {
     const token = await clientCredentialsToken(request, "job-jockey/read job-jockey/execute");
-    const listed = (await (
-      await request.get("/api/v1/pipelines", { headers: auth(token) })
-    ).json()) as { items: { name: string }[] };
+    const { pipelines } = clientsFor(baseURL, token);
+    const listed = await pipelines.listPipelines();
     expect(listed.items.map((p) => p.name)).toContain("sample-etl");
 
-    const res = await request.post("/api/v1/pipelines/sample-etl/runs", {
-      headers: { ...auth(token), "idempotency-key": crypto.randomUUID() },
-      data: { input: { from: "e2e" } },
-    });
-    expect(res.status()).toBe(202);
-    const { id } = (await res.json()) as Run;
-    const run = async () =>
-      (await (
-        await request.get(`/api/v1/pipeline-runs/${id}`, { headers: auth(token) })
-      ).json()) as Run;
-    await expect.poll(async () => (await run()).status, { timeout: 90_000 }).toBe("SUCCEEDED");
-    expect(Object.fromEntries((await run()).nodes.map((n) => [n.id, n.status]))).toEqual({
+    const started = await pipelines.runPipeline(
+      { name: "sample-etl", input: { from: "e2e" } },
+      { headers: { "idempotency-key": crypto.randomUUID() } },
+    );
+    const id = started.run?.id ?? "";
+    const run = async () => (await pipelines.getPipelineRun({ id })).run;
+    await expect
+      .poll(async () => (await run())?.status, { timeout: 90_000 })
+      .toBe(ExecutionStatus.SUCCEEDED);
+    const nodes = (await run())?.nodes ?? [];
+    expect(
+      Object.fromEntries(nodes.map((n) => [n.node?.id, enumLabel(NodeStatusSchema, n.status)])),
+    ).toEqual({
       "extract-orders": "SUCCEEDED",
       "extract-customers": "SUCCEEDED",
       load: "SUCCEEDED",
     });
   });
 
-  test("forbids running pipelines without the execute scope", async ({ request }) => {
+  test("forbids running pipelines without the execute scope", async ({ request, baseURL }) => {
     const token = await clientCredentialsToken(request, "job-jockey/read");
-    const res = await request.post("/api/v1/pipelines/sample-etl/runs", {
-      headers: auth(token),
-      data: {},
-    });
-    expect(res.status()).toBe(403);
+    const { pipelines } = clientsFor(baseURL, token);
+    expect(await statusOf(pipelines.runPipeline({ name: "sample-etl" }))).toBe(403);
   });
 });

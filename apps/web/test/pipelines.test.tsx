@@ -1,3 +1,4 @@
+import { ExecutionStatus, ScheduleTargetType, Trigger } from "@job-jockey/proto";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/query.ts";
@@ -6,7 +7,9 @@ import {
   pipeline,
   pipelineRun,
   renderConsole,
+  runSummary,
   searchOf,
+  ts,
   viewer,
 } from "./support/console.tsx";
 
@@ -25,18 +28,18 @@ describe("pipelines", () => {
       pipeline(),
       pipeline({
         name: "nightly",
-        description: null,
+        description: undefined,
         schedules: [
           {
-            targetType: "pipeline",
+            targetType: ScheduleTargetType.PIPELINE,
             target: "nightly",
             name: "nightly",
             expression: "cron(0 2 * * ? *)",
             timezone: "Asia/Tokyo",
             enabled: true,
             input: {},
-            startAt: null,
-            endAt: null,
+            startAt: undefined,
+            endAt: undefined,
           },
         ],
       }),
@@ -85,7 +88,7 @@ describe("pipelines", () => {
   it("shows pipelines without overrides or description", async () => {
     const api = fakeApi(viewer);
     api.getPipeline.mockResolvedValue(
-      pipeline({ description: null, manualRun: { overridable: [] } }),
+      pipeline({ description: undefined, manualRun: { overridable: [] } }),
     );
     renderConsole("/pipelines/etl", api);
     expect(await screen.findByText(/Running needs the operator role/)).toBeDefined();
@@ -96,9 +99,7 @@ describe("pipeline runs", () => {
   it("lists runs, filtered by pipeline and status, with paging in the address", async () => {
     const api = fakeApi();
     api.listPipelineRuns.mockResolvedValue({
-      items: [
-        (({ nodes: _, ...s }) => s)(pipelineRun({ trigger: "scheduled", schedule: "nightly" })),
-      ],
+      items: [runSummary({ trigger: Trigger.SCHEDULED, schedule: "nightly" })],
       nextCursor: "22222222-2222-4222-8222-222222222222",
     });
     const { history } = renderConsole("/pipeline-runs", api);
@@ -185,8 +186,8 @@ describe("pipeline runs", () => {
     const api = fakeApi(viewer);
     api.getPipelineRun.mockResolvedValue(
       pipelineRun({
-        status: "FAILED",
-        finishedAt: "2026-10-24T01:10:00.000Z",
+        status: ExecutionStatus.FAILED,
+        finishedAt: ts("2026-10-24T01:10:00.000Z"),
         error: { error: "Pipeline.NodeFailed", cause: "failed nodes: load" },
       }),
     );
@@ -201,7 +202,7 @@ describe("pipeline runs", () => {
     const api = fakeApi();
     api.getPipelineRun.mockImplementation(async (id) =>
       id === "22222222-2222-4222-8222-222222222222"
-        ? pipelineRun({ id, status: "FAILED" })
+        ? pipelineRun({ id, status: ExecutionStatus.FAILED })
         : pipelineRun({ id, retryOf: "22222222-2222-4222-8222-222222222222" }),
     );
     const { history } = renderConsole("/pipeline-runs/22222222-2222-4222-8222-222222222222", api);
@@ -221,14 +222,14 @@ describe("pipeline runs", () => {
 
   it("shows why a retry failed, and offers no retry to viewers", async () => {
     const api = fakeApi();
-    api.getPipelineRun.mockResolvedValue(pipelineRun({ status: "TIMED_OUT" }));
+    api.getPipelineRun.mockResolvedValue(pipelineRun({ status: ExecutionStatus.TIMED_OUT }));
     api.retryPipelineRun.mockRejectedValue(new ApiError(409, 'pipeline "etl" has been deleted'));
     renderConsole("/pipeline-runs/22222222-2222-4222-8222-222222222222", api);
     fireEvent.click(await screen.findByRole("button", { name: "Retry failed nodes" }));
     expect((await screen.findByRole("alert")).textContent).toBe('pipeline "etl" has been deleted');
     cleanup();
     const viewerApi = fakeApi(viewer);
-    viewerApi.getPipelineRun.mockResolvedValue(pipelineRun({ status: "ABORTED" }));
+    viewerApi.getPipelineRun.mockResolvedValue(pipelineRun({ status: ExecutionStatus.ABORTED }));
     renderConsole("/pipeline-runs/22222222-2222-4222-8222-222222222222", viewerApi);
     expect(await screen.findByText("ABORTED")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Retry failed nodes" })).toBeNull();

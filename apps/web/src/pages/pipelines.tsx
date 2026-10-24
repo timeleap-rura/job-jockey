@@ -1,4 +1,6 @@
 // Pipelines: the list, and one pipeline with its graph, schedules, manual run and recent runs.
+
+import { TriggerRuleSchema } from "@job-jockey/proto";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -11,7 +13,12 @@ import {
   useConsole,
 } from "../components.tsx";
 import type { RunOverride } from "../data.ts";
-import { describeConcurrency, describeNotifications } from "../format.ts";
+import {
+  describeConcurrency,
+  describeNotifications,
+  lowerLabel,
+  overridableFields,
+} from "../format.ts";
 import { PipelineGraph } from "../PipelineGraph.tsx";
 import { RunForm } from "../RunForm.tsx";
 import { LIST_REFRESH_MS } from "./jobs.tsx";
@@ -116,9 +123,13 @@ export function PipelinePage() {
                         </Link>
                       </td>
                       <td>{n.dependsOn.join(", ") || "—"}</td>
-                      <td>{n.dependsOn.length > 0 ? n.triggerRule : "—"}</td>
                       <td>
-                        <code>{JSON.stringify(n.input)}</code>
+                        {n.dependsOn.length > 0
+                          ? lowerLabel(TriggerRuleSchema, n.triggerRule)
+                          : "—"}
+                      </td>
+                      <td>
+                        <code>{JSON.stringify(n.input ?? {})}</code>
                       </td>
                     </tr>
                   ))}
@@ -132,12 +143,7 @@ export function PipelinePage() {
                   ["Timeout", `${p.timeoutSeconds}s for the whole run`],
                   ["Concurrency", describeConcurrency(p.concurrency)],
                   ["Notifications", describeNotifications(p.notifications)],
-                  [
-                    "Manual overrides",
-                    p.manualRun.overridable.length > 0
-                      ? p.manualRun.overridable.join(", ")
-                      : "none",
-                  ],
+                  ["Manual overrides", overridableFields(p.manualRun).join(", ") || "none"],
                 ]}
               />
             </Section>
@@ -146,7 +152,7 @@ export function PipelinePage() {
             </Section>
             <Section title="Run">
               <RunForm
-                overridable={p.manualRun.overridable}
+                overridable={overridableFields(p.manualRun)}
                 onRun={(override, key) => run.mutateAsync({ override, key })}
               />
             </Section>

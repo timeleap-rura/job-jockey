@@ -1,0 +1,133 @@
+syntax = "proto3";
+
+package jobjockey.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "jobjockey/v1/http.proto";
+
+enum ActorType {
+  ACTOR_TYPE_UNSPECIFIED = 0;
+  ACTOR_TYPE_USER = 1;
+  ACTOR_TYPE_CLIENT = 2;
+  ACTOR_TYPE_CI = 3;
+  ACTOR_TYPE_SYSTEM = 4;
+}
+
+message AuditLog {
+  string id = 1;
+  google.protobuf.Timestamp at = 2;
+  // e.g. "user:google_alice".
+  string actor = 3;
+  ActorType actor_type = 4;
+  // e.g. "execution.start". A string rather than an enum so that new actions need no API change.
+  string action = 5;
+  string resource_type = 6;
+  optional string resource_id = 7;
+  google.protobuf.Value detail = 8;
+}
+
+message ConfigRevision {
+  string id = 1;
+  string git_sha = 2;
+  string applied_by = 3;
+  google.protobuf.Timestamp applied_at = 4;
+  repeated Change changes = 5;
+
+  message Change {
+    Kind kind = 1;
+    string name = 2;
+    Action action = 3;
+    repeated FieldChange fields = 4;
+  }
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_DESTINATION = 1;
+    KIND_JOB = 2;
+    KIND_PIPELINE = 3;
+    KIND_SCHEDULE = 4;
+  }
+
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    ACTION_CREATE = 1;
+    ACTION_UPDATE = 2;
+    ACTION_DELETE = 3;
+  }
+
+  message FieldChange {
+    string field = 1;
+    google.protobuf.Value before = 2;
+    google.protobuf.Value after = 3;
+  }
+}
+
+message ListAuditLogsRequest {
+  optional string action = 1;
+  optional string actor = 2;
+  optional string resource_id = 3;
+  // Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+  optional string cursor = 4 [(buf.validate.field).string.uuid = true];
+  // 50 when unset.
+  optional int32 limit = 5 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 200
+  }];
+}
+
+message ListAuditLogsResponse {
+  repeated AuditLog items = 1;
+  optional string next_cursor = 2;
+}
+
+message ListConfigRevisionsRequest {
+  // Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+  optional string cursor = 1 [(buf.validate.field).string.uuid = true];
+  // 50 when unset.
+  optional int32 limit = 2 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 200
+  }];
+}
+
+message ListConfigRevisionsResponse {
+  repeated ConfigRevision items = 1;
+  optional string next_cursor = 2;
+}
+
+message GetConfigRevisionRequest {
+  string id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message GetConfigRevisionResponse {
+  ConfigRevision revision = 1;
+}
+
+service AuditService {
+  // Manual runs, stops, retries and config applies, newest first.
+  rpc ListAuditLogs(ListAuditLogsRequest) returns (ListAuditLogsResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/audit-logs"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  rpc ListConfigRevisions(ListConfigRevisionsRequest) returns (ListConfigRevisionsResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/config/revisions"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  rpc GetConfigRevision(GetConfigRevisionRequest) returns (GetConfigRevisionResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/config/revisions/{id}"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+}

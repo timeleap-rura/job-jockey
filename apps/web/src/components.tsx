@@ -1,8 +1,17 @@
 // Small building blocks shared by the screens.
+
+import { type ExecutionStatus, type NodeStatus, Trigger } from "@job-jockey/proto";
 import { Link } from "@tanstack/react-router";
 import { createContext, type ReactNode, useContext } from "react";
-import type { ConsoleApi, Execution, Me, NodeStatus, PipelineRunPage, Schedule } from "./data.ts";
-import { formatDuration, formatJson, formatTime, statusTone } from "./format.ts";
+import {
+  type ConsoleApi,
+  canExecute,
+  type Execution,
+  type Me,
+  type PipelineRun,
+  type Schedule,
+} from "./data.ts";
+import { formatDuration, formatJson, formatTime, statusLabel, statusTone } from "./format.ts";
 
 // The API and the signed-in principal, for every screen.
 export type ConsoleContextValue = { api: ConsoleApi; me: Me; onLogout: () => void };
@@ -13,10 +22,10 @@ export const useConsole = () => {
   return value;
 };
 // Running and stopping need the execute permission (operator role / execute scope).
-export const useCanExecute = () => useConsole().me.permissions.includes("execute");
+export const useCanExecute = () => canExecute(useConsole().me);
 
-export const StatusBadge = ({ status }: { status: NodeStatus }) => (
-  <span className={`status status-${statusTone(status)}`}>{status}</span>
+export const StatusBadge = ({ status }: { status: ExecutionStatus | NodeStatus }) => (
+  <span className={`status status-${statusTone(status)}`}>{statusLabel(status)}</span>
 );
 
 export const Loading = () => <p className="muted">Loading…</p>;
@@ -75,7 +84,7 @@ export const Json = ({ value, label }: { value: unknown; label: string }) => (
   </figure>
 );
 
-export const ErrorInfo = ({ error }: { error: { error: string; cause: string | null } | null }) =>
+export const ErrorInfo = ({ error }: { error: { error: string; cause?: string } | undefined }) =>
   error ? (
     <div className="error-box" role="note" aria-label="error">
       <strong>{error.error}</strong>
@@ -109,7 +118,7 @@ export const SchedulesTable = ({ schedules }: { schedules: Schedule[] }) =>
             <td>{s.timezone}</td>
             <td>{s.enabled ? "yes" : "no"}</td>
             <td>
-              <code>{JSON.stringify(s.input)}</code>
+              <code>{JSON.stringify(s.input ?? {})}</code>
             </td>
           </tr>
         ))}
@@ -166,13 +175,13 @@ export const ExecutionsTable = ({
   );
 
 export const triggerLabel = (e: {
-  trigger: string;
+  trigger: Trigger;
   triggeredBy: string;
-  schedule: string | null;
-  nodeId?: string | null;
+  schedule?: string;
+  nodeId?: string;
 }) => {
-  if (e.trigger === "scheduled") return `schedule ${e.schedule ?? ""}`.trim();
-  if (e.trigger === "pipeline") return `pipeline node ${e.nodeId ?? ""}`.trim();
+  if (e.trigger === Trigger.SCHEDULED) return `schedule ${e.schedule ?? ""}`.trim();
+  if (e.trigger === Trigger.PIPELINE) return `pipeline node ${e.nodeId ?? ""}`.trim();
   return `manual (${e.triggeredBy})`;
 };
 
@@ -180,7 +189,7 @@ export const PipelineRunsTable = ({
   items,
   showPipeline = true,
 }: {
-  items: PipelineRunPage["items"];
+  items: PipelineRun[];
   showPipeline?: boolean;
 }) =>
   items.length === 0 ? (
@@ -230,7 +239,7 @@ export const Pager = ({
   cursor,
   onPage,
 }: {
-  nextCursor: string | null;
+  nextCursor: string | undefined;
   cursor: string | undefined;
   onPage: (cursor: string | undefined) => void;
 }) =>

@@ -1,9 +1,11 @@
 // Who ran, stopped or retried what, and what each config apply changed.
+
+import { ConfigRevision_ActionSchema, ConfigRevision_KindSchema } from "@job-jockey/proto";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Empty, KeyValues, Pager, QueryView, Section, useConsole } from "../components.tsx";
-import type { AuditLogPage } from "../data.ts";
-import { formatTime } from "../format.ts";
+import type { AuditLog } from "../data.ts";
+import { formatTime, lowerLabel, valueJson } from "../format.ts";
 import { LIST_REFRESH_MS } from "./jobs.tsx";
 
 export const AUDIT_ACTIONS = [
@@ -23,7 +25,7 @@ export const auditSearch = (search: Record<string, unknown>) => ({
   ...(typeof search.cursor === "string" && search.cursor ? { cursor: search.cursor } : {}),
 });
 
-const Resource = ({ entry }: { entry: AuditLogPage["items"][number] }) => {
+const Resource = ({ entry }: { entry: AuditLog }) => {
   const id = entry.resourceId;
   if (!id) return <>{entry.resourceType}</>;
   const label = <code>{id.slice(0, 8)}</code>;
@@ -110,7 +112,7 @@ export function AuditPage() {
                       <td>
                         <Resource entry={e} />
                       </td>
-                      <td>{e.detail ? <code>{JSON.stringify(e.detail)}</code> : ""}</td>
+                      <td>{e.detail ? <code>{JSON.stringify(valueJson(e.detail))}</code> : ""}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -169,14 +171,15 @@ export function ConfigRevisionPage() {
                   <tbody>
                     {r.changes.map((c) => (
                       <tr key={`${c.kind}/${c.name}`}>
-                        <td>{c.action}</td>
-                        <td>{c.kind}</td>
+                        <td>{lowerLabel(ConfigRevision_ActionSchema, c.action)}</td>
+                        <td>{lowerLabel(ConfigRevision_KindSchema, c.kind)}</td>
                         <td>{c.name}</td>
                         <td>
                           {c.fields.map((f) => (
                             <div key={f.field}>
-                              <strong>{f.field}</strong>: <code>{JSON.stringify(f.before)}</code> →{" "}
-                              <code>{JSON.stringify(f.after)}</code>
+                              <strong>{f.field}</strong>:{" "}
+                              <code>{JSON.stringify(valueJson(f.before))}</code> →{" "}
+                              <code>{JSON.stringify(valueJson(f.after))}</code>
                             </div>
                           ))}
                         </td>

@@ -1,8 +1,17 @@
+import { ExecutionStatus, Trigger } from "@job-jockey/proto";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FOLLOW_INTERVAL_MS } from "../src/LogViewer.tsx";
 import { ApiError } from "../src/query.ts";
-import { execution, fakeApi, job, renderConsole, searchOf, viewer } from "./support/console.tsx";
+import {
+  execution,
+  fakeApi,
+  job,
+  renderConsole,
+  searchOf,
+  ts,
+  viewer,
+} from "./support/console.tsx";
 
 const confirm = vi.fn(() => true);
 window.confirm = confirm;
@@ -24,16 +33,16 @@ describe("execution history", () => {
         execution(),
         execution({
           id: "77777777-7777-4777-8777-777777777777",
-          trigger: "scheduled",
+          trigger: Trigger.SCHEDULED,
           schedule: "hourly",
-          status: "RUNNING",
-          finishedAt: null,
+          status: ExecutionStatus.RUNNING,
+          finishedAt: undefined,
         }),
         execution({
           id: "88888888-8888-4888-8888-888888888888",
-          trigger: "pipeline",
+          trigger: Trigger.PIPELINE,
           nodeId: "load",
-          startedAt: null,
+          startedAt: undefined,
         }),
       ],
       nextCursor: "88888888-8888-4888-8888-888888888888",
@@ -65,7 +74,7 @@ describe("execution history", () => {
 
   it("says when there is nothing to show", async () => {
     const api = fakeApi();
-    api.listExecutions.mockResolvedValue({ items: [], nextCursor: null });
+    api.listExecutions.mockResolvedValue({ items: [] });
     renderConsole("/executions", api);
     expect(await screen.findByText("No executions.")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Older" })).toBeNull();
@@ -77,23 +86,21 @@ describe("an execution", () => {
     const api = fakeApi();
     api.getExecution.mockResolvedValue(
       execution({
-        status: "FAILED",
+        status: ExecutionStatus.FAILED,
         override: { input: { day: "x" } },
         error: { error: "Runtime.HandlerError", cause: "boom" },
         attempts: [
           {
             attempt: 1,
-            status: "FAILED",
-            startedAt: "2026-10-24T01:00:00.000Z",
-            finishedAt: "2026-10-24T01:00:02.000Z",
+            status: ExecutionStatus.FAILED,
+            startedAt: ts("2026-10-24T01:00:00.000Z"),
+            finishedAt: ts("2026-10-24T01:00:02.000Z"),
             error: { error: "Runtime.HandlerError", cause: "boom" },
-            requestId: null,
-            taskArn: null,
           },
         ],
         pipelineRunId: "22222222-2222-4222-8222-222222222222",
         nodeId: "load",
-        trigger: "pipeline",
+        trigger: Trigger.PIPELINE,
       }),
     );
     renderConsole(`/executions/${ID}`, api);
@@ -110,7 +117,12 @@ describe("an execution", () => {
   it("refreshes while running, and stops after confirming", async () => {
     const api = fakeApi();
     api.getExecution.mockResolvedValue(
-      execution({ status: "RUNNING", attempts: [], finishedAt: null, timeoutSeconds: null }),
+      execution({
+        status: ExecutionStatus.RUNNING,
+        attempts: [],
+        finishedAt: undefined,
+        timeoutSeconds: undefined,
+      }),
     );
     renderConsole(`/executions/${ID}`, api);
     expect(await screen.findByText("No attempt has finished yet.")).toBeDefined();
@@ -127,7 +139,7 @@ describe("an execution", () => {
 
   it("shows why a stop failed", async () => {
     const api = fakeApi();
-    api.getExecution.mockResolvedValue(execution({ status: "PENDING" }));
+    api.getExecution.mockResolvedValue(execution({ status: ExecutionStatus.PENDING }));
     api.stopExecution.mockRejectedValue(new ApiError(409, "execution is already SUCCEEDED"));
     renderConsole(`/executions/${ID}`, api);
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
@@ -137,19 +149,23 @@ describe("an execution", () => {
   it("says since when a queued execution waits, and when a started one was queued", async () => {
     const api = fakeApi();
     api.getExecution.mockResolvedValueOnce(
-      execution({ status: "PENDING", queuedAt: "2026-10-24T00:59:00.000Z", startedAt: null }),
+      execution({
+        status: ExecutionStatus.PENDING,
+        queuedAt: ts("2026-10-24T00:59:00.000Z"),
+        startedAt: undefined,
+      }),
     );
     renderConsole(`/executions/${ID}`, api);
     expect(await screen.findByText("Waiting for a slot since")).toBeDefined();
     cleanup();
-    api.getExecution.mockResolvedValueOnce(execution({ queuedAt: "2026-10-24T00:59:00.000Z" }));
+    api.getExecution.mockResolvedValueOnce(execution({ queuedAt: ts("2026-10-24T00:59:00.000Z") }));
     renderConsole(`/executions/${ID}`, api);
     expect(await screen.findByText("Queued at")).toBeDefined();
   });
 
   it("does not offer stopping to viewers", async () => {
     const api = fakeApi(viewer);
-    api.getExecution.mockResolvedValue(execution({ status: "RUNNING" }));
+    api.getExecution.mockResolvedValue(execution({ status: ExecutionStatus.RUNNING }));
     renderConsole(`/executions/${ID}`, api);
     await screen.findByText("RUNNING");
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
@@ -163,7 +179,7 @@ describe("logs", () => {
     const api = fakeApi();
     api.getLogs
       .mockResolvedValueOnce({ events: [event(1, "first")], nextToken: "t1", running: false })
-      .mockResolvedValueOnce({ events: [event(2, "second")], nextToken: null, running: false });
+      .mockResolvedValueOnce({ events: [event(2, "second")], running: false });
     renderConsole(`/executions/${ID}`, api);
     const lines = await screen.findByRole("list", { name: "log events" });
     expect(lines.textContent).toContain("first");
@@ -190,18 +206,19 @@ describe("logs", () => {
   it("follows new events while the execution runs, and reads once more when it ends", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = fakeApi();
-    let status: "RUNNING" | "SUCCEEDED" = "RUNNING";
-    api.getExecution.mockImplementation(async (id) => execution({ id, status, finishedAt: null }));
+    let status = ExecutionStatus.RUNNING;
+    api.getExecution.mockImplementation(async (id) =>
+      execution({ id, status, finishedAt: undefined }),
+    );
     api.getLogs
-      .mockResolvedValueOnce({ events: [], nextToken: null, running: true })
-      .mockResolvedValueOnce({ events: [event(5, "started")], nextToken: null, running: true })
+      .mockResolvedValueOnce({ events: [], running: true })
+      .mockResolvedValueOnce({ events: [event(5, "started")], running: true })
       .mockResolvedValueOnce({
         // The last millisecond again (`since` is inclusive), and a new event.
         events: [event(5, "started"), event(9, "done")],
-        nextToken: null,
         running: false,
       })
-      .mockResolvedValue({ events: [], nextToken: null, running: false });
+      .mockResolvedValue({ events: [], running: false });
     renderConsole(`/executions/${ID}`, api);
     expect(await screen.findByText("No log events yet.")).toBeDefined();
     expect(screen.getByText("Following new events…")).toBeDefined();
@@ -213,7 +230,7 @@ describe("logs", () => {
 
     // It ends: the logs are read once more (whether the follow timer or the end comes first),
     // and no longer followed.
-    status = "SUCCEEDED";
+    status = ExecutionStatus.SUCCEEDED;
     await act(() => vi.advanceTimersByTimeAsync(FOLLOW_INTERVAL_MS));
     await waitFor(() => expect(screen.queryByText("Following new events…")).toBeNull());
     expect(api.getLogs).toHaveBeenNthCalledWith(3, ID, { since: 5 });
@@ -227,7 +244,7 @@ describe("logs", () => {
   it("reads older pages before following", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = fakeApi();
-    api.getExecution.mockResolvedValue(execution({ status: "RUNNING" }));
+    api.getExecution.mockResolvedValue(execution({ status: ExecutionStatus.RUNNING }));
     api.getLogs.mockResolvedValue({ events: [event(1, "a")], nextToken: "more", running: true });
     renderConsole(`/executions/${ID}`, api);
     await screen.findByRole("list", { name: "log events" });

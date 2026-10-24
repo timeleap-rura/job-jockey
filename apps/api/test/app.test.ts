@@ -1,6 +1,8 @@
+import { Permission, Role } from "@job-jockey/proto";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.ts";
+import { clientsFor, failure } from "./support.ts";
 
 const baseClaims = {
   sub: "sub-1",
@@ -58,47 +60,40 @@ describe("api", () => {
     expect(await res.json()).toEqual({ status: "ok" });
   });
 
-  it("serves the OpenAPI document without auth", async () => {
-    const res = await get("/api/v1/openapi.json");
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as { paths: object }).paths).toHaveProperty("/api/v1/me");
-  });
-
   it("rejects missing and invalid tokens", async () => {
-    expect((await get("/api/v1/me")).status).toBe(401);
-    expect((await get("/api/v1/me", "forged")).status).toBe(401);
+    await failure(clientsFor(app).me.getMe(), 401);
+    await failure(clientsFor(app, "forged").me.getMe(), 401);
   });
 
   it("maps user roles to permissions", async () => {
-    const res = await get("/api/v1/me", "operator");
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      type: "user",
-      id: "sub-1",
-      username: "google_alice",
-      email: "alice@example.com",
-      roles: ["operator"],
-      permissions: ["read", "execute"],
+    const { me } = await clientsFor(app, "operator").me.getMe();
+    expect(me?.principal).toEqual({
+      case: "user",
+      value: expect.objectContaining({
+        id: "sub-1",
+        username: "google_alice",
+        email: "alice@example.com",
+        roles: [Role.OPERATOR],
+        permissions: [Permission.READ, Permission.EXECUTE],
+      }),
     });
   });
 
   it("forbids users without a known role", async () => {
-    expect((await get("/api/v1/me", "nobody")).status).toBe(403);
+    await failure(clientsFor(app, "nobody").me.getMe(), 403);
   });
 
   it("maps M2M scopes to permissions", async () => {
     const res = await get("/api/v1/me", "m2m");
     expect(await res.json()).toEqual({
-      type: "client",
-      id: "ci",
-      permissions: ["read", "execute"],
+      me: { client: { id: "ci", permissions: ["PERMISSION_READ", "PERMISSION_EXECUTE"] } },
     });
   });
 
-  it("returns JSON 404 for unknown routes", async () => {
+  it("returns 404 for unknown routes", async () => {
     const res = await get("/api/v1/nope", "operator");
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: { message: "not found" } });
+    expect(await res.json()).toEqual({ message: "not found" });
   });
 
   it("hides unexpected errors behind a generic 500", async () => {
@@ -117,7 +112,7 @@ describe("api", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await failing.request("/api/v1/boom");
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: { message: "internal server error" } });
+    expect(await res.json()).toEqual({ message: "internal server error" });
     expect(error).toHaveBeenCalled();
   });
 });

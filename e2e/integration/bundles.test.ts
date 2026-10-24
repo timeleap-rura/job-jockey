@@ -4,6 +4,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { fromBinary } from "@bufbuild/protobuf";
+import { ErrorSchema, PROTOBUF } from "@job-jockey/proto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { bundles } from "../support/paths.ts";
 
@@ -59,6 +61,14 @@ describe("api bundle", () => {
     const handler = await load(bundles.api);
     const res = await handler(albEvent("/api/v1/me", { authorization: "Bearer not-a-jwt" }));
     expect(res.statusCode).toBe(401);
+  });
+
+  it("answers protobuf through the ALB as base64", async () => {
+    const handler = await load(bundles.api);
+    const res = await handler(albEvent("/api/v1/me", { accept: PROTOBUF }));
+    expect(res).toMatchObject({ statusCode: 401, isBase64Encoded: true });
+    const error = fromBinary(ErrorSchema, Buffer.from(String(res.body), "base64"));
+    expect(error.message).toBe("missing bearer token");
   });
 });
 

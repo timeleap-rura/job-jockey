@@ -1,13 +1,7 @@
+import { ApiError } from "@job-jockey/proto";
 import { QueryCache, QueryClient } from "@tanstack/react-query";
 
-export class ApiError extends Error {
-  readonly status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
+export { ApiError };
 
 const MAX_RETRIES = 3;
 

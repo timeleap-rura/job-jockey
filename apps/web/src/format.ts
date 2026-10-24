@@ -1,8 +1,23 @@
-// Formatting shared by the screens.
-import type { NodeStatus } from "./data.ts";
+// Formatting shared by the screens: enum values by their labels, Timestamps in the viewer's time
+// zone, and the definitions of jobs and pipelines in words.
+import { type DescEnum, type JsonValue, toJson } from "@bufbuild/protobuf";
+import { type Timestamp, timestampMs, type Value, ValueSchema } from "@bufbuild/protobuf/wkt";
+import {
+  type Concurrency,
+  ConcurrencyPolicySchema,
+  type ExecutionStatus,
+  enumLabel,
+  type Job,
+  JobSchema,
+  type ManualRun,
+  type NodeStatus,
+  NodeStatusSchema,
+  type Notification,
+  NotificationEventSchema,
+  OverridableFieldSchema,
+} from "@job-jockey/proto";
 
 export const ACTIVE = ["PENDING", "RUNNING"] as const;
-export const isActive = (status: NodeStatus) => (ACTIVE as readonly string[]).includes(status);
 
 // The status values, with how they look (see styles.css .status-*).
 export const STATUSES = [
@@ -14,9 +29,18 @@ export const STATUSES = [
   "ABORTED",
   "SKIPPED",
 ] as const;
+export type StatusLabel = (typeof STATUSES)[number];
 
-export const statusTone = (status: NodeStatus) => {
-  switch (status) {
+// NodeStatus is ExecutionStatus plus UPSTREAM_FAILED, with the same numbers, so one enum labels
+// both.
+export const statusLabel = (status: ExecutionStatus | NodeStatus) =>
+  enumLabel(NodeStatusSchema, status);
+
+export const isActive = (status: ExecutionStatus | NodeStatus) =>
+  (ACTIVE as readonly string[]).includes(statusLabel(status));
+
+export const statusTone = (status: ExecutionStatus | NodeStatus) => {
+  switch (statusLabel(status)) {
     case "SUCCEEDED":
       return "ok";
     case "FAILED":
@@ -29,6 +53,28 @@ export const statusTone = (status: NodeStatus) => {
       return "muted";
   }
 };
+
+// As written in config/: "all_success", "long_running".
+export const lowerLabel = (schema: DescEnum, value: number) =>
+  enumLabel(schema, value).toLowerCase();
+// As written in config/ for field names: "timeoutSeconds".
+const camelLabel = (schema: DescEnum, value: number) =>
+  lowerLabel(schema, value).replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+
+export const overridableFields = (manualRun: ManualRun | undefined) =>
+  (manualRun?.overridable ?? []).map((f) => camelLabel(OverridableFieldSchema, f));
+
+export const runnerOf = (job: Job) => job.target.case ?? "unknown";
+// The target as in config/ (functionArn, or the ECS task's cluster, definition and network).
+export const targetJson = (job: Job): JsonValue => {
+  const json = toJson(JobSchema, job) as Record<string, JsonValue>;
+  return (job.target.case && json[job.target.case]) ?? null;
+};
+
+export const valueJson = (value: Value | undefined): JsonValue =>
+  value ? toJson(ValueSchema, value) : null;
+
+const ms = (t: Timestamp | undefined) => (t ? Number(timestampMs(t)) : undefined);
 
 // A log event's time of day, to the millisecond (in the viewer's time zone, like other times).
 const timeOfDay = new Intl.DateTimeFormat(undefined, {
@@ -49,17 +95,21 @@ const dateTime = new Intl.DateTimeFormat(undefined, {
   second: "2-digit",
 });
 
-export const formatTime = (iso: string | null) => (iso ? dateTime.format(new Date(iso)) : "—");
+export const formatTime = (t: Timestamp | undefined) => {
+  const at = ms(t);
+  return at === undefined ? "—" : dateTime.format(new Date(at));
+};
 
 // "1h 2m 3s"; while running, up to now.
 export function formatDuration(
-  startedAt: string | null,
-  finishedAt: string | null,
+  startedAt: Timestamp | undefined,
+  finishedAt: Timestamp | undefined,
   now = Date.now(),
 ): string {
-  if (!startedAt) return "—";
-  const end = finishedAt ? Date.parse(finishedAt) : now;
-  let seconds = Math.max(0, Math.round((end - Date.parse(startedAt)) / 1000));
+  const start = ms(startedAt);
+  if (start === undefined) return "—";
+  const end = ms(finishedAt) ?? now;
+  let seconds = Math.max(0, Math.round((end - start) / 1000));
   const parts: string[] = [];
   for (const [unit, size] of [
     ["h", 3600],
@@ -77,23 +127,25 @@ export function formatDuration(
 export const formatJson = (value: unknown) => JSON.stringify(value, null, 2);
 
 // "failure, timeout → alerts" per notification; long_running with its threshold.
-export const describeNotifications = (
-  notifications: { on: string[]; destination: string; longRunningAfterSeconds?: number }[],
-) =>
+export const describeNotifications = (notifications: Notification[]) =>
   notifications.length === 0
     ? "none"
     : notifications
-        .map(
-          (n) =>
-            `${n.on
-              .map((e) =>
-                e === "long_running" ? `long_running (after ${n.longRunningAfterSeconds}s)` : e,
-              )
-              .join(", ")} → ${n.destination}`,
-        )
+        .map((n) => {
+          const events = n.on.map((e) => {
+            const label = lowerLabel(NotificationEventSchema, e);
+            return label === "long_running"
+              ? `long_running (after ${n.longRunningAfterSeconds}s)`
+              : label;
+          });
+          return `${events.join(", ")} → ${n.destination}`;
+        })
         .join("; ");
 
-export const describeConcurrency = (c: { policy: string; max: number; maxWaitSeconds?: number }) =>
-  c.policy === "queue"
+export const describeConcurrency = (c: Concurrency | undefined) => {
+  if (!c) return "—";
+  const policy = lowerLabel(ConcurrencyPolicySchema, c.policy);
+  return policy === "queue"
     ? `queue (max ${c.max}, waits up to ${c.maxWaitSeconds}s)`
-    : `${c.policy} (max ${c.max})`;
+    : `${policy} (max ${c.max})`;
+};

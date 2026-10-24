@@ -16,6 +16,18 @@ jobs:
       - uses: jdx/mise-action@v3
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - name: generated code is up to date
+        run: |
+          pnpm proto:generate
+          git status --porcelain -- packages/proto/src/gen | tee /dev/stderr | (! grep -q .)
+      - name: no breaking API changes
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --depth=1 origin main
+          # Skipped until packages/proto is on main.
+          if git cat-file -e FETCH_HEAD:packages/proto/buf.yaml; then
+            pnpm --filter @job-jockey/proto exec buf breaking --against "../../.git#ref=FETCH_HEAD,subdir=packages/proto"
+          fi
       - run: pnpm typecheck
       - run: pnpm test # unit tests with coverage thresholds
       - run: pnpm build

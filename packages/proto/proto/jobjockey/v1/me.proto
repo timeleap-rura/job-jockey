@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package jobjockey.v1;
+
+import "jobjockey/v1/http.proto";
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_VIEWER = 1;
+  ROLE_OPERATOR = 2;
+}
+
+message Me {
+  oneof principal {
+    User user = 1;
+    Client client = 2;
+  }
+
+  message User {
+    string id = 1;
+    string username = 2;
+    optional string email = 3;
+    repeated Role roles = 4;
+    repeated Permission permissions = 5;
+  }
+
+  // A machine client authenticated by the client_credentials grant.
+  message Client {
+    string id = 1;
+    repeated Permission permissions = 2;
+  }
+}
+
+message GetMeRequest {}
+
+message GetMeResponse {
+  Me me = 1;
+}
+
+service MeService {
+  rpc GetMe(GetMeRequest) returns (GetMeResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/me"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+}

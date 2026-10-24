@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PutSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { DescribeExecutionCommand, SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
+import type { JsonObject } from "@bufbuild/protobuf";
 import { createApp } from "@job-jockey/api/app";
 import { executionServiceFromEnv } from "@job-jockey/core/aws";
 import { createDb, type Db, schema } from "@job-jockey/core/db";
@@ -16,6 +17,7 @@ import { prepareRun } from "@job-jockey/core/executions";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { apiClients, type ExecutionView, executionView, statusOf } from "../support/api.ts";
 import {
   applyLocalConfig,
   type LocalEnvironment,
@@ -24,19 +26,7 @@ import {
 import { clientConfig } from "../support/ministack.ts";
 import { bundles } from "../support/paths.ts";
 
-type Execution = {
-  id: string;
-  status: string;
-  queuedAt: string | null;
-  startedAt: string | null;
-  finishedAt: string | null;
-  trigger: string;
-  schedule: string | null;
-  scheduledAt: string | null;
-  output: unknown;
-  error: { error: string; cause: string | null } | null;
-  attempts: { attempt: number; status: string }[];
-};
+type Execution = ExecutionView;
 
 const ACCOUNT = "000000000000";
 const job = (name: string, spec: string) => `apiVersion: job-jockey/v1
@@ -92,7 +82,7 @@ spec:
 let environment: LocalEnvironment;
 let db: Db;
 let sfn: SFNClient;
-let app: ReturnType<typeof createApp>;
+let api: ReturnType<typeof apiClients>;
 
 beforeAll(async () => {
   environment = await startLocalEnvironment();
@@ -105,33 +95,26 @@ beforeAll(async () => {
     username: "e2e_operator",
     roles: ["operator"],
   } as unknown as CognitoAccessTokenPayload;
-  app = createApp({
-    verifier: { verify: async () => operator },
-    executions: () => executionServiceFromEnv(environment.env, db),
-  });
+  api = apiClients(
+    createApp({
+      verifier: { verify: async () => operator },
+      executions: () => executionServiceFromEnv(environment.env, db),
+    }),
+  );
 });
 
 afterAll(async () => {
   await environment?.stop();
 });
 
-const api = async (method: string, path: string, body?: unknown) => {
-  const res = await app.request(`/api/v1${path}`, {
-    method,
-    headers: {
-      authorization: "Bearer t",
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  return { status: res.status, body: (await res.json()) as unknown };
-};
-const run = async (jobName: string, input: object = {}) => {
-  const res = await api("POST", `/jobs/${jobName}/runs`, { input });
-  expect(res.status).toBe(202);
-  return res.body as Execution;
-};
-const execution = async (id: string) => (await api("GET", `/executions/${id}`)).body as Execution;
+const run = async (jobName: string, input: object = {}) =>
+  executionView(
+    (await api.executions.runJob({ name: jobName, input: input as JsonObject })).execution,
+  );
+const execution = async (id: string) =>
+  executionView((await api.executions.getExecution({ id })).execution);
+const stop = async (id: string) =>
+  executionView((await api.executions.stopExecution({ id })).execution);
 
 async function waitFor<T>(
   what: string,
@@ -178,10 +161,7 @@ describe("manual runs", () => {
 
     const logs = await waitFor(
       "the job's logs",
-      async () =>
-        (await api("GET", `/executions/${started.id}/logs`)).body as {
-          events: { message: string }[];
-        },
+      async () => api.executions.getExecutionLogs({ id: started.id }),
       (l) => l.events.some((e) => e.message.includes("sample job ran")),
     );
     const line = logs.events.find((e) => e.message.includes("sample job ran"))?.message ?? "";
@@ -212,14 +192,13 @@ describe("manual runs", () => {
   it("can be stopped while running", async () => {
     const started = await run("quick", { sleepSeconds: 60 });
     await until(started.id, ["RUNNING"]);
-    const stopped = await api("POST", `/executions/${started.id}/stop`);
-    expect(stopped.status).toBe(202);
-    expect(stopped.body).toMatchObject({
+    const stopped = await stop(started.id);
+    expect(stopped).toMatchObject({
       status: "ABORTED",
       error: { cause: "stopped by user:e2e_operator" },
     });
     expect(await workflowStatus(started.id)).toBe("ABORTED");
-    expect((await api("POST", `/executions/${started.id}/stop`)).status).toBe(409);
+    expect(await statusOf(stop(started.id))).toBe(409);
   });
 
   it("are skipped when the job's concurrency limit is reached", async () => {
@@ -232,7 +211,7 @@ describe("manual runs", () => {
       error: { error: "ConcurrencyLimit", cause: '1 execution(s) of "exclusive" running (max 1)' },
     });
     expect(await workflowStatus(second.id)).toBe("SUCCEEDED");
-    await api("POST", `/executions/${first.id}/stop`);
+    await stop(first.id);
   });
 });
 
@@ -270,8 +249,7 @@ it("concurrent Prepare steps of a skip job let only one run (job row lock)", asy
 it("schedules created by config apply start the job-runner", async () => {
   const scheduled = await waitFor(
     "a scheduled run of ticking",
-    async () =>
-      ((await api("GET", "/executions?job=ticking")).body as { items: Execution[] }).items,
+    async () => (await api.executions.listExecutions({ job: "ticking" })).items.map(executionView),
     (items) => items.some((e) => e.status === "SUCCEEDED"),
     150_000,
   );
@@ -435,6 +413,6 @@ describe("notifications", () => {
       (t) => t.startsWith(":snail:") && t.includes(started.id),
     );
     expect(posted?.text).toMatch(/^:snail: Job \*noisy\* has been running for 60m\n/);
-    await api("POST", `/executions/${started.id}/stop`);
+    await stop(started.id);
   }, 120_000);
 });

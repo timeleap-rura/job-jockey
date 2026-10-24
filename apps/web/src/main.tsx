@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
-import { createApi } from "./api.ts";
+import { createTransport } from "./api.ts";
 import "./styles.css";
 import { CALLBACK_PATH, createUserManager, logout } from "./auth.ts";
 import { loadConfig } from "./config.ts";
@@ -45,7 +45,7 @@ const boot = async () => {
     <StrictMode>
       <QueryClientProvider client={queryClient}>
         <App
-          api={createConsoleApi(createApi(userManager))}
+          api={createConsoleApi(createTransport(userManager))}
           onLogout={() => void logout(userManager, config)}
         />
       </QueryClientProvider>

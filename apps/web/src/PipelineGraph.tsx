@@ -1,18 +1,19 @@
 // A pipeline's nodes and dependencies as a left-to-right graph, coloured by status when drawn for
 // a run. Nodes with an execution open it.
+
+import { type NodeStatus, type TriggerRule, TriggerRuleSchema } from "@job-jockey/proto";
 import { useNavigate } from "@tanstack/react-router";
 import type { KeyboardEvent } from "react";
 import { layoutDag } from "./dag.ts";
-import type { NodeStatus } from "./data.ts";
-import { statusTone } from "./format.ts";
+import { lowerLabel, statusLabel, statusTone } from "./format.ts";
 
 type GraphNode = {
   id: string;
   job: string;
   dependsOn: string[];
-  triggerRule: string;
+  triggerRule: TriggerRule;
   status?: NodeStatus;
-  executionId?: string | null;
+  executionId?: string;
 };
 
 const W = 190;
@@ -74,8 +75,9 @@ export function PipelineGraph({ nodes }: { nodes: GraphNode[] }) {
         {nodes.map((n) => {
           const { x, y } = at.get(n.id) as { x: number; y: number };
           const executionId = n.executionId;
+          const status = n.status ? statusLabel(n.status) : undefined;
           const tone = n.status ? statusTone(n.status) : "plain";
-          const label = `${n.id}${n.status ? `: ${n.status}` : ""}`;
+          const label = `${n.id}${status ? `: ${status}` : ""}`;
           return (
             <g
               key={n.id}
@@ -93,13 +95,13 @@ export function PipelineGraph({ nodes }: { nodes: GraphNode[] }) {
                   }
                 : { "aria-label": label })}
             >
-              <title>{`${n.id} (job ${n.job}${n.dependsOn.length > 0 ? `, ${n.triggerRule}` : ""})`}</title>
+              <title>{`${n.id} (job ${n.job}${n.dependsOn.length > 0 ? `, ${lowerLabel(TriggerRuleSchema, n.triggerRule)}` : ""})`}</title>
               <rect width={W} height={H} rx={8} />
               <text x={12} y={21} className="graph-title">
                 {n.id.length > 22 ? `${n.id.slice(0, 21)}…` : n.id}
               </text>
               <text x={12} y={39} className="graph-sub">
-                {n.status ?? `job ${n.job}`}
+                {status ?? `job ${n.job}`}
               </text>
             </g>
           );

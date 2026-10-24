@@ -1,0 +1,162 @@
+syntax = "proto3";
+
+package jobjockey.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "jobjockey/v1/common.proto";
+import "jobjockey/v1/http.proto";
+
+message Execution {
+  string id = 1;
+  string job = 2;
+  Trigger trigger = 3;
+  string triggered_by = 4;
+  optional string schedule = 5;
+  optional string pipeline_run_id = 6;
+  optional string node_id = 7;
+  ExecutionStatus status = 8;
+  // Unset when the run was not started with overrides.
+  google.protobuf.Struct override = 9;
+  google.protobuf.Struct input = 10;
+  optional int32 timeout_seconds = 11;
+  ErrorInfo error = 12;
+  // Whatever the job returned; unset until it succeeds.
+  google.protobuf.Value output = 13;
+  repeated Attempt attempts = 14;
+  google.protobuf.Timestamp scheduled_at = 15;
+  google.protobuf.Timestamp queued_at = 16;
+  google.protobuf.Timestamp started_at = 17;
+  google.protobuf.Timestamp finished_at = 18;
+  google.protobuf.Timestamp created_at = 19;
+
+  message Attempt {
+    int32 attempt = 1;
+    // SUCCEEDED, FAILED or TIMED_OUT.
+    ExecutionStatus status = 2;
+    google.protobuf.Timestamp started_at = 3;
+    google.protobuf.Timestamp finished_at = 4;
+    ErrorInfo error = 5;
+    optional string request_id = 6;
+    optional string task_arn = 7;
+  }
+}
+
+// The body of POST /jobs/{name}/runs; `name` comes from the path. Each override must be listed in
+// the job's manual_run.overridable.
+message RunJobRequest {
+  string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+  // Merged over the job's input (shallow).
+  google.protobuf.Struct input = 2;
+  optional int32 timeout_seconds = 3 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 31536000
+  }];
+}
+
+message RunJobResponse {
+  Execution execution = 1;
+}
+
+message ListExecutionsRequest {
+  optional string job = 1;
+  ExecutionStatus status = 2 [(buf.validate.field).enum.defined_only = true];
+  google.protobuf.Timestamp from = 3;
+  google.protobuf.Timestamp to = 4;
+  // Lists return `next_cursor`, unset on the last page; pass it back as `cursor`.
+  optional string cursor = 5 [(buf.validate.field).string.uuid = true];
+  // 50 when unset.
+  optional int32 limit = 6 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 200
+  }];
+}
+
+message ListExecutionsResponse {
+  repeated Execution items = 1;
+  optional string next_cursor = 2;
+}
+
+message GetExecutionRequest {
+  string id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message GetExecutionResponse {
+  Execution execution = 1;
+}
+
+message StopExecutionRequest {
+  string id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message StopExecutionResponse {
+  Execution execution = 1;
+}
+
+message GetExecutionLogsRequest {
+  string id = 1 [(buf.validate.field).string.uuid = true];
+  optional string next_token = 2;
+  // Only events at or after this time.
+  google.protobuf.Timestamp since = 3;
+}
+
+message GetExecutionLogsResponse {
+  repeated LogEvent events = 1;
+  // Pass back to read more. Unset when caught up.
+  optional string next_token = 2;
+  // While true, poll again with `since` to follow the logs.
+  bool running = 3;
+
+  message LogEvent {
+    google.protobuf.Timestamp timestamp = 1;
+    string message = 2;
+  }
+}
+
+service ExecutionService {
+  // Accepts the Idempotency-Key header. 409 while a request with the same key is in progress, 503
+  // when the job could not be started.
+  rpc RunJob(RunJobRequest) returns (RunJobResponse) {
+    option (http) = {
+      method: HTTP_METHOD_POST
+      path: "/jobs/{name}/runs"
+      success_status: 202
+    };
+    option (permission) = PERMISSION_EXECUTE;
+  }
+
+  rpc ListExecutions(ListExecutionsRequest) returns (ListExecutionsResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/executions"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  rpc GetExecution(GetExecutionRequest) returns (GetExecutionResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/executions/{id}"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  // 409 when the execution has already finished.
+  rpc StopExecution(StopExecutionRequest) returns (StopExecutionResponse) {
+    option (http) = {
+      method: HTTP_METHOD_POST
+      path: "/executions/{id}/stop"
+      success_status: 202
+    };
+    option (permission) = PERMISSION_EXECUTE;
+  }
+
+  rpc GetExecutionLogs(GetExecutionLogsRequest) returns (GetExecutionLogsResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/executions/{id}/logs"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+}

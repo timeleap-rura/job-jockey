@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package jobjockey.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "jobjockey/v1/common.proto";
+import "jobjockey/v1/http.proto";
+
+message Job {
+  string name = 1;
+  optional string description = 2;
+  string owner_team = 3;
+  oneof target {
+    LambdaTarget lambda = 4;
+    EcsTarget ecs = 5;
+  }
+  google.protobuf.Struct input = 6;
+  int32 timeout_seconds = 7;
+  Retry retry = 8;
+  Concurrency concurrency = 9;
+  repeated Notification notifications = 10;
+  ManualRun manual_run = 11;
+  optional string log_group = 12;
+  repeated Schedule schedules = 13;
+  google.protobuf.Timestamp updated_at = 14;
+
+  message LambdaTarget {
+    string function_arn = 1;
+  }
+
+  message EcsTarget {
+    string cluster_arn = 1;
+    string task_definition_arn = 2;
+    string container_name = 3;
+    repeated string subnets = 4;
+    repeated string security_groups = 5;
+    bool assign_public_ip = 6;
+  }
+
+  message Retry {
+    int32 max_attempts = 1;
+    int32 interval_seconds = 2;
+    double backoff_rate = 3;
+  }
+}
+
+message ListJobsRequest {}
+
+message ListJobsResponse {
+  repeated Job items = 1;
+}
+
+message GetJobRequest {
+  string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+}
+
+message GetJobResponse {
+  Job job = 1;
+}
+
+message ListSchedulesRequest {
+  ScheduleTargetType target_type = 1 [(buf.validate.field).enum.defined_only = true];
+  optional string target = 2;
+}
+
+message ListSchedulesResponse {
+  repeated Schedule items = 1;
+}
+
+service JobService {
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/jobs"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  rpc GetJob(GetJobRequest) returns (GetJobResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/jobs/{name}"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+
+  rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {
+    option (http) = {
+      method: HTTP_METHOD_GET
+      path: "/schedules"
+    };
+    option (permission) = PERMISSION_READ;
+  }
+}

@@ -5,6 +5,8 @@ packages:
 
 allowBuilds:
   esbuild: true
+  # Only checks that the platform binary was installed.
+  "@bufbuild/buf": false
   # Pulled in by testcontainers (e2e only); their install scripts are not needed.
   cpu-features: false
   protobufjs: false

@@ -57,7 +57,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
   pnpm dev:user carol             # ロールなし (API はすべて 403)
   ```
 
-- M2M クライアントとして API を叩くこともできる。
+- M2M クライアントとして API を叩くこともできる。API の定義は `packages/proto/proto` (protobuf) で、`Accept: application/x-protobuf` ならバイナリ、curl のようにそれ以外なら protobuf の JSON 形式で答える (enum は `EXECUTION_STATUS_SUCCEEDED` のような名前、単体の取得は `{"execution": {...}}` のように包まれる)。TypeScript からは `@job-jockey/proto` の `createClient` で呼べる。
 
   ```sh
   token=$(curl -s localhost:4174/token -d grant_type=client_credentials -d client_id=local-m2m \

@@ -411,9 +411,11 @@ GET    /api/v1/audit-logs?action=&actor=&resourceId=&cursor=
 GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 ```
 
-- `@hono/zod-openapi` でスキーマを定義し、OpenAPI を生成する。SPA からは Hono RPC クライアント (`hc`) で型安全に呼ぶ。
-- 停止は `/{id}/stop` にする (`{id}:stop` は `@hono/zod-openapi` のパス変換で `:id:stop` になり、ルーティングできないため)。
-- エラーは `{ error: { message } }` で返す (入力の検証エラーも同じ形)。手動実行の `override` が `manualRun.overridable` にない項目を含むときは 400。
+- 定義は `packages/proto/proto/jobjockey/v1/*.proto` (protobuf, buf で lint / 互換性チェック / コード生成)。gRPC は使わず、各 RPC に付けたオプション `(http)` (メソッドとパス) と `(permission)` から、ルート・認可・クライアントを導く。`/health` (ALB のヘルスチェック) だけは proto の外の JSON。
+- ボディは `application/x-protobuf` か、protobuf の JSON 形式の `application/json`。応答は `Accept` に protobuf があればバイナリ、なければ JSON (curl 向け)。GET は path と query (キーは JSON のフィールド名) から、POST はボディからリクエストを組み立てる (path の値がボディより優先)。知らない query パラメータは 400。
+- 入力の形 (UUID、名前、範囲、enum) は protovalidate で検証する。DB や状態に依存する規則 (overridable、存在、409) は core のサービスで見る。`config/` の YAML の検証は API とは別で、zod のまま。
+- SPA と e2e は `@job-jockey/proto` の `createClient` で型安全に呼ぶ (バイナリ)。
+- エラーは `jobjockey.v1.Error { message }` で返す (入力の検証エラーも同じ形)。手動実行の `override` が `manualRun.overridable` にない項目を含むときは 400。
 - パイプラインの手動実行は、run を記録したあとノードの起動に失敗しても 202 を返す (起動できなかったノードは reconciler が起動する)。同時実行ポリシーで飛ばされたときも 202 で、run は `SKIPPED`。
 - `Idempotency-Key` は呼び出し元 (ユーザー / M2M クライアント) ごと。同じキーで同じリクエストなら最初の execution を返し、違うリクエストなら 400、最初のリクエストが処理中なら 409。起動に失敗したときはキーを解放する。
 - Hono の `hono/aws-lambda` アダプタで ALB イベントを処理する。
@@ -423,10 +425,11 @@ GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 ```
 apps/
   web/              React + Vite + TanStack Query/Router
-  api/              Hono (ALB → Lambda)
+  api/              Hono (ALB → Lambda)。packages/proto の RPC を HTTP で提供
   workers/          config-apply, migrate, reconciler, runner-steps (job-runner の Prepare / FinishAttempt), orchestrator, pipeline-starter, notifier
   jobctl/           設定ファイルの validate / diff / apply CLI
 packages/
+  proto/            API の .proto と生成コード, HTTP の送受信, 型付きクライアント
   core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), 通知, 監査ログ, ポートと AWS アダプター
   local-stack/      ローカル開発: モック IdP, API サーバー, サンプル設定
 config/             ジョブ / パイプライン / 通知先の定義

@@ -1,5 +1,7 @@
 // The console's screens. Routes are deep-linkable (the sign-in returns to them, and CloudFront
 // serves the SPA for every path); list filters and pages live in the search params.
+
+import { PermissionSchema, RoleSchema } from "@job-jockey/proto";
 import {
   createRootRoute,
   createRoute,
@@ -10,6 +12,8 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { useConsole } from "./components.tsx";
+import { permissionsOf } from "./data.ts";
+import { lowerLabel } from "./format.ts";
 import { AuditPage, auditSearch, ConfigRevisionPage } from "./pages/audit.tsx";
 import {
   ExecutionPage,
@@ -23,8 +27,15 @@ import { PipelinePage, PipelinesPage } from "./pages/pipelines.tsx";
 
 function Shell() {
   const { me, onLogout } = useConsole();
-  const who = me.type === "user" ? me.username : `client ${me.id}`;
-  const roles = me.type === "user" ? me.roles.join(", ") : me.permissions.join(", ");
+  const { principal } = me;
+  const who =
+    principal.case === "user" ? principal.value.username : `client ${principal.value?.id ?? ""}`;
+  const roles =
+    principal.case === "user"
+      ? principal.value.roles.map((r) => lowerLabel(RoleSchema, r)).join(", ")
+      : permissionsOf(me)
+          .map((p) => lowerLabel(PermissionSchema, p))
+          .join(", ");
   return (
     <>
       <header className="topbar">

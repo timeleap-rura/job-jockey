@@ -1,5 +1,7 @@
 // Executions: the history (filtered by job and status, paged), and one execution with its
 // attempts, input / output, logs and a stop button while it runs.
+
+import { ExecutionStatus } from "@job-jockey/proto";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -16,19 +18,25 @@ import {
   useCanExecute,
   useConsole,
 } from "../components.tsx";
-import type { Status } from "../data.ts";
-import { formatDuration, formatTime, isActive, STATUSES } from "../format.ts";
+import {
+  formatDuration,
+  formatTime,
+  isActive,
+  STATUSES,
+  type StatusLabel,
+  valueJson,
+} from "../format.ts";
 import { LogViewer } from "../LogViewer.tsx";
 import { LIST_REFRESH_MS } from "./jobs.tsx";
 
 // How often a running execution or pipeline run is read again.
 export const ACTIVE_REFRESH_MS = 3000;
 
-export type ListSearch = { status?: Status; cursor?: string };
+export type ListSearch = { status?: StatusLabel; cursor?: string };
 
 const parseListSearch = (search: Record<string, unknown>): ListSearch => ({
   ...(typeof search.status === "string" && (STATUSES as readonly string[]).includes(search.status)
-    ? { status: search.status as Status }
+    ? { status: search.status as StatusLabel }
     : {}),
   ...(typeof search.cursor === "string" && search.cursor ? { cursor: search.cursor } : {}),
 });
@@ -50,15 +58,15 @@ export function StatusFilter({
   value,
   onChange,
 }: {
-  value: Status | undefined;
-  onChange: (status: Status | undefined) => void;
+  value: StatusLabel | undefined;
+  onChange: (status: StatusLabel | undefined) => void;
 }) {
   return (
     <label>
       Status
       <select
         value={value ?? ""}
-        onChange={(e) => onChange((e.target.value || undefined) as Status | undefined)}
+        onChange={(e) => onChange((e.target.value || undefined) as StatusLabel | undefined)}
       >
         <option value="">any</option>
         {STATUSES.map((s) => (
@@ -190,7 +198,9 @@ export function ExecutionPage() {
                   ...(e.queuedAt
                     ? ([
                         [
-                          e.status === "PENDING" ? "Waiting for a slot since" : "Queued at",
+                          e.status === ExecutionStatus.PENDING
+                            ? "Waiting for a slot since"
+                            : "Queued at",
                           formatTime(e.queuedAt),
                         ],
                       ] as [string, ReactNode][])
@@ -234,7 +244,7 @@ export function ExecutionPage() {
             </Section>
             <div className="columns">
               <Section title="Input">
-                <Json value={e.input} label="input" />
+                <Json value={e.input ?? null} label="input" />
                 {e.override && (
                   <>
                     <h3>Overridden for this run</h3>
@@ -243,7 +253,7 @@ export function ExecutionPage() {
                 )}
               </Section>
               <Section title="Output">
-                <Json value={e.output} label="output" />
+                <Json value={valueJson(e.output)} label="output" />
               </Section>
             </div>
             <Section title="Logs">

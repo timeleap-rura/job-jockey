@@ -1,3 +1,5 @@
+import { create } from "@bufbuild/protobuf";
+import { MeSchema, Permission } from "@job-jockey/proto";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiError } from "../src/query.ts";
@@ -25,7 +27,14 @@ describe("App", () => {
   });
 
   it("names M2M clients by id with their permissions", async () => {
-    renderConsole("/jobs", fakeApi({ type: "client", id: "ci", permissions: ["read"] }));
+    renderConsole(
+      "/jobs",
+      fakeApi(
+        create(MeSchema, {
+          principal: { case: "client", value: { id: "ci", permissions: [Permission.READ] } },
+        }),
+      ),
+    );
     const user = await screen.findByRole("region", { name: "signed in user" });
     expect(within(user).getByText("client ci")).toBeDefined();
     expect(within(user).getByText("(read)")).toBeDefined();

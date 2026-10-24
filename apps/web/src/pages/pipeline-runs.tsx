@@ -1,4 +1,6 @@
 // Pipeline runs: the history, and one run drawn as its graph with the status of each node.
+
+import { ExecutionStatus } from "@job-jockey/proto";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useMemo } from "react";
@@ -15,6 +17,7 @@ import {
   useCanExecute,
   useConsole,
 } from "../components.tsx";
+import { runNodes } from "../data.ts";
 import { formatDuration, formatTime, isActive } from "../format.ts";
 import { PipelineGraph } from "../PipelineGraph.tsx";
 import { ACTIVE_REFRESH_MS, pipelineRunSearch, StatusFilter } from "./executions.tsx";
@@ -70,7 +73,7 @@ export function PipelineRunsPage() {
 }
 
 // Runs that failed, timed out or were stopped can be retried from their failed nodes.
-const RETRYABLE: string[] = ["FAILED", "TIMED_OUT", "ABORTED"];
+const RETRYABLE = [ExecutionStatus.FAILED, ExecutionStatus.TIMED_OUT, ExecutionStatus.ABORTED];
 
 export function PipelineRunPage() {
   const { id } = useParams({ from: "/pipeline-runs/$id" });
@@ -105,117 +108,120 @@ export function PipelineRunPage() {
         <Link to="/pipeline-runs">Pipeline runs</Link> /
       </p>
       <QueryView query={run}>
-        {(r) => (
-          <>
-            <div className="title-row">
-              <h1>
-                <Link to="/pipelines/$name" params={{ name: r.pipeline }}>
-                  {r.pipeline}
-                </Link>{" "}
-                <StatusBadge status={r.status} />
-              </h1>
-              {canExecute && isActive(r.status) && (
-                <button
-                  type="button"
-                  className="danger"
-                  disabled={stop.isPending}
-                  onClick={() => {
-                    if (
-                      window.confirm(`Stop this run of ${r.pipeline}? Running nodes are stopped.`)
-                    )
-                      stop.mutate();
-                  }}
-                >
-                  Stop
-                </button>
+        {(r) => {
+          const nodes = runNodes(r);
+          return (
+            <>
+              <div className="title-row">
+                <h1>
+                  <Link to="/pipelines/$name" params={{ name: r.pipeline }}>
+                    {r.pipeline}
+                  </Link>{" "}
+                  <StatusBadge status={r.status} />
+                </h1>
+                {canExecute && isActive(r.status) && (
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={stop.isPending}
+                    onClick={() => {
+                      if (
+                        window.confirm(`Stop this run of ${r.pipeline}? Running nodes are stopped.`)
+                      )
+                        stop.mutate();
+                    }}
+                  >
+                    Stop
+                  </button>
+                )}
+                {canExecute && RETRYABLE.includes(r.status) && (
+                  <button
+                    type="button"
+                    disabled={retry.isPending}
+                    onClick={() => retry.mutate()}
+                    title="A new run of the nodes that did not succeed"
+                  >
+                    Retry failed nodes
+                  </button>
+                )}
+              </div>
+              {[stop.error, retry.error].map(
+                (error) =>
+                  error && (
+                    <p key={error.message} role="alert" className="error">
+                      {error.message}
+                    </p>
+                  ),
               )}
-              {canExecute && RETRYABLE.includes(r.status) && (
-                <button
-                  type="button"
-                  disabled={retry.isPending}
-                  onClick={() => retry.mutate()}
-                  title="A new run of the nodes that did not succeed"
-                >
-                  Retry failed nodes
-                </button>
+              {r.retryOf && (
+                <p>
+                  Retries{" "}
+                  <Link to="/pipeline-runs/$id" params={{ id: r.retryOf }}>
+                    <code>{r.retryOf.slice(0, 8)}</code>
+                  </Link>
+                  ; nodes that succeeded there were not run again.
+                </p>
               )}
-            </div>
-            {[stop.error, retry.error].map(
-              (error) =>
-                error && (
-                  <p key={error.message} role="alert" className="error">
-                    {error.message}
-                  </p>
-                ),
-            )}
-            {r.retryOf && (
-              <p>
-                Retries{" "}
-                <Link to="/pipeline-runs/$id" params={{ id: r.retryOf }}>
-                  <code>{r.retryOf.slice(0, 8)}</code>
-                </Link>
-                ; nodes that succeeded there were not run again.
-              </p>
-            )}
-            <ErrorInfo error={r.error} />
-            <Section title="Nodes">
-              <PipelineGraph nodes={r.nodes} />
-              <table>
-                <thead>
-                  <tr>
-                    <th>Node</th>
-                    <th>Job</th>
-                    <th>Status</th>
-                    <th>Started</th>
-                    <th>Duration</th>
-                    <th>Execution</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {r.nodes.map((n) => (
-                    <tr key={n.id}>
-                      <td>{n.id}</td>
-                      <td>
-                        <Link to="/jobs/$name" params={{ name: n.job }}>
-                          {n.job}
-                        </Link>
-                      </td>
-                      <td>
-                        <StatusBadge status={n.status} />
-                      </td>
-                      <td>{formatTime(n.startedAt)}</td>
-                      <td>{formatDuration(n.startedAt, n.finishedAt)}</td>
-                      <td>
-                        {n.executionId ? (
-                          <Link to="/executions/$id" params={{ id: n.executionId }}>
-                            <code>{n.executionId.slice(0, 8)}</code>
-                          </Link>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
+              <ErrorInfo error={r.error} />
+              <Section title="Nodes">
+                <PipelineGraph nodes={nodes} />
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Node</th>
+                      <th>Job</th>
+                      <th>Status</th>
+                      <th>Started</th>
+                      <th>Duration</th>
+                      <th>Execution</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Section>
-            <Section title="Summary">
-              <KeyValues
-                items={[
-                  ["Run", <code key="id">{r.id}</code>],
-                  ["Trigger", triggerLabel(r)],
-                  ["Scheduled at", formatTime(r.scheduledAt)],
-                  ["Started", formatTime(r.startedAt)],
-                  ["Finished", formatTime(r.finishedAt)],
-                  ["Duration", formatDuration(r.startedAt, r.finishedAt)],
-                  ["Timeout", `${r.timeoutSeconds}s`],
-                ]}
-              />
-              <h3>Input (for every node)</h3>
-              <Json value={r.input} label="input" />
-            </Section>
-          </>
-        )}
+                  </thead>
+                  <tbody>
+                    {nodes.map((n) => (
+                      <tr key={n.id}>
+                        <td>{n.id}</td>
+                        <td>
+                          <Link to="/jobs/$name" params={{ name: n.job }}>
+                            {n.job}
+                          </Link>
+                        </td>
+                        <td>
+                          <StatusBadge status={n.status} />
+                        </td>
+                        <td>{formatTime(n.startedAt)}</td>
+                        <td>{formatDuration(n.startedAt, n.finishedAt)}</td>
+                        <td>
+                          {n.executionId ? (
+                            <Link to="/executions/$id" params={{ id: n.executionId }}>
+                              <code>{n.executionId.slice(0, 8)}</code>
+                            </Link>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </Section>
+              <Section title="Summary">
+                <KeyValues
+                  items={[
+                    ["Run", <code key="id">{r.id}</code>],
+                    ["Trigger", triggerLabel(r)],
+                    ["Scheduled at", formatTime(r.scheduledAt)],
+                    ["Started", formatTime(r.startedAt)],
+                    ["Finished", formatTime(r.finishedAt)],
+                    ["Duration", formatDuration(r.startedAt, r.finishedAt)],
+                    ["Timeout", `${r.timeoutSeconds}s`],
+                  ]}
+                />
+                <h3>Input (for every node)</h3>
+                <Json value={r.input ?? {}} label="input" />
+              </Section>
+            </>
+          );
+        }}
       </QueryView>
     </>
   );

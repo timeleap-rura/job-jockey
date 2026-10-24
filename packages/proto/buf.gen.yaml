@@ -1,0 +1,12 @@
+version: v2
+# Node runs .ts sources by stripping types, which cannot handle the `enum`s that target=ts emits, so
+# generate JavaScript with declarations instead.
+plugins:
+  - local: protoc-gen-es
+    out: src/gen
+    opt:
+      - target=js+dts
+      - import_extension=js
+      # buf/validate/validate.proto is generated in @bufbuild/protovalidate already.
+      - rewrite_imports=./buf/validate/*_pb.js:@bufbuild/protovalidate/gen
+clean: true

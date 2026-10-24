@@ -1,4 +1,5 @@
-// The job and execution routes against real SQL (PGlite) and in-memory AWS ports.
+// The job and execution RPCs against real SQL (PGlite) and in-memory AWS ports.
+import { timestampFromDate, timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import { type Db, schema } from "@job-jockey/core/db";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import {
@@ -7,10 +8,12 @@ import {
   MemoryWorkflowEngine,
 } from "@job-jockey/core/testing";
 import { createTestDb } from "@job-jockey/core/testing/db";
+import { ExecutionStatus, OverridableField, ScheduleTargetType, Trigger } from "@job-jockey/proto";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.ts";
+import { clientsFor, failure } from "./support.ts";
 
 const claims = (extra: object) =>
   ({
@@ -75,147 +78,168 @@ afterEach(async () => {
   await close();
 });
 
-const request = (method: string, path: string, token: string, body?: unknown, headers = {}) =>
-  app.request(`/api/v1${path}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${token}`,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-      ...headers,
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-const get = (path: string, token = "viewer") => request("GET", path, token);
-const post = (path: string, token: string, body?: unknown, headers = {}) =>
-  request("POST", path, token, body, headers);
+const viewer = () => clientsFor(app, "viewer");
+const operator = () => clientsFor(app, "operator");
+const m2m = () => clientsFor(app, "m2m");
 
-type Execution = { id: string; status: string; triggeredBy: string; override: unknown };
+// The JSON form, as curl sees it.
+const getJson = async (path: string) =>
+  app.request(`/api/v1${path}`, { headers: { authorization: "Bearer viewer" } });
 
 describe("jobs and schedules", () => {
   it("lists and shows jobs to readers", async () => {
-    const list = await get("/jobs");
-    expect(list.status).toBe(200);
-    const { items } = (await list.json()) as { items: { name: string; schedules: unknown[] }[] };
+    const { items } = await viewer().jobs.listJobs();
     expect(items.map((j) => j.name)).toEqual(["ingest"]);
     expect(items[0]?.schedules).toHaveLength(1);
+    expect(items[0]?.target).toEqual({
+      case: "lambda",
+      value: expect.objectContaining({
+        functionArn: "arn:aws:lambda:ap-northeast-1:123456789012:function:ingest",
+      }),
+    });
+    expect(items[0]?.manualRun?.overridable).toEqual([OverridableField.INPUT]);
 
-    expect(((await (await get("/jobs/ingest")).json()) as { name: string }).name).toBe("ingest");
-    const missing = await get("/jobs/nope");
-    expect(missing.status).toBe(404);
-    expect(await missing.json()).toEqual({ error: { message: 'job "nope" does not exist' } });
+    expect((await viewer().jobs.getJob({ name: "ingest" })).job?.name).toBe("ingest");
+    const missing = await failure(viewer().jobs.getJob({ name: "nope" }), 404);
+    expect(missing.message).toBe('job "nope" does not exist');
   });
 
   it("lists schedules with filters", async () => {
-    const res = await get("/schedules?targetType=job&target=ingest");
-    expect(((await res.json()) as { items: { name: string }[] }).items.map((s) => s.name)).toEqual([
-      "hourly",
-    ]);
-    const invalid = await get("/schedules?targetType=other");
+    const res = await viewer().jobs.listSchedules({
+      targetType: ScheduleTargetType.JOB,
+      target: "ingest",
+    });
+    expect(res.items.map((s) => s.name)).toEqual(["hourly"]);
+    const invalid = await getJson("/schedules?targetType=other");
     expect(invalid.status).toBe(400);
-    expect(((await invalid.json()) as { error: { message: string } }).error.message).toContain(
-      "targetType",
-    );
+    expect(((await invalid.json()) as { message: string }).message).toContain("ScheduleTargetType");
+  });
+
+  it("answers curl in the JSON form", async () => {
+    const res = await getJson("/jobs/ingest");
+    expect(res.headers.get("content-type")).toBe("application/json");
+    expect(await res.json()).toMatchObject({
+      job: {
+        name: "ingest",
+        // A oneof is written as the field that is set.
+        lambda: { functionArn: expect.any(String) },
+        concurrency: { policy: "CONCURRENCY_POLICY_ALLOW", max: 1 },
+        schedules: [{ name: "hourly", targetType: "SCHEDULE_TARGET_TYPE_JOB" }],
+      },
+    });
   });
 });
 
 describe("manual runs", () => {
   it("starts a run with overrides for operators and M2M clients with execute", async () => {
-    const res = await post("/jobs/ingest/runs", "operator", { input: { day: "2026-10-23" } });
-    expect(res.status).toBe(202);
-    const execution = (await res.json()) as Execution;
+    const { execution } = await operator().executions.runJob({
+      name: "ingest",
+      input: { day: "2026-10-23" },
+    });
     expect(execution).toMatchObject({
-      status: "PENDING",
+      status: ExecutionStatus.PENDING,
+      trigger: Trigger.MANUAL,
       triggeredBy: "user:google_alice",
       override: { input: { day: "2026-10-23" } },
     });
-    expect(deps.engine.executions.has(deps.engine.executionArnFor(execution.id))).toBe(true);
+    expect(execution?.createdAt).toBeDefined();
+    expect(deps.engine.executions.has(deps.engine.executionArnFor(execution?.id ?? ""))).toBe(true);
 
-    const byClient = (await (await post("/jobs/ingest/runs", "m2m")).json()) as Execution;
-    expect(byClient).toMatchObject({ triggeredBy: "client:ci", override: null });
+    const byClient = await m2m().executions.runJob({ name: "ingest" });
+    expect(byClient.execution).toMatchObject({ triggeredBy: "client:ci" });
+    expect(byClient.execution?.override).toBeUndefined();
   });
 
   it("forbids viewers, and rejects unknown jobs, invalid bodies and disallowed overrides", async () => {
-    expect((await post("/jobs/ingest/runs", "viewer", {})).status).toBe(403);
-    expect((await post("/jobs/nope/runs", "operator", {})).status).toBe(404);
-    expect((await post("/jobs/ingest/runs", "operator", { unknown: 1 })).status).toBe(400);
-    expect((await post("/jobs/ingest/runs", "operator", { timeoutSeconds: 0 })).status).toBe(400);
-    const notAllowed = await post("/jobs/ingest/runs", "operator", { timeoutSeconds: 60 });
-    expect(notAllowed.status).toBe(400);
-    expect(((await notAllowed.json()) as { error: { message: string } }).error.message).toContain(
-      "does not allow overriding timeoutSeconds",
+    await failure(viewer().executions.runJob({ name: "ingest" }), 403);
+    await failure(operator().executions.runJob({ name: "nope" }), 404);
+    const unknownField = await app.request("/api/v1/jobs/ingest/runs", {
+      method: "POST",
+      headers: { authorization: "Bearer operator", "content-type": "application/json" },
+      body: '{"unknown":1}',
+    });
+    expect(unknownField.status).toBe(400);
+    await failure(operator().executions.runJob({ name: "ingest", timeoutSeconds: 0 }), 400);
+    const notAllowed = await failure(
+      operator().executions.runJob({ name: "ingest", timeoutSeconds: 60 }),
+      400,
     );
+    expect(notAllowed.message).toContain("does not allow overriding timeoutSeconds");
   });
 
   it("returns the same execution for a repeated Idempotency-Key", async () => {
     const headers = { "idempotency-key": "k1" };
-    const first = (await (
-      await post("/jobs/ingest/runs", "operator", {}, headers)
-    ).json()) as Execution;
-    const again = await post("/jobs/ingest/runs", "operator", {}, headers);
-    expect(again.status).toBe(202);
-    expect(((await again.json()) as Execution).id).toBe(first.id);
+    const first = await operator().executions.runJob({ name: "ingest" }, { headers });
+    const again = await operator().executions.runJob({ name: "ingest" }, { headers });
+    expect(again.execution?.id).toBe(first.execution?.id);
     expect(deps.engine.executions.size).toBe(1);
-    const reused = await post("/jobs/ingest/runs", "operator", { input: { x: 1 } }, headers);
-    expect(reused.status).toBe(400);
+    await failure(
+      operator().executions.runJob({ name: "ingest", input: { x: 1 } }, { headers }),
+      400,
+    );
+    const tooLong = await failure(
+      operator().executions.runJob(
+        { name: "ingest" },
+        { headers: { "idempotency-key": "k".repeat(256) } },
+      ),
+      400,
+    );
+    expect(tooLong.message).toBe("Idempotency-Key must be 1 to 255 characters");
   });
 
   it("reports 503 when the run cannot be started", async () => {
     deps.engine.failNextStart = new Error("throttled");
-    const res = await post("/jobs/ingest/runs", "operator", {});
-    expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({
-      error: { message: "could not start the job: throttled" },
-    });
+    const err = await failure(operator().executions.runJob({ name: "ingest" }), 503);
+    expect(err.message).toBe("could not start the job: throttled");
   });
 });
 
 describe("executions", () => {
-  const start = async () =>
-    (await (await post("/jobs/ingest/runs", "operator", {})).json()) as Execution;
+  const start = async () => {
+    const { execution } = await operator().executions.runJob({ name: "ingest" });
+    return execution?.id ?? "";
+  };
 
   it("lists, filters and pages executions", async () => {
     const a = await start();
     const b = await start();
-    const page = await get("/executions?job=ingest&limit=1");
-    const body = (await page.json()) as { items: Execution[]; nextCursor: string };
-    expect(body.items.map((e) => e.id)).toEqual([b.id]);
-    const next = (await (await get(`/executions?cursor=${body.nextCursor}`)).json()) as {
-      items: Execution[];
-      nextCursor: null;
-    };
-    expect(next).toEqual({ items: [expect.objectContaining({ id: a.id })], nextCursor: null });
+    const page = await viewer().executions.listExecutions({ job: "ingest", limit: 1 });
+    expect(page.items.map((e) => e.id)).toEqual([b]);
+    const next = await viewer().executions.listExecutions({ cursor: page.nextCursor });
+    expect(next.items.map((e) => e.id)).toEqual([a]);
+    expect(next.nextCursor).toBeUndefined();
 
-    const filtered = await get(
-      "/executions?status=RUNNING&from=2000-01-01T00:00:00Z&to=2100-01-01T00:00:00Z",
-    );
-    expect(((await filtered.json()) as { items: unknown[] }).items).toEqual([]);
-    expect((await get("/executions?status=DONE")).status).toBe(400);
-    expect((await get("/executions?cursor=not-a-uuid")).status).toBe(400);
-    expect((await get("/executions?limit=1000")).status).toBe(400);
+    const filtered = await viewer().executions.listExecutions({
+      status: ExecutionStatus.RUNNING,
+      from: timestampFromDate(new Date("2000-01-01T00:00:00Z")),
+      to: timestampFromDate(new Date("2100-01-01T00:00:00Z")),
+    });
+    expect(filtered.items).toEqual([]);
+    const pending = await viewer().executions.listExecutions({ status: ExecutionStatus.PENDING });
+    expect(pending.items).toHaveLength(2);
+    expect((await getJson("/executions?status=DONE")).status).toBe(400);
+    await failure(viewer().executions.listExecutions({ cursor: "not-a-uuid" }), 400);
+    await failure(viewer().executions.listExecutions({ limit: 1000 }), 400);
   });
 
   it("shows one execution", async () => {
-    const started = await start();
-    expect(((await (await get(`/executions/${started.id}`)).json()) as Execution).id).toBe(
-      started.id,
-    );
-    expect((await get(`/executions/${crypto.randomUUID()}`)).status).toBe(404);
-    expect((await get("/executions/abc")).status).toBe(400);
+    const id = await start();
+    expect((await viewer().executions.getExecution({ id })).execution?.id).toBe(id);
+    await failure(viewer().executions.getExecution({ id: crypto.randomUUID() }), 404);
+    await failure(viewer().executions.getExecution({ id: "abc" }), 400);
   });
 
   it("stops a running execution, and conflicts when it has finished", async () => {
-    const started = await start();
-    expect((await post(`/executions/${started.id}/stop`, "viewer")).status).toBe(403);
-    const stopped = await post(`/executions/${started.id}/stop`, "m2m");
-    expect(stopped.status).toBe(202);
-    expect(((await stopped.json()) as Execution).status).toBe("ABORTED");
-    const again = await post(`/executions/${started.id}/stop`, "operator");
-    expect(again.status).toBe(409);
-    expect(await again.json()).toEqual({ error: { message: "execution is already ABORTED" } });
+    const id = await start();
+    await failure(viewer().executions.stopExecution({ id }), 403);
+    const stopped = await m2m().executions.stopExecution({ id });
+    expect(stopped.execution?.status).toBe(ExecutionStatus.ABORTED);
+    const again = await failure(operator().executions.stopExecution({ id }), 409);
+    expect(again.message).toBe("execution is already ABORTED");
   });
 
   it("returns logs, and rejects invalid tokens", async () => {
-    const started = await start();
+    const id = await start();
     await db
       .update(schema.executions)
       .set({
@@ -232,17 +256,19 @@ describe("executions", () => {
           logGroup: "/aws/lambda/ingest",
         },
       })
-      .where(eq(schema.executions.id, started.id));
+      .where(eq(schema.executions.id, id));
     deps.logs.add("/aws/lambda/ingest", { timestamp: 1_500_000, message: "hello", stream: "s" });
 
-    const res = await get(`/executions/${started.id}/logs?since=0`);
-    expect(await res.json()).toEqual({
-      events: [{ timestamp: 1_500_000, message: "hello" }],
-      nextToken: null,
-      running: false,
-    });
-    expect((await get(`/executions/${started.id}/logs?nextToken=bad`)).status).toBe(400);
-    expect((await get(`/executions/${crypto.randomUUID()}/logs`)).status).toBe(404);
+    const logs = await viewer().executions.getExecutionLogs({ id, since: timestampFromMs(0) });
+    expect(
+      logs.events.map((e) => [e.timestamp && Number(timestampMs(e.timestamp)), e.message]),
+    ).toEqual([[1_500_000, "hello"]]);
+    expect(logs.nextToken).toBeUndefined();
+    expect(logs.running).toBe(false);
+    const succeeded = await viewer().executions.getExecution({ id });
+    expect(succeeded.execution?.finishedAt).toEqual(timestampFromMs(2_000_000));
+    await failure(viewer().executions.getExecutionLogs({ id, nextToken: "bad" }), 400);
+    await failure(viewer().executions.getExecutionLogs({ id: crypto.randomUUID() }), 404);
   });
 });
 
@@ -253,7 +279,6 @@ it("hides unexpected errors from the services", async () => {
       throw new Error("db down");
     },
   } as unknown as Db;
-  const res = await get("/jobs");
-  expect(res.status).toBe(500);
-  expect(await res.json()).toEqual({ error: { message: "internal server error" } });
+  const err = await failure(viewer().jobs.listJobs(), 500);
+  expect(err.message).toBe("internal server error");
 });
