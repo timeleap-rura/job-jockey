@@ -2,6 +2,7 @@
 // runMigrations() it calls, to a real PostgreSQL with the same major version as the Aurora cluster.
 // In AWS the driver is the RDS Data API, which has no local equivalent; locally (and here) it is
 // node-postgres, but the SQL and the journal are the same files.
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runMigrations } from "@job-scheduler/core/db";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
@@ -62,7 +63,10 @@ describe("database migrations", () => {
     const [{ count }] = (await query<{ count: string }>(
       "select count(*) from drizzle.__drizzle_migrations",
     )) as [{ count: string }];
-    expect(Number(count)).toBe(2);
+    const journal = JSON.parse(
+      readFileSync(join(migrationsFolder, "meta/_journal.json"), "utf8"),
+    ) as { entries: unknown[] };
+    expect(Number(count)).toBe(journal.entries.length);
   });
 
   const insertJob = (name: string, deletedAt: Date | null = null) =>

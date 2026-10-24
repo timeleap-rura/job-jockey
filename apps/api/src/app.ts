@@ -1,33 +1,46 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Permission } from "@job-scheduler/core";
+import {
+  type Actor,
+  type ExecutionServiceDeps,
+  ExecutionServiceError,
+  getExecution,
+  getExecutionLogs,
+  getJob,
+  listExecutions,
+  listJobs,
+  listSchedules,
+  startManualRun,
+  stopExecution,
+} from "@job-scheduler/core/executions";
+import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { type AccessTokenVerifier, type AuthEnv, authenticate, requirePermission } from "./auth.ts";
+import {
+  type AccessTokenVerifier,
+  type AuthEnv,
+  authenticate,
+  type Principal,
+  requirePermission,
+} from "./auth.ts";
+import {
+  ErrorSchema,
+  EXECUTION_STATUSES,
+  ExecutionPageSchema,
+  ExecutionSchema,
+  JobSchema,
+  LogPageSchema,
+  MeSchema,
+  RunRequestSchema,
+  ScheduleSchema,
+} from "./schemas.ts";
 
 export type { AccessTokenVerifier };
 
 export interface AppDeps {
   verifier: AccessTokenVerifier;
+  // Created on first use, so that routes without the database (health, /me) work without it.
+  executions: () => ExecutionServiceDeps;
 }
-
-const ErrorSchema = z.object({ error: z.object({ message: z.string() }) }).openapi("Error");
-
-const MeSchema = z
-  .discriminatedUnion("type", [
-    z.object({
-      type: z.literal("user"),
-      id: z.string(),
-      username: z.string(),
-      email: z.string().optional(),
-      roles: z.array(z.enum(["viewer", "operator"])),
-      permissions: z.array(z.enum(["read", "execute"])),
-    }),
-    z.object({
-      type: z.literal("client"),
-      id: z.string(),
-      permissions: z.array(z.enum(["read", "execute"])),
-    }),
-  ])
-  .openapi("Me");
 
 const healthRoute = createRoute({
   method: "get",
@@ -40,34 +53,170 @@ const healthRoute = createRoute({
   },
 });
 
-const authErrorResponses = {
-  401: { description: "Unauthenticated", content: { "application/json": { schema: ErrorSchema } } },
-  403: { description: "Forbidden", content: { "application/json": { schema: ErrorSchema } } },
+const json = <T extends z.ZodType>(schema: T, description: string) => ({
+  description,
+  content: { "application/json": { schema } },
+});
+
+const errorResponses = {
+  400: json(ErrorSchema, "Invalid request"),
+  401: json(ErrorSchema, "Unauthenticated"),
+  403: json(ErrorSchema, "Forbidden"),
+  404: json(ErrorSchema, "Not found"),
 } as const;
 
-export const createApp = ({ verifier }: AppDeps) => {
+const STATUS_BY_CODE = { invalid: 400, not_found: 404, conflict: 409, unavailable: 503 } as const;
+
+const actorOf = (principal: Principal): Actor =>
+  principal.type === "user"
+    ? { type: "user", id: principal.id, name: principal.username }
+    : { type: "client", id: principal.id, name: principal.id };
+
+const notFound = (what: string) => new HTTPException(404, { message: `${what} does not exist` });
+
+const idParam = z.object({ id: z.uuid().openapi({ param: { name: "id", in: "path" } }) });
+const nameParam = z.object({ name: z.string().openapi({ param: { name: "name", in: "path" } }) });
+
+export const createApp = ({ verifier, executions }: AppDeps) => {
   // Every non-public route must spread this into its middleware.
   const guard = (permission: Permission) => [authenticate(verifier), requirePermission(permission)];
+  const secured = (permission: Permission) => ({
+    security: [{ bearer: [] }],
+    middleware: guard(permission),
+  });
 
   const meRoute = createRoute({
     method: "get",
     path: "/me",
-    security: [{ bearer: [] }],
-    middleware: guard("read"),
+    ...secured("read"),
+    responses: { 200: json(MeSchema, "Authenticated principal"), ...errorResponses },
+  });
+
+  const listJobsRoute = createRoute({
+    method: "get",
+    path: "/jobs",
+    ...secured("read"),
     responses: {
-      200: {
-        description: "Authenticated principal",
-        content: { "application/json": { schema: MeSchema } },
-      },
-      ...authErrorResponses,
+      200: json(z.object({ items: z.array(JobSchema) }), "Jobs applied from config/"),
+      ...errorResponses,
     },
   });
 
-  const app = new OpenAPIHono<AuthEnv>().basePath("/api/v1");
+  const getJobRoute = createRoute({
+    method: "get",
+    path: "/jobs/{name}",
+    ...secured("read"),
+    request: { params: nameParam },
+    responses: { 200: json(JobSchema, "The job"), ...errorResponses },
+  });
+
+  const listSchedulesRoute = createRoute({
+    method: "get",
+    path: "/schedules",
+    ...secured("read"),
+    request: {
+      query: z.object({
+        targetType: z.enum(["job", "pipeline"]).optional(),
+        target: z.string().optional(),
+      }),
+    },
+    responses: {
+      200: json(z.object({ items: z.array(ScheduleSchema) }), "Schedules"),
+      ...errorResponses,
+    },
+  });
+
+  const runJobRoute = createRoute({
+    method: "post",
+    path: "/jobs/{name}/runs",
+    ...secured("execute"),
+    description:
+      "Runs the job once. Overrides apply to this run only and must be listed in the job's manualRun.overridable.",
+    request: {
+      params: nameParam,
+      headers: z.object({
+        "idempotency-key": z.string().min(1).max(255).optional().openapi({
+          description: "Repeating a request with the same key returns the first execution.",
+        }),
+      }),
+      body: { content: { "application/json": { schema: RunRequestSchema } }, required: false },
+    },
+    responses: {
+      202: json(ExecutionSchema, "Started"),
+      ...errorResponses,
+      409: json(ErrorSchema, "A request with the same Idempotency-Key is in progress"),
+      503: json(ErrorSchema, "The job could not be started"),
+    },
+  });
+
+  const listExecutionsRoute = createRoute({
+    method: "get",
+    path: "/executions",
+    ...secured("read"),
+    request: {
+      query: z.object({
+        job: z.string().optional(),
+        status: z.enum(EXECUTION_STATUSES).optional(),
+        from: z.iso.datetime({ offset: true }).optional(),
+        to: z.iso.datetime({ offset: true }).optional(),
+        cursor: z.uuid().optional(),
+        limit: z.coerce.number().int().min(1).max(200).default(50),
+      }),
+    },
+    responses: { 200: json(ExecutionPageSchema, "Executions, newest first"), ...errorResponses },
+  });
+
+  const getExecutionRoute = createRoute({
+    method: "get",
+    path: "/executions/{id}",
+    ...secured("read"),
+    request: { params: idParam },
+    responses: { 200: json(ExecutionSchema, "The execution"), ...errorResponses },
+  });
+
+  const stopExecutionRoute = createRoute({
+    method: "post",
+    path: "/executions/{id}/stop",
+    ...secured("execute"),
+    request: { params: idParam },
+    responses: {
+      202: json(ExecutionSchema, "Stopped (or finished meanwhile)"),
+      ...errorResponses,
+      409: json(ErrorSchema, "The execution has already finished"),
+    },
+  });
+
+  const executionLogsRoute = createRoute({
+    method: "get",
+    path: "/executions/{id}/logs",
+    ...secured("read"),
+    request: {
+      params: idParam,
+      query: z.object({
+        nextToken: z.string().optional(),
+        since: z.coerce.number().int().min(0).optional().openapi({
+          description: "Only events at or after this time (epoch milliseconds).",
+        }),
+      }),
+    },
+    responses: { 200: json(LogPageSchema, "Log events in time order"), ...errorResponses },
+  });
+
+  const app = new OpenAPIHono<AuthEnv>({
+    // Validation errors in the same shape as every other error.
+    defaultHook: (result, c) => {
+      if (!result.success) {
+        return c.json({ error: { message: z.prettifyError(result.error) } }, 400);
+      }
+    },
+  }).basePath("/api/v1");
 
   app.onError((err, c) => {
     if (err instanceof HTTPException) {
       return c.json({ error: { message: err.message } }, err.status);
+    }
+    if (err instanceof ExecutionServiceError) {
+      return c.json({ error: { message: err.message } }, STATUS_BY_CODE[err.code]);
     }
     console.error(err);
     return c.json({ error: { message: "internal server error" } }, 500);
@@ -84,9 +233,56 @@ export const createApp = ({ verifier }: AppDeps) => {
     info: { title: "Job Scheduler API", version: "v1" },
   });
 
+  const principal = (c: Context<AuthEnv>) => c.var.principal;
+
   const routes = app
     .openapi(healthRoute, (c) => c.json({ status: "ok" as const }, 200))
-    .openapi(meRoute, (c) => c.json(c.var.principal, 200));
+    .openapi(meRoute, (c) => c.json(principal(c), 200))
+    .openapi(listJobsRoute, async (c) => c.json({ items: await listJobs(executions().db) }, 200))
+    .openapi(getJobRoute, async (c) => {
+      const { name } = c.req.valid("param");
+      const job = await getJob(executions().db, name);
+      if (!job) throw notFound(`job "${name}"`);
+      return c.json(job, 200);
+    })
+    .openapi(listSchedulesRoute, async (c) =>
+      c.json({ items: await listSchedules(executions().db, c.req.valid("query")) }, 200),
+    )
+    .openapi(runJobRoute, async (c) => {
+      const { name } = c.req.valid("param");
+      // The body is optional (validated only when sent as JSON); none means no overrides.
+      const override = c.req.valid("json");
+      const execution = await startManualRun(executions(), {
+        jobName: name,
+        override,
+        actor: actorOf(principal(c)),
+        idempotencyKey: c.req.valid("header")["idempotency-key"],
+      });
+      return c.json(execution, 202);
+    })
+    .openapi(listExecutionsRoute, async (c) => {
+      const { from, to, ...rest } = c.req.valid("query");
+      const page = await listExecutions(executions().db, {
+        ...rest,
+        ...(from ? { from: new Date(from) } : {}),
+        ...(to ? { to: new Date(to) } : {}),
+      });
+      return c.json(page, 200);
+    })
+    .openapi(getExecutionRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      const execution = await getExecution(executions().db, id);
+      if (!execution) throw notFound(`execution ${id}`);
+      return c.json(execution, 200);
+    })
+    .openapi(stopExecutionRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      return c.json(await stopExecution(executions(), id, actorOf(principal(c))), 202);
+    })
+    .openapi(executionLogsRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      return c.json(await getExecutionLogs(executions(), id, c.req.valid("query")), 200);
+    });
 
   return routes;
 };

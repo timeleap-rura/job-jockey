@@ -135,3 +135,11 @@ output "alb_dns_name" {
 output "function_name" {
   value = module.function.function_name
 }
+
+output "environment" {
+  value = module.function.environment
+}
+
+output "policy_jsons" {
+  value = module.function.policy_jsons
+}

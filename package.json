@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm dev:infra && pnpm dev:apply && pnpm --parallel --filter @job-scheduler/local-stack --filter @job-scheduler/web run dev",
-    "dev:infra": "docker compose up -d --wait && terraform -chdir=infra/envs/local init -input=false > /dev/null && terraform -chdir=infra/envs/local apply -auto-approve -input=false > /dev/null && echo 'infra/envs/local applied to MiniStack'",
+    "dev:infra": "docker compose up -d --wait && pnpm --silent --filter @job-scheduler/workers build > /dev/null && terraform -chdir=infra/envs/local init -input=false > /dev/null && terraform -chdir=infra/envs/local apply -auto-approve -input=false > /dev/null && echo 'infra/envs/local applied to MiniStack'",
     "dev:apply": "pnpm dev:migrate && pnpm dev:jobctl apply",
     "dev:migrate": "DATABASE_URL=${DATABASE_URL:-postgres://job_scheduler:job_scheduler@localhost:54329/job_scheduler} pnpm db:migrate",
     "dev:jobctl": "pnpm --silent --filter @job-scheduler/local-stack run jobctl",

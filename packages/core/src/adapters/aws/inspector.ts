@@ -1,7 +1,9 @@
 import {
   DescribeClustersCommand,
   DescribeTaskDefinitionCommand,
+  DesiredStatus,
   ECSClient,
+  paginateListTasks,
 } from "@aws-sdk/client-ecs";
 import {
   GetFunctionCommand,
@@ -26,6 +28,32 @@ export class AwsResourceInspector implements ResourceInspector {
       return this.taskDefinitionTags(arn);
     if (service === "ecs" && resource.startsWith("cluster/")) return this.clusterTags(arn);
     throw new Error(`unsupported resource: ${arn}`);
+  }
+
+  async getContainerLogConfig(taskDefinitionArn: string, containerName: string) {
+    const td = await this.ecs.send(
+      new DescribeTaskDefinitionCommand({ taskDefinition: taskDefinitionArn }),
+    );
+    const container = td.taskDefinition?.containerDefinitions?.find(
+      (c) => c.name === containerName,
+    );
+    const log = container?.logConfiguration;
+    const logGroup = log?.options?.["awslogs-group"];
+    const streamPrefix = log?.options?.["awslogs-stream-prefix"];
+    if (log?.logDriver !== "awslogs" || !logGroup || !streamPrefix) return null;
+    return { logGroup, streamPrefix };
+  }
+
+  async listTasksStartedBy(clusterArn: string, startedBy: string) {
+    const arns: string[] = [];
+    for (const desiredStatus of [DesiredStatus.RUNNING, DesiredStatus.STOPPED]) {
+      const pages = paginateListTasks(
+        { client: this.ecs },
+        { cluster: clusterArn, startedBy, desiredStatus },
+      );
+      for await (const page of pages) arns.push(...(page.taskArns ?? []));
+    }
+    return arns;
   }
 
   private async lambdaTags(arn: string) {

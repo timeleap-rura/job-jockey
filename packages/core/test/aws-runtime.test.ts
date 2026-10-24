@@ -1,10 +1,13 @@
 import { expect, test } from "vitest";
 import {
+  AwsLogStore,
   AwsResourceInspector,
   AwsScheduleRegistry,
   AwsSecretStore,
+  AwsWorkflowEngine,
   awsClientConfig,
   configServiceFromEnv,
+  executionServiceFromEnv,
 } from "../src/adapters/aws/index.ts";
 
 const env = {
@@ -37,9 +40,23 @@ test("wires the config service to AWS from the environment", () => {
   expect(configServiceFromEnv(env).targets.deadLetterArn).toBeNull();
 });
 
+test("wires the execution service to AWS from the environment", () => {
+  const deps = executionServiceFromEnv({
+    ...env,
+    JOB_RUNNER_ARN: "arn:aws:states:ap-northeast-1:123456789012:stateMachine:job-runner",
+  });
+  expect(deps.engine).toBeInstanceOf(AwsWorkflowEngine);
+  expect(deps.engine.executionArnFor("e1")).toBe(
+    "arn:aws:states:ap-northeast-1:123456789012:execution:job-runner:e1",
+  );
+  expect(deps.logs).toBeInstanceOf(AwsLogStore);
+  expect(deps.inspector).toBeInstanceOf(AwsResourceInspector);
+});
+
 test("fails fast on missing settings", () => {
   const { JOB_RUNNER_ARN: _, ...missing } = env;
   expect(() => configServiceFromEnv(missing)).toThrow("JOB_RUNNER_ARN is not set");
+  expect(() => executionServiceFromEnv(missing)).toThrow("JOB_RUNNER_ARN is not set");
 });
 
 test("client settings come from the given environment, not process.env", () => {

@@ -26,6 +26,8 @@ export default defineConfig({
           command: "node support/stack.ts",
           url: `${CONSOLE_URL}/api/v1/health`,
           reuseExistingServer: !process.env.CI,
+          // Starts PostgreSQL and MiniStack containers and applies infra/envs/local first.
+          timeout: 300_000,
           stdout: "pipe",
         },
 });

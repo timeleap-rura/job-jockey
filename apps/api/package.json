@@ -12,7 +12,8 @@
     "test": "vitest run --coverage"
   },
   "devDependencies": {
-    "@types/aws-lambda": "^8.10.164"
+    "@types/aws-lambda": "^8.10.164",
+    "drizzle-orm": "^0.45.4"
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",

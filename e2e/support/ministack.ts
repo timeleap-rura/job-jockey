@@ -5,7 +5,12 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
+import {
+  GenericContainer,
+  type StartedNetwork,
+  type StartedTestContainer,
+  Wait,
+} from "testcontainers";
 import { repoRoot } from "./paths.ts";
 
 const run = promisify(execFile);
@@ -15,14 +20,16 @@ export const MINISTACK_IMAGE = "ministackorg/ministack:1.5.32";
 export const REGION = "ap-northeast-1";
 export const ACCOUNT_ID = "000000000000";
 
-export async function startMiniStack(): Promise<{
+// With a network, the Lambdas MiniStack runs can reach the other containers on it.
+export async function startMiniStack(network?: StartedNetwork): Promise<{
   container: StartedTestContainer;
   endpoint: string;
 }> {
-  const container = await new GenericContainer(MINISTACK_IMAGE)
+  let image = new GenericContainer(MINISTACK_IMAGE)
     .withExposedPorts(4566)
-    .withWaitStrategy(Wait.forHttp("/_ministack/health", 4566))
-    .start();
+    .withWaitStrategy(Wait.forHttp("/_ministack/health", 4566));
+  if (network) image = image.withNetwork(network);
+  const container = await image.start();
   return { container, endpoint: `http://${container.getHost()}:${container.getMappedPort(4566)}` };
 }
 
@@ -43,8 +50,12 @@ export const clientConfig = (endpoint: string) => ({
 const localRoot = join(repoRoot, "infra/envs/local");
 
 // Applies infra/envs/local to the given MiniStack with a throwaway state file (so the developer's
-// local state is untouched) and returns its `environment` output.
-export async function applyLocalInfra(endpoint: string): Promise<Record<string, string>> {
+// local state is untouched) and returns its `environment` output. `databaseUrl` is the database as
+// the Lambdas inside MiniStack reach it.
+export async function applyLocalInfra(
+  endpoint: string,
+  databaseUrl?: string,
+): Promise<Record<string, string>> {
   const state = join(await mkdtemp(join(tmpdir(), "e2e-tfstate-")), "terraform.tfstate");
   const tf = (...args: string[]) =>
     run("terraform", [`-chdir=${localRoot}`, ...args], { maxBuffer: 16 * 1024 * 1024 });
@@ -55,6 +66,7 @@ export async function applyLocalInfra(endpoint: string): Promise<Record<string, 
     "-input=false",
     `-state=${state}`,
     `-var=endpoint=${endpoint}`,
+    ...(databaseUrl ? [`-var=database_url=${databaseUrl}`] : []),
   );
   const { stdout } = await tf("output", `-state=${state}`, "-json", "environment");
   return JSON.parse(stdout) as Record<string, string>;

@@ -167,7 +167,10 @@ export const executions = pgTable(
     status: executionStatus("status").notNull(),
     jobSnapshot: jsonb("job_snapshot"),
     error: jsonb("error"),
-    logRef: jsonb("log_ref"),
+    // What the job returned (Lambda payload), and each try of the run with what is needed to find
+    // its logs (Lambda RequestId / ECS task ARN).
+    output: jsonb("output"),
+    attempts: jsonb("attempts").notNull().default([]),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
@@ -176,6 +179,8 @@ export const executions = pgTable(
   (t) => [
     index("executions_job_created_idx").on(t.jobId, t.createdAt),
     index("executions_status_idx").on(t.status),
+    // Counting the running executions of a job (concurrency policy).
+    index("executions_job_status_idx").on(t.jobId, t.status),
     index("executions_pipeline_run_idx").on(t.pipelineRunId),
   ],
 );

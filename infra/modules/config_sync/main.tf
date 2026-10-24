@@ -1,5 +1,6 @@
 # The Lambdas that keep EventBridge Scheduler in sync with config/ (docs/design.md §4): config-apply
-# (CI applies config/), config-plan (PRs preview changes) and reconciler (periodic repair).
+# (CI applies config/), config-plan (PRs preview changes) and reconciler (periodic repair of
+# schedules, and of executions whose final status was missed).
 terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
@@ -39,6 +40,11 @@ variable "inspect_policy_json" {
   type = string
 }
 
+variable "describe_executions_policy_json" {
+  description = "Lets the reconciler describe job-runner executions (an output of the runner module)."
+  type        = string
+}
+
 variable "reconcile_schedule" {
   type    = string
   default = "rate(10 minutes)"
@@ -72,7 +78,7 @@ module "reconciler" {
   name         = "${var.name}-reconciler"
   source_dir   = var.reconciler_source_dir
   environment  = local.environment
-  policy_jsons = [var.data_api_policy_json, var.sync_policy_json]
+  policy_jsons = [var.data_api_policy_json, var.sync_policy_json, var.describe_executions_policy_json]
   timeout      = 300
 }
 
@@ -101,4 +107,8 @@ output "config_apply_function_name" {
 
 output "config_plan_function_name" {
   value = module.config_plan.function_name
+}
+
+output "reconciler_policy_jsons" {
+  value = module.reconciler.policy_jsons
 }

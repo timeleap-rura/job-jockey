@@ -102,6 +102,9 @@ test("limits concurrent lookups", async () => {
   let active = 0;
   let peak = 0;
   const inspector = {
+    ...new MemoryResourceInspector(),
+    getContainerLogConfig: async () => null,
+    listTasksStartedBy: async () => [],
     async getTags() {
       active++;
       peak = Math.max(peak, active);

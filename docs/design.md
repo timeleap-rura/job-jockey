@@ -39,9 +39,9 @@ GitHub Actions ─(OIDC/IAM)─▶ config-apply Lambda ─▶ Aurora / EventBrid
 EventBridge Scheduler ─▶ Step Functions (Standard) "job-runner"       (ジョブ単体の実行)
                      └─▶ orchestrator Lambda ("start pipeline run")   (パイプラインの実行)
 
-job-runner: Prepare ─▶ (Choice) ─┬─▶ lambda:invoke
-                                 └─▶ ecs:runTask.sync
-            ─▶ Finalize
+job-runner: Prepare ─▶ (Choice) ─┬─▶ lambda:invoke    ─┬─▶ FinishAttempt ─┬─▶ 成功
+                                 └─▶ ecs:runTask.sync ─┘                   ├─▶ Wait ─▶ (Choice へ戻ってリトライ)
+                                                                           └─▶ 失敗
 
 Step Functions Execution Status Change ─▶ EventBridge Rule ─▶ orchestrator Lambda
                                                                  ├─▶ Aurora (確定ステータス)
@@ -76,13 +76,16 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 
 ### 2.3 ジョブの実行 (Step Functions)
 
-- ステートマシンは汎用の `job-runner` を 1 本 (Standard Workflow) にする。ジョブごとには作らない。
-- 入力: `{ jobId, scheduleId?, trigger: scheduled|manual|pipeline, scheduledAt?, override?, pipelineRunId?, nodeId? }`
-- `Prepare` (Lambda): ジョブ定義を DB から解決し、`override` をマージし、同時実行ポリシーを評価し (§2.4)、`executions` レコードを作成。実際に使った定義のスナップショットを返す。
-- `Run`: runner に応じて `lambda:invoke` または `ecs:runTask.sync`。タイムアウトとリトライは定義の値を使う。
-- `Finalize` (Lambda): 出力・ログ参照情報 (Lambda RequestId / ECS task ARN) を記録する。
-- 確定ステータスは **Execution Status Change イベント**で記録する。ステートマシン内の記録だけでは、TIMED_OUT や ABORTED を取りこぼすため。
-- 権限の境界: Step Functions のロールが起動できるのは、タグ `job-scheduler:managed=true` を持つ Lambda / Task Definition だけにする。`iam:PassRole` はパス `/job-scheduler/` 配下のロールに限定する。apply 時にも同じ検証をする。
+- ステートマシンは汎用の `job-runner` を 1 本 (Standard Workflow) にする。ジョブごとには作らない。定義は `infra/modules/runner/job-runner.asl.json`。
+- 入力: スケジュールからは `{ trigger: "scheduled", jobId, scheduleId, scheduledAt }`。手動実行 (とパイプラインのノード) は先に `executions` を `PENDING` で作り、`{ trigger: "manual" | "pipeline", executionId }` を渡す。実行名は execution の id にする (同名の実行は 90 日間作れないので二重起動を防げる。API が起動直後に落ちても reconciler が ARN を割り出せる)。
+- `Prepare` (Lambda `runner-steps`): ジョブ定義を DB から解決し、スケジュールの `input` と手動実行の上書きを重ね、同時実行ポリシーを評価し (§2.4)、`executions` を `RUNNING` (または `SKIPPED`) にする。実際に使った定義は `job_snapshot` に保存する。Step Functions がこのステップをリトライしても結果は変わらない (同じ実行 ARN の execution があればそれを返す)。
+- `Run`: runner に応じて `lambda:invoke` または `ecs:runTask.sync`。タイムアウトは定義の値を `TimeoutSecondsPath` で使う。
+  - Lambda には `{ input, context: { executionId, jobName, trigger, scheduledAt, attempt } }` を渡す。
+  - ECS には環境変数 (`JOB_INPUT` など) で渡し、`startedBy` を execution の id にする (実行中のタスクをログ取得のために探せるように)。終了コードが 0 以外なら失敗にする。
+- `FinishAttempt` (Lambda `runner-steps`): 試行の結果 (成功時の出力、失敗時のエラー、ログを探すための Lambda RequestId / ECS task ARN) を `executions.attempts` に記録し、成功・リトライ・失敗を決める。リトライの回数と間隔はジョブごとに違うので、ステートマシンの `Retry` ではなくここで決め、`Wait` で待って `Run` に戻る。
+- 確定ステータス: 成功・失敗・タイムアウトは `FinishAttempt` が記録する。停止 (`ABORTED`)、ステートマシン自体のタイムアウト、ステップの外での失敗 (`Prepare` が失敗したなど) は、**Execution Status Change イベント**を受ける orchestrator が記録する。どちらも確定済みの execution は上書きしない。イベントの取りこぼしは reconciler が `DescribeExecution` で補正する。
+- 停止: API が `StopExecution` を呼び、その場で結果を記録する (イベントを待たない)。誰が止めたかを `error.cause` に残す。
+- 権限の境界: Step Functions のロールが起動できるのは、タグ `job-scheduler:managed=true` を持つ Lambda / Task Definition だけにする。`iam:PassRole` はパス `/job-scheduler/` 配下のロールに限り、このシステム自身のロール (`/job-scheduler/system/`) は明示的に拒否する。apply 時にも同じ検証をする。
 
 ### 2.4 同時実行制御 (ジョブごと)
 
@@ -92,8 +95,9 @@ concurrency:
   max: 1
 ```
 
-- `Prepare` で `SELECT ... FOR UPDATE` (ジョブ行ロック) を取り、実行中件数を数える。
-- `skip`: 実行を `SKIPPED` として記録し、正常終了する。
+- `Prepare` で `SELECT ... FOR UPDATE` (ジョブ行ロック) を取り、実行中 (`RUNNING`) の件数を数える。同時に始まった実行どうしも互いを数えられる。
+- `allow`: 常に実行する (`max` は見ない)。
+- `skip`: 実行中が `max` 件以上なら、実行を `SKIPPED` として記録し、正常終了する。
 - `queue` (後続): Wait + ポーリングのループで、最大待機時間を超えたら `SKIPPED`。
 - パイプラインにも同じ設定を持たせる (パイプライン run 単位)。
 
@@ -152,9 +156,9 @@ spec:
 
 ### 2.6 ログ
 
-- Lambda: invoke レスポンスの RequestId を記録し、関数のロググループ (定義で上書き可、デフォルト `/aws/lambda/<name>`) を `FilterLogEvents` で RequestId 絞り込みして返す。JSON ログ形式を推奨する。
-- ECS: Task Definition の `logConfiguration` (awslogs) から、ロググループと stream (`<prefix>/<container>/<taskId>`) を確定させ、`GetLogEvents` で返す。
-- API: `GET /api/v1/executions/{id}/logs?nextToken=` でページング。コンソールでは実行中だけポーリングで追従表示する。
+- Lambda: 関数のロググループ (定義で上書き可、デフォルト `/aws/lambda/<name>`) を `FilterLogEvents` で読む。全試行の RequestId が分かっていれば (AWS で成功した試行) RequestId で絞り込み、そうでなければ (失敗した試行、実行中、MiniStack) 実行の開始〜終了の時間帯で絞り込む。後者では、同じ関数の別の呼び出しのログも混ざりうる。JSON ログ形式を推奨する。
+- ECS: Task Definition の `logConfiguration` (awslogs) から、ロググループと stream (`<prefix>/<container>/<taskId>`) を確定させる。タスクは試行の記録 (終了後) と、`ListTasks(startedBy = execution id)` (実行中) から求める。
+- API: `GET /api/v1/executions/{id}/logs?nextToken=&since=` でページング。`nextToken` は最初のページの条件を持ち、その execution のロググループ・stream・時間帯の内側に限って受け付ける (クライアントが細工して他のログを読めないように)。コンソールでは実行中だけ `since` でポーリングして追従表示する。
 
 ### 2.7 通知
 
@@ -193,7 +197,8 @@ AWS アカウントなしで開発できることを必須とする。`pnpm dev`
 | AWS        | Docker Compose の MiniStack。`infra/envs/local` を Terraform で apply する (下記)                  | 各サービス                          |
 | 設定       | `packages/local-stack/config` のサンプル設定を `jobctl --local` で反映する                         | `config/` を config-apply で反映    |
 - DB ドライバーは `DATABASE_URL` の有無で切り替える (`packages/core/src/db/client.ts`)。アプリのコードは共通の `Db` 型だけに依存させる。
-- `infra/envs/local` は、本番と同じ `scheduler` モジュール (Scheduler グループ、ロール、DLQ) に、サンプルのジョブ用 Lambda とシークレットを加えたもの。config-apply などの Lambda はデプロイせず、`jobctl --local` が同じコード (`packages/core` の config サービス) をプロセス内で動かす。
+- `infra/envs/local` は、本番と同じ `scheduler` モジュール (Scheduler グループ、ロール、DLQ) と `runner` モジュール (job-runner ステートマシン、`runner-steps` と `orchestrator` の Lambda、イベントルール) に、サンプルのジョブ用 Lambda とシークレットを加えたもの。Lambda のバンドルは `pnpm dev` が先にビルドする。config-apply などの Lambda はデプロイせず、`jobctl --local` が同じコード (`packages/core` の config サービス) をプロセス内で動かす。
+- ローカルの API (local-stack) は、AWS アダプターを MiniStack に向けて手動実行・停止・ログ取得を行う。サンプル設定のジョブ `extract` は 5 分ごとにスケジュールで実行される。
 - e2e (`e2e/`) も同じ local-stack を使う。CI では、ブラウザ e2e を開発環境 (`pnpm dev`) に対しても実行し、開発環境が壊れていないことを担保する。
 
 #### AWS サービスの再現 (マイルストーン2以降): ハイブリッド戦略
@@ -231,31 +236,38 @@ MiniStack 1.5.32 で確認した結果 (2026-10-24):
 | Execution Status Change イベントが EventBridge のルール経由で届く                                | 動く (RUNNING / SUCCEEDED / ABORTED) |
 | Lambda のログが CloudWatch Logs に出る、SQS、Secrets Manager                                     | 動く                                 |
 | Terraform (AWS provider 6.x) で apply でき、再 plan で差分が出ない                               | 動く                                 |
+| MiniStack 上の Lambda から Docker Compose の PostgreSQL に接続する                               | 動く                                 |
+| ステータス変更イベント → EventBridge ルール → Lambda (orchestrator)                              | 動く (FAILED も届く)                 |
 | `ecs:runTask.sync`                                                                               | 未検証 (下記)                        |
 
 AWS との差と、その対処:
 1. **Lambda のエラー名**: 関数が投げたエラーは、名前によらず `Runtime.HandlerError` になる (AWS では関数が付けた名前になる)。job-runner の Retry / Catch はエラー名に依存させず、`States.ALL` / `States.Timeout` / `States.TaskFailed` だけを使う。
-2. **ステートマシン全体の `TimeoutSeconds` が効かない**: ジョブのタイムアウトは `Run` ステートの `TimeoutSeconds` で実現する (こちらは効く)。全体のタイムアウトは安全網としてだけ使い、ローカルでは再現しない前提にする。
+2. **タイムアウト**: ステートマシン全体の `TimeoutSeconds`、Task の `TimeoutSecondsPath` (と JSONata での指定) が効かない。効くのは Task に固定値で書いた `TimeoutSeconds` だけ。ジョブのタイムアウトはジョブごとに違うので `Run` ステートの `TimeoutSecondsPath` で実現し、ローカルでは効かない前提にする (タイムアウト時の記録はユニットテストでカバーする)。
 3. **`lambda:invoke` の出力に `SdkResponseMetadata.RequestId` がない**: ログ取得は RequestId での絞り込みを基本にし、RequestId がない場合は実行の開始〜終了時刻での絞り込みにフォールバックする。
 4. **Lambda のログ形式**: JSON 形式を指定してもプレーンテキストで出る。ログの読み取りは両方の形式に対応させる。
 5. **ECS**: MiniStack は Docker ソケット経由で本物のコンテナを起動するが、ソケットをマウントするとエミュレーターにホストの Docker の操作権限を渡すことになる。そのため既定ではマウントせず、ローカルでは ECS ジョブは実行しない。ECS の経路は、ユニットテスト (ポートのインメモリ実装) と、デプロイ後の実環境での確認でカバーする。
 6. **Map ステート** (未検証): 外部の比較記事で、並列実行が不安定と報告されている。パイプラインの状態は DB で持つので Map は使わない。
+7. **Scheduler のコンテキスト属性**: 入力の `<aws.scheduler.scheduled-time>` が置き換わらない。`Prepare` は、予定時刻が日時として読めなければワークフローの開始時刻 (`$$.Execution.StartTime`) を使う。
+8. **停止の理由**: `StopExecution` の `cause` が `DescribeExecution` とステータス変更イベントに出ない。誰が止めたかは API が自分で記録する。
+9. **ログのフィルターパターン**: `?term` (いずれかを含む) が使えない。RequestId での絞り込みでしか使わず、MiniStack では RequestId が取れない (3.) ので、ローカルでは使われない。
+
+MiniStack 上の Lambda (`runner-steps`、`orchestrator`) は MiniStack のコンテナの中で動き、Docker Compose のネットワーク越しに PostgreSQL (`postgres:5432`) に接続する。e2e では testcontainers で同じ構成 (共有ネットワークとエイリアス) を作る。
 
 上記以外の差や Scheduler のリトライ・`FlexibleTimeWindow` などは、デプロイ後に実環境で確認する。
 
 ## 3. データモデル
 
-| テーブル                    | 主なカラム                                                                                                                                                                                                                                                                                                              |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `jobs`                      | id, name (unique), description, runner (`lambda`/`ecs`), target jsonb, default_input jsonb, timeout_sec, retry jsonb, concurrency jsonb, notifications jsonb, log_config jsonb, owner_team, config_revision, deleted_at                                                                                                 |
-| `pipelines`                 | id, name (unique), description, nodes jsonb, concurrency jsonb, timeout_sec, notifications jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                               |
-| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, expression, timezone, enabled, input jsonb, start_at, end_at, scheduler_name                                                                                                                                                                                       |
-| `notification_destinations` | id, name (unique), type (`slack_webhook`), secret_name, channel_label                                                                                                                                                                                                                                                   |
-| `executions`                | id, job_id, schedule_id, trigger (`scheduled`/`manual`/`pipeline`), triggered_by, pipeline_run_id, node_id, override jsonb, sfn_execution_arn, status (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`TIMED_OUT`/`ABORTED`/`SKIPPED`), scheduled_at, started_at, finished_at, error jsonb, log_ref jsonb, job_snapshot jsonb |
-| `pipeline_runs`             | id, pipeline_id, schedule_id, trigger, triggered_by, override jsonb, status, pipeline_snapshot jsonb, scheduled_at, started_at, finished_at                                                                                                                                                                             |
-| `pipeline_run_nodes`        | pipeline_run_id, node_id, status (+ `UPSTREAM_FAILED`), execution_id                                                                                                                                                                                                                                                    |
-| `config_revisions`          | id, git_sha, applied_by, applied_at, diff jsonb                                                                                                                                                                                                                                                                         |
-| `audit_logs`                | id, actor, actor_type (`user`/`client`/`ci`), action, resource_type, resource_id, detail jsonb, at                                                                                                                                                                                                                      |
+| テーブル                    | 主なカラム                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `jobs`                      | id, name (unique), description, runner (`lambda`/`ecs`), target jsonb, default_input jsonb, timeout_sec, retry jsonb, concurrency jsonb, notifications jsonb, log_config jsonb, owner_team, config_revision, deleted_at                                                                                                                                                        |
+| `pipelines`                 | id, name (unique), description, nodes jsonb, concurrency jsonb, timeout_sec, notifications jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                                                                                      |
+| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, expression, timezone, enabled, input jsonb, start_at, end_at, scheduler_name                                                                                                                                                                                                                                              |
+| `notification_destinations` | id, name (unique), type (`slack_webhook`), secret_name, channel_label                                                                                                                                                                                                                                                                                                          |
+| `executions`                | id, job_id, schedule_id, trigger (`scheduled`/`manual`/`pipeline`), triggered_by, pipeline_run_id, node_id, override jsonb, sfn_execution_arn, status (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`TIMED_OUT`/`ABORTED`/`SKIPPED`), scheduled_at, started_at, finished_at, error jsonb, output jsonb, attempts jsonb (試行ごとの結果と RequestId / task ARN), job_snapshot jsonb |
+| `pipeline_runs`             | id, pipeline_id, schedule_id, trigger, triggered_by, override jsonb, status, pipeline_snapshot jsonb, scheduled_at, started_at, finished_at                                                                                                                                                                                                                                    |
+| `pipeline_run_nodes`        | pipeline_run_id, node_id, status (+ `UPSTREAM_FAILED`), execution_id                                                                                                                                                                                                                                                                                                           |
+| `config_revisions`          | id, git_sha, applied_by, applied_at, diff jsonb                                                                                                                                                                                                                                                                                                                                |
+| `audit_logs`                | id, actor, actor_type (`user`/`client`/`ci`), action, resource_type, resource_id, detail jsonb, at                                                                                                                                                                                                                                                                             |
 
 削除されたジョブ / パイプラインは `deleted_at` を立てる論理削除にする。実行履歴から参照され続けるため。
 
@@ -308,7 +320,7 @@ spec:
 - 設定ファイルから消えたリソースは削除扱い (Scheduler も削除、DB は論理削除。通知先は参照されないので物理削除)。
 - Scheduler のスケジュール名は `<job|pipeline>.<名前>.<スケジュール名>`。64 文字を超える場合は切り詰めてハッシュを付ける。スケジュールの入力は id だけで、定義やスケジュールの `input` は実行時に DB から読む。
 - **権限の分離**: 同じコードを 2 つの Lambda としてデプロイする。`config-apply` (deploy ワークフローだけが呼べる) と、`config-plan` (`CONFIG_APPLY_MODE=plan` で apply を拒否し、Scheduler への書き込み権限も持たない)。PR のワークフローが引き受けられるロールは `config-plan` しか呼べないので、PR から設定を反映することはできない。
-- 未実装のジョブ実行 (job-runner、マイルストーン3) とパイプラインの起動 (pipeline-starter、マイルストーン4) は、名前を固定した ARN をスケジュールのターゲットにしておく。
+- スケジュールのターゲットは名前を固定した ARN (`<name>-job-runner`、`<name>-pipeline-starter`) で、`runner` モジュールが同じ名前で job-runner を作る。pipeline-starter はマイルストーン4 で作る。
 
 ### コンソール / API からの操作
 
@@ -329,15 +341,18 @@ POST   /api/v1/jobs/{name}/runs              (手動実行。override 付き。I
 POST   /api/v1/pipelines/{name}/runs         (手動実行。override 付き。Idempotency-Key ヘッダ対応)
 GET    /api/v1/executions?job=&status=&from=&to=&cursor=
 GET    /api/v1/executions/{id}
-POST   /api/v1/executions/{id}:stop
+POST   /api/v1/executions/{id}/stop
 GET    /api/v1/executions/{id}/logs?nextToken=
 GET    /api/v1/pipeline-runs?pipeline=&status=&cursor=
 GET    /api/v1/pipeline-runs/{id}            (ノードごとの状態を含む)
-POST   /api/v1/pipeline-runs/{id}:stop
+POST   /api/v1/pipeline-runs/{id}/stop
 GET    /api/v1/config/revisions
 ```
 
 - `@hono/zod-openapi` でスキーマを定義し、OpenAPI を生成する。SPA からは Hono RPC クライアント (`hc`) で型安全に呼ぶ。
+- 停止は `/{id}/stop` にする (`{id}:stop` は `@hono/zod-openapi` のパス変換で `:id:stop` になり、ルーティングできないため)。
+- エラーは `{ error: { message } }` で返す (入力の検証エラーも同じ形)。手動実行の `override` が `manualRun.overridable` にない項目を含むときは 400。
+- `Idempotency-Key` は呼び出し元 (ユーザー / M2M クライアント) ごと。同じキーで同じリクエストなら最初の execution を返し、違うリクエストなら 400、最初のリクエストが処理中なら 409。起動に失敗したときはキーを解放する。
 - Hono の `hono/aws-lambda` アダプタで ALB イベントを処理する。
 
 ## 6. リポジトリ構成
@@ -346,14 +361,14 @@ GET    /api/v1/config/revisions
 apps/
   web/              React + Vite + TanStack Query/Router
   api/              Hono (ALB → Lambda)
-  workers/          config-apply, migrate, reconciler, (後続: sfn-prepare, sfn-finalize, orchestrator, notifier)
+  workers/          config-apply, migrate, reconciler, runner-steps (job-runner の Prepare / FinishAttempt), orchestrator, (後続: notifier)
   jobctl/           設定ファイルの validate / diff / apply CLI
 packages/
-  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), ポートと AWS アダプター
+  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), ポートと AWS アダプター
   local-stack/      ローカル開発: モック IdP, API サーバー, サンプル設定
 config/             ジョブ / パイプライン / 通知先の定義
 infra/
-  modules/          network, auth, database, api, frontend, scheduler, config_sync, (後続: runner, observability)
+  modules/          network, auth, database, api, frontend, scheduler, config_sync, runner, (後続: observability)
   envs/{dev,stg,prd}/   アカウントごとの root module (S3 backend + use_lockfile)
   envs/local/       MiniStack 用の root module (ローカル開発、e2e)
   bootstrap/        tfstate バケット, GitHub Actions 用 OIDC ロール (deploy 用と config-plan 用)

@@ -75,6 +75,33 @@ spec:
 
 スケジュールには `input`、`startAt`、`endAt` (ISO 8601) も書ける。
 
+### ジョブの実行
+
+ジョブが受け取るもの:
+- **Lambda**: 次の event で同期的に呼ばれる。返した値 (JSON、64 KiB まで) が実行結果として記録される。例外を投げると失敗になる。
+
+  ```json
+  {
+    "input": { "reportType": "daily" },
+    "context": {
+      "executionId": "8d6e…",
+      "jobName": "daily-report",
+      "trigger": "scheduled",
+      "scheduledAt": "2026-10-24T00:00:00.000Z",
+      "attempt": 1
+    }
+  }
+  ```
+
+- **ECS**: コンテナ `containerName` に環境変数で渡る: `JOB_INPUT` (JSON)、`JOB_EXECUTION_ID`、`JOB_NAME`、`JOB_TRIGGER`、`JOB_SCHEDULED_AT` (手動実行では空)、`JOB_ATTEMPT`。終了コードが 0 なら成功。ログをコンソールで見るには、コンテナに `awslogs` ログドライバー (`awslogs-stream-prefix` 付き) を設定する。
+
+実行のされ方:
+- `input` は、ジョブの `input` に、スケジュールの `input`、手動実行の上書きの順に重ねる (トップレベルのキー単位)。
+- `timeoutSeconds` は 1 回の試行ごとの上限。超えると `TIMED_OUT`。
+- `retry`: 失敗 (タイムアウトを含む) すると、最大 `maxAttempts` 回やり直す。n 回目の失敗の後は `intervalSeconds × backoffRate^(n-1)` 秒待つ。
+- `concurrency`: `skip` だと、実行中のものが `max` 件以上あるときは実行せず `SKIPPED` として記録する。`allow` は常に実行する。
+- 起動できるのはタグ `job-scheduler:managed=true` の付いた Lambda / Task Definition だけ。ECS のタスクロール・実行ロールは IAM パス `/job-scheduler/` の下に置く (`/job-scheduler/system/` はこのシステム自身のロール用で、渡せない)。
+
 ## Pipeline
 
 ```yaml

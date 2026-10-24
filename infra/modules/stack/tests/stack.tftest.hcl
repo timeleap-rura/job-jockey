@@ -60,6 +60,9 @@ mock_provider "aws" {
   mock_resource "aws_cognito_resource_server" {
     defaults = { identifier = "job-scheduler" }
   }
+  mock_resource "aws_sfn_state_machine" {
+    defaults = { arn = "arn:aws:states:ap-northeast-1:000000000000:stateMachine:job-scheduler-test-job-runner" }
+  }
 }
 
 mock_provider "aws" {
@@ -110,6 +113,18 @@ override_data {
   values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
 }
 
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.runner.module.runner_steps.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.runner.module.orchestrator.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
 variables {
   env                   = "test"
   vpc_cidr_block        = "10.40.0.0/16"
@@ -152,6 +167,33 @@ run "console_config_points_at_this_stack" {
       output.config_plan_function_name == "job-scheduler-test-config-plan"
     )
     error_message = "jobctl derives these function names from the environment name."
+  }
+}
+
+run "schedules_and_the_api_reach_the_job_runner" {
+  command = apply
+
+  assert {
+    # The scheduler module derives the ARN from the name (the state machine may not exist yet).
+    condition     = endswith(module.scheduler.environment.JOB_RUNNER_ARN, ":stateMachine:${module.runner.job_runner_name}")
+    error_message = "Schedules must target the job-runner state machine the runner module creates."
+  }
+
+  assert {
+    condition     = module.api.environment.JOB_RUNNER_ARN == module.runner.job_runner_arn
+    error_message = "The API must start runs on the job-runner state machine."
+  }
+
+  assert {
+    condition = alltrue([
+      for p in [module.runner.execute_policy_json, module.runner.logs_policy_json] : contains(module.api.policy_jsons, p)
+    ])
+    error_message = "The API must be allowed to start, stop and describe runs, and to read job logs."
+  }
+
+  assert {
+    condition     = contains(module.config_sync.reconciler_policy_jsons, module.runner.describe_policy_json)
+    error_message = "The reconciler must be allowed to describe job-runner executions."
   }
 }
 

@@ -1,19 +1,26 @@
 // The local stack (packages/local-stack) plus the built console, standing in for the deployed
 // stack in the browser e2e suite: like CloudFront, it serves apps/web/dist with the same SPA
-// rewrite as the CloudFront function. Run with: node support/stack.ts
+// rewrite as the CloudFront function. Jobs run on a fresh local environment in containers (see
+// environment.ts) with the sample config applied. Run with: node support/stack.ts
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { executionServiceFromEnv } from "@job-scheduler/core/aws";
 import { createLocalRoutes, startMockIdp } from "@job-scheduler/local-stack";
 import { CONSOLE_PORT, IDP_PORT } from "./constants.ts";
+import { applyLocalConfig, startLocalEnvironment } from "./environment.ts";
 import { repoRoot } from "./paths.ts";
 
 const webDist = join(repoRoot, "apps/web/dist");
 const indexHtml = await readFile(join(webDist, "index.html"), "utf8");
 
+const environment = await startLocalEnvironment();
+await applyLocalConfig(environment.env);
+const executions = executionServiceFromEnv(environment.env);
+
 const idp = await startMockIdp({ port: IDP_PORT });
-const cloudfront = createLocalRoutes(idp)
+const cloudfront = createLocalRoutes(idp, () => executions)
   .use("/*", serveStatic({ root: webDist }))
   .get("*", (c) => (c.req.path.split("/").pop()?.includes(".") ? c.notFound() : c.html(indexHtml)));
 

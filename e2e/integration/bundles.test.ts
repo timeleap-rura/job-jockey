@@ -86,3 +86,16 @@ describe("migrate bundle", () => {
     expect(existsSync(join(bundles.migrate, "migrations/meta/_journal.json"))).toBe(true);
   });
 });
+
+// Run against a real database and MiniStack in job-runner.test.ts; here only that they load and
+// validate their events before connecting to anything.
+describe("runner-steps and orchestrator bundles", () => {
+  it("reject events they do not know", async () => {
+    const steps = await load(bundles.runnerSteps);
+    await expect(steps({ step: "unknown" })).rejects.toThrow("invalid event");
+    const orchestrator = await load(bundles.orchestrator);
+    await expect(orchestrator({ "detail-type": "Scheduled Event", detail: {} })).rejects.toThrow(
+      "invalid event",
+    );
+  });
+});

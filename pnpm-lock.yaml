@@ -206,6 +206,9 @@ importers:
       '@types/aws-lambda':
         specifier: ^8.10.164
         version: 8.10.164
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@electric-sql/pglite@0.5.11)(@types/pg@8.23.1)(pg@8.23.1)
 
   apps/jobctl:
     dependencies:
@@ -277,6 +280,9 @@ importers:
 
   e2e:
     devDependencies:
+      '@aws-sdk/client-cloudwatch-logs':
+        specifier: ^3.1156.0
+        version: 3.1156.0
       '@aws-sdk/client-ecs':
         specifier: ^3.1156.0
         version: 3.1156.0
@@ -287,6 +293,9 @@ importers:
         specifier: ^3.1156.0
         version: 3.1156.0
       '@aws-sdk/client-secrets-manager':
+        specifier: ^3.1156.0
+        version: 3.1156.0
+      '@aws-sdk/client-sfn':
         specifier: ^3.1156.0
         version: 3.1156.0
       '@hono/node-server':
@@ -310,6 +319,9 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      aws-jwt-verify:
+        specifier: ^5.2.1
+        version: 5.2.1
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@electric-sql/pglite@0.5.11)(@types/pg@8.23.1)(pg@8.23.1)
@@ -325,6 +337,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@aws-sdk/client-cloudwatch-logs':
+        specifier: ^3.1156.0
+        version: 3.1156.0
       '@aws-sdk/client-ecs':
         specifier: ^3.1156.0
         version: 3.1156.0
@@ -338,6 +353,9 @@ importers:
         specifier: ^3.1156.0
         version: 3.1156.0
       '@aws-sdk/client-secrets-manager':
+        specifier: ^3.1156.0
+        version: 3.1156.0
+      '@aws-sdk/client-sfn':
         specifier: ^3.1156.0
         version: 3.1156.0
       drizzle-orm:
@@ -397,6 +415,10 @@ packages:
     peerDependencies:
       zod: ^4.0.0
 
+  '@aws-sdk/client-cloudwatch-logs@3.1156.0':
+    resolution: {integrity: sha512-0ruBFwNULPLkQoQNmU86ito9b/nISX+bcbVjJzeTJM/F91fv9NZwg93VRN+P3Igu+jsHh7xk37o9BscPWUw0CA==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/client-ecs@3.1156.0':
     resolution: {integrity: sha512-Y6nC8/+MUodxR3ssoWh8eF2IBVmba6CW7E4/YEtmTeYOlK43xzkcP8Aix+aErCsrm1v4BnH/yFCfx/xg2I1rgQ==}
     engines: {node: '>=20.0.0'}
@@ -415,6 +437,10 @@ packages:
 
   '@aws-sdk/client-secrets-manager@3.1156.0':
     resolution: {integrity: sha512-poP++IuNmZZ6e79fesFn9qTy/IScNiH9I9bCWyevlOFQMI+ZfZQ0Sfz3dsc+c0uMtYVpofRIAd1WO7lCAKhxxg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-sfn@3.1156.0':
+    resolution: {integrity: sha512-6BVTr4l2XLZSjHv68NwJ6uf9l/FHjX6bmgGRus1EEM1yi4E3txkeNb7HbalNvpLLIa6BDlP7KOjOPAHQamyHdA==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/core@3.978.5':
@@ -2585,6 +2611,17 @@ snapshots:
       openapi3-ts: 4.6.2
       zod: 4.6.7
 
+  '@aws-sdk/client-cloudwatch-logs@3.1156.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.5
+      '@aws-sdk/credential-provider-node': 3.972.88
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.36.2
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.12.1
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
   '@aws-sdk/client-ecs@3.1156.0':
     dependencies:
       '@aws-sdk/core': 3.978.5
@@ -2630,6 +2667,17 @@ snapshots:
       tslib: 2.8.1
 
   '@aws-sdk/client-secrets-manager@3.1156.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.5
+      '@aws-sdk/credential-provider-node': 3.972.88
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.36.2
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.12.1
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-sfn@3.1156.0':
     dependencies:
       '@aws-sdk/core': 3.978.5
       '@aws-sdk/credential-provider-node': 3.972.88

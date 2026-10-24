@@ -20,8 +20,8 @@ import {
   MemoryScheduleRegistry,
   MemorySecretStore,
 } from "../src/ports/memory.ts";
+import { createTestDb } from "../src/testing/db.ts";
 import { ACCOUNT, baseFiles, functionArn, jobFile, REGION } from "./support/config.ts";
-import { createTestDb } from "./support/pglite.ts";
 
 const info = { gitSha: "abc123", actor: "github:octocat" };
 

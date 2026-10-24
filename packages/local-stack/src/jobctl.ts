@@ -5,10 +5,9 @@ import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "@job-scheduler/jobctl";
-import { LOCAL_DATABASE_URL } from "./constants.ts";
+import { localAwsEnv, repoRoot } from "./aws-env.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = join(here, "../../..");
 
 const git = (...args: string[]) => {
   try {
@@ -17,13 +16,6 @@ const git = (...args: string[]) => {
     return "";
   }
 };
-
-// Settings of the resources infra/envs/local created in MiniStack.
-const terraformOutput = execFileSync(
-  "terraform",
-  [`-chdir=${join(repoRoot, "infra/envs/local")}`, "output", "-json", "environment"],
-  { encoding: "utf8" },
-);
 
 const [command = "help", ...rest] = process.argv.slice(2);
 const args = [command, "--env", "local", ...rest];
@@ -36,14 +28,7 @@ if (command === "apply") {
 
 const code = await run(args, {
   cwd: process.cwd(),
-  env: {
-    ...process.env,
-    ...JSON.parse(terraformOutput),
-    DATABASE_URL: process.env.DATABASE_URL ?? LOCAL_DATABASE_URL,
-    AWS_REGION: "ap-northeast-1",
-    AWS_ACCESS_KEY_ID: "test",
-    AWS_SECRET_ACCESS_KEY: "test",
-  },
+  env: { ...process.env, ...localAwsEnv() },
   stdout: (s) => process.stdout.write(s),
   stderr: (s) => process.stderr.write(s),
 });

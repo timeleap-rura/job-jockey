@@ -1,6 +1,7 @@
 # AWS resources for local development, applied to MiniStack by `pnpm dev` (docs/design.md §2.9).
-# Uses the same scheduler module as the AWS environments. The Lambdas of config_sync are not
-# deployed: `jobctl --local` runs the same code in-process instead.
+# Uses the same scheduler and runner modules as the AWS environments, so schedules start the real
+# job-runner state machine, whose Lambdas (bundles from `pnpm build`) run inside MiniStack. The
+# Lambdas of config_sync are not deployed: `jobctl --local` runs the same code in-process instead.
 terraform {
   required_version = ">= 1.10"
 
@@ -14,6 +15,12 @@ variable "endpoint" {
   description = "MiniStack endpoint (compose.yaml)."
   type        = string
   default     = "http://localhost:45660"
+}
+
+variable "database_url" {
+  description = "PostgreSQL as the Lambdas inside MiniStack reach it (the compose service name)."
+  type        = string
+  default     = "postgres://job_scheduler:job_scheduler@postgres:5432/job_scheduler"
 }
 
 provider "aws" {
@@ -32,14 +39,28 @@ provider "aws" {
     logs           = var.endpoint
     scheduler      = var.endpoint
     secretsmanager = var.endpoint
+    sfn            = var.endpoint
     sqs            = var.endpoint
     sts            = var.endpoint
   }
 }
 
+locals {
+  name      = "job-scheduler-local"
+  repo_root = "${path.module}/../../.."
+}
+
 module "scheduler" {
   source = "../../modules/scheduler"
-  name   = "job-scheduler-local"
+  name   = local.name
+}
+
+module "runner" {
+  source                  = "../../modules/runner"
+  name                    = local.name
+  runner_steps_source_dir = "${local.repo_root}/apps/workers/dist/runner-steps"
+  orchestrator_source_dir = "${local.repo_root}/apps/workers/dist/orchestrator"
+  environment             = { DATABASE_URL = var.database_url }
 }
 
 # A job target for packages/local-stack/config.
@@ -62,6 +83,7 @@ resource "aws_lambda_function" "sample_job" {
   role             = aws_iam_role.sample_job.arn
   runtime          = "nodejs24.x"
   handler          = "index.handler"
+  timeout          = 300
   filename         = data.archive_file.sample_job.output_path
   source_code_hash = data.archive_file.sample_job.output_base64sha256
   tags             = { "job-scheduler:managed" = "true" }
@@ -77,7 +99,7 @@ resource "aws_secretsmanager_secret_version" "local_alerts" {
   secret_string = "http://localhost:9/not-a-real-webhook"
 }
 
-# Read by packages/local-stack/src/apply-config.ts.
+# Read by packages/local-stack (jobctl and the API) and the e2e suite.
 output "environment" {
-  value = merge(module.scheduler.environment, { AWS_ENDPOINT_URL = var.endpoint })
+  value = merge(module.scheduler.environment, module.runner.environment, { AWS_ENDPOINT_URL = var.endpoint })
 }

@@ -99,8 +99,12 @@ module "api" {
   vpc_cidr_block = module.network.vpc_cidr_block
   subnet_ids     = module.network.private_subnet_ids
   source_dir     = "${local.repo_root}/apps/api/dist/api"
-  policy_jsons   = [module.database.data_api_policy_json]
-  environment = merge(local.db_environment, {
+  policy_jsons = [
+    module.database.data_api_policy_json,
+    module.runner.execute_policy_json,
+    module.runner.logs_policy_json,
+  ]
+  environment = merge(local.db_environment, module.runner.environment, {
     COGNITO_USER_POOL_ID = module.auth.user_pool_id
   })
 }
@@ -145,6 +149,15 @@ module "scheduler" {
   name   = local.name
 }
 
+module "runner" {
+  source                  = "../runner"
+  name                    = local.name
+  runner_steps_source_dir = "${local.repo_root}/apps/workers/dist/runner-steps"
+  orchestrator_source_dir = "${local.repo_root}/apps/workers/dist/orchestrator"
+  environment             = local.db_environment
+  db_policy_jsons         = [module.database.data_api_policy_json]
+}
+
 module "config_sync" {
   source                  = "../config_sync"
   name                    = local.name
@@ -155,6 +168,8 @@ module "config_sync" {
   data_api_policy_json    = module.database.data_api_policy_json
   sync_policy_json        = module.scheduler.sync_policy_json
   inspect_policy_json     = module.scheduler.inspect_policy_json
+
+  describe_executions_policy_json = module.runner.describe_policy_json
 }
 
 # Runtime config for the console. CI must exclude this key when syncing the build to the bucket.

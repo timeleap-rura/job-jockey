@@ -44,3 +44,79 @@ test.describe("API through the console origin", () => {
     expect(res.status()).toBe(403);
   });
 });
+
+// Against the sample config (packages/local-stack/config): jobs run for real on MiniStack.
+test.describe("jobs", () => {
+  type Execution = { id: string; status: string; output: unknown };
+  const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+  test("lists the jobs applied from the config", async ({ request }) => {
+    const token = await clientCredentialsToken(request, "job-scheduler/read");
+    const res = await request.get("/api/v1/jobs", { headers: auth(token) });
+    const { items } = (await res.json()) as { items: { name: string }[] };
+    expect(items.map((j) => j.name)).toEqual(expect.arrayContaining(["extract", "load"]));
+  });
+
+  test("runs a job manually and shows its result and logs", async ({ request }) => {
+    const token = await clientCredentialsToken(request, "job-scheduler/read job-scheduler/execute");
+    const res = await request.post("/api/v1/jobs/extract/runs", {
+      headers: { ...auth(token), "idempotency-key": crypto.randomUUID() },
+      data: { input: { from: "e2e" } },
+    });
+    expect(res.status()).toBe(202);
+    const { id } = (await res.json()) as Execution;
+
+    await expect
+      .poll(
+        async () =>
+          (
+            (await (
+              await request.get(`/api/v1/executions/${id}`, { headers: auth(token) })
+            ).json()) as Execution
+          ).status,
+        { timeout: 60_000 },
+      )
+      .toBe("SUCCEEDED");
+    const execution = (await (
+      await request.get(`/api/v1/executions/${id}`, { headers: auth(token) })
+    ).json()) as Execution;
+    expect(execution.output).toEqual({ ok: true, input: { step: "extract", from: "e2e" } });
+
+    await expect
+      .poll(
+        async () => {
+          const logs = (await (
+            await request.get(`/api/v1/executions/${id}/logs`, { headers: auth(token) })
+          ).json()) as { events: { message: string }[] };
+          return logs.events.some((e) => e.message.includes("sample job ran"));
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+  });
+
+  test("stops a running job", async ({ request }) => {
+    const token = await clientCredentialsToken(request, "job-scheduler/read job-scheduler/execute");
+    const res = await request.post("/api/v1/jobs/extract/runs", {
+      headers: auth(token),
+      data: { input: { sleepSeconds: 60 } },
+    });
+    const { id } = (await res.json()) as Execution;
+    const status = async () =>
+      (
+        (await (
+          await request.get(`/api/v1/executions/${id}`, { headers: auth(token) })
+        ).json()) as Execution
+      ).status;
+    await expect.poll(status, { timeout: 60_000 }).toBe("RUNNING");
+    const stopped = await request.post(`/api/v1/executions/${id}/stop`, { headers: auth(token) });
+    expect(stopped.status()).toBe(202);
+    expect(((await stopped.json()) as Execution).status).toBe("ABORTED");
+  });
+
+  test("forbids running jobs without the execute scope", async ({ request }) => {
+    const token = await clientCredentialsToken(request, "job-scheduler/read");
+    const res = await request.post("/api/v1/jobs/extract/runs", { headers: auth(token), data: {} });
+    expect(res.status()).toBe(403);
+  });
+});

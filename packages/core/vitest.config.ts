@@ -10,6 +10,9 @@ export default unitTestConfig([
   "src/adapters/aws/inspector.ts",
   "src/adapters/aws/scheduler.ts",
   "src/adapters/aws/secrets.ts",
+  "src/adapters/aws/logs.ts",
+  "src/adapters/aws/workflow.ts",
+  "src/testing/**",
   "src/**/index.ts",
   "src/index.ts",
 ]);

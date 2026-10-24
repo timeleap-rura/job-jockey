@@ -32,7 +32,13 @@ const tokens: Record<string, CognitoAccessTokenPayload> = {
   },
 };
 
+// These routes never touch the database.
+const executions = () => {
+  throw new Error("not used");
+};
+
 const app = createApp({
+  executions,
   verifier: {
     verify: async (token) => {
       const claims = tokens[token];
@@ -98,6 +104,7 @@ describe("api", () => {
   it("hides unexpected errors behind a generic 500", async () => {
     // createApp applies basePath("/api/v1"), so "/boom" is served at /api/v1/boom.
     const failing = createApp({
+      executions,
       verifier: {
         verify: async () => {
           throw new Error("unreachable");

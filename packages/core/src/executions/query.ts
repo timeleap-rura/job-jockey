@@ -1,0 +1,237 @@
+// Read models for the API: jobs, schedules and executions.
+import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
+import type { Db } from "../db/client.ts";
+import { executions, jobs, schedules } from "../db/schema.ts";
+import type { Attempt, ExecutionErrorInfo, ExecutionStatus, JobSnapshot } from "./model.ts";
+
+export type ScheduleView = {
+  targetType: "job" | "pipeline";
+  target: string;
+  name: string;
+  expression: string;
+  timezone: string;
+  enabled: boolean;
+  input: Record<string, unknown>;
+  startAt: string | null;
+  endAt: string | null;
+};
+
+export type JobView = {
+  name: string;
+  description: string | null;
+  ownerTeam: string;
+  runner: "lambda" | "ecs";
+  target: Record<string, unknown>;
+  input: Record<string, unknown>;
+  timeoutSeconds: number;
+  retry: { maxAttempts: number; intervalSeconds: number; backoffRate: number };
+  concurrency: { policy: "allow" | "skip"; max: number };
+  notifications: { on: string[]; destination: string }[];
+  manualRun: { overridable: string[] };
+  logGroup: string | null;
+  schedules: ScheduleView[];
+  updatedAt: string;
+};
+
+export type ExecutionView = {
+  id: string;
+  job: string;
+  trigger: "scheduled" | "manual" | "pipeline";
+  triggeredBy: string;
+  schedule: string | null;
+  pipelineRunId: string | null;
+  nodeId: string | null;
+  status: ExecutionStatus;
+  override: Record<string, unknown> | null;
+  input: Record<string, unknown> | null;
+  timeoutSeconds: number | null;
+  error: ExecutionErrorInfo | null;
+  output: unknown;
+  attempts: Attempt[];
+  scheduledAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+};
+
+const iso = (d: Date | null) => d?.toISOString() ?? null;
+
+type ScheduleRow = typeof schedules.$inferSelect;
+const scheduleView = (s: ScheduleRow, target: string): ScheduleView => ({
+  targetType: s.targetType,
+  target,
+  name: s.name,
+  expression: s.expression,
+  timezone: s.timezone,
+  enabled: s.enabled,
+  input: s.input as Record<string, unknown>,
+  startAt: iso(s.startAt),
+  endAt: iso(s.endAt),
+});
+
+const jobView = (j: typeof jobs.$inferSelect, jobSchedules: ScheduleRow[]): JobView => ({
+  name: j.name,
+  description: j.description,
+  ownerTeam: j.ownerTeam,
+  runner: j.runner,
+  target: j.target as Record<string, unknown>,
+  input: j.defaultInput as Record<string, unknown>,
+  timeoutSeconds: j.timeoutSec,
+  retry: j.retry as JobView["retry"],
+  concurrency: j.concurrency as JobView["concurrency"],
+  notifications: j.notifications as JobView["notifications"],
+  manualRun: j.manualRun as JobView["manualRun"],
+  logGroup: (j.logConfig as { logGroup: string } | null)?.logGroup ?? null,
+  schedules: jobSchedules.map((s) => scheduleView(s, j.name)),
+  updatedAt: j.updatedAt.toISOString(),
+});
+
+const activeJobSchedules = (db: Db) =>
+  db
+    .select()
+    .from(schedules)
+    .where(and(eq(schedules.targetType, "job"), isNull(schedules.deletedAt)))
+    .orderBy(asc(schedules.name));
+
+export async function listJobs(db: Db): Promise<JobView[]> {
+  const [jobRows, scheduleRows] = await Promise.all([
+    db.select().from(jobs).where(isNull(jobs.deletedAt)).orderBy(asc(jobs.name)),
+    activeJobSchedules(db),
+  ]);
+  return jobRows.map((j) =>
+    jobView(
+      j,
+      scheduleRows.filter((s) => s.targetId === j.id),
+    ),
+  );
+}
+
+export async function getJob(db: Db, name: string): Promise<JobView | null> {
+  const [job] = await db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.name, name), isNull(jobs.deletedAt)));
+  if (!job) return null;
+  const scheduleRows = await db
+    .select()
+    .from(schedules)
+    .where(
+      and(
+        eq(schedules.targetType, "job"),
+        eq(schedules.targetId, job.id),
+        isNull(schedules.deletedAt),
+      ),
+    )
+    .orderBy(asc(schedules.name));
+  return jobView(job, scheduleRows);
+}
+
+// Pipeline schedules appear here once pipelines exist in the API (milestone 4); their target name
+// is resolved the same way.
+export async function listSchedules(
+  db: Db,
+  filter: { targetType?: "job" | "pipeline"; target?: string } = {},
+): Promise<ScheduleView[]> {
+  if (filter.targetType === "pipeline") return [];
+  const rows = await db
+    .select({ schedule: schedules, jobName: jobs.name })
+    .from(schedules)
+    .innerJoin(jobs, and(eq(schedules.targetType, "job"), eq(jobs.id, schedules.targetId)))
+    .where(
+      and(
+        isNull(schedules.deletedAt),
+        isNull(jobs.deletedAt),
+        ...(filter.target ? [eq(jobs.name, filter.target)] : []),
+      ),
+    )
+    .orderBy(asc(jobs.name), asc(schedules.name));
+  return rows.map((r) => scheduleView(r.schedule, r.jobName));
+}
+
+const executionColumns = {
+  execution: executions,
+  jobName: jobs.name,
+  scheduleName: schedules.name,
+};
+
+type ExecutionJoinRow = {
+  execution: typeof executions.$inferSelect;
+  jobName: string;
+  scheduleName: string | null;
+};
+
+const executionView = ({
+  execution: e,
+  jobName,
+  scheduleName,
+}: ExecutionJoinRow): ExecutionView => {
+  const snapshot = e.jobSnapshot as JobSnapshot | null;
+  return {
+    id: e.id,
+    job: jobName,
+    trigger: e.trigger,
+    triggeredBy: e.triggeredBy,
+    schedule: scheduleName,
+    pipelineRunId: e.pipelineRunId,
+    nodeId: e.nodeId,
+    status: e.status,
+    override: e.override as ExecutionView["override"],
+    input: snapshot?.input ?? null,
+    timeoutSeconds: snapshot?.timeoutSeconds ?? null,
+    error: e.error as ExecutionView["error"],
+    output: e.output ?? null,
+    attempts: e.attempts as Attempt[],
+    scheduledAt: iso(e.scheduledAt),
+    startedAt: iso(e.startedAt),
+    finishedAt: iso(e.finishedAt),
+    createdAt: e.createdAt.toISOString(),
+  };
+};
+
+const selectExecutions = (db: Db) =>
+  db
+    .select(executionColumns)
+    .from(executions)
+    .innerJoin(jobs, eq(jobs.id, executions.jobId))
+    .leftJoin(schedules, eq(schedules.id, executions.scheduleId));
+
+export async function getExecution(db: Db, id: string): Promise<ExecutionView | null> {
+  const [row] = await selectExecutions(db).where(eq(executions.id, id));
+  return row ? executionView(row) : null;
+}
+
+export type ExecutionFilter = {
+  job?: string;
+  status?: ExecutionStatus;
+  from?: Date;
+  to?: Date;
+  // The id of the last execution of the previous page.
+  cursor?: string;
+  limit?: number;
+};
+
+export async function listExecutions(
+  db: Db,
+  { job, status, from, to, cursor, limit = 50 }: ExecutionFilter = {},
+): Promise<{ items: ExecutionView[]; nextCursor: string | null }> {
+  const conditions: SQL[] = [];
+  if (job) conditions.push(eq(jobs.name, job));
+  if (status) conditions.push(eq(executions.status, status));
+  if (from) conditions.push(gte(executions.createdAt, from));
+  if (to) conditions.push(lte(executions.createdAt, to));
+  if (cursor) {
+    // Compared in SQL so that timestamps keep their microseconds.
+    conditions.push(
+      sql`(${executions.createdAt}, ${executions.id}) < (select c.created_at, c.id from executions c where c.id = ${cursor})`,
+    );
+  }
+  const rows = await selectExecutions(db)
+    .where(and(...conditions))
+    .orderBy(desc(executions.createdAt), desc(executions.id))
+    .limit(limit + 1);
+  const items = rows.slice(0, limit).map(executionView);
+  return {
+    items,
+    nextCursor: rows.length > limit ? (items[items.length - 1]?.id ?? null) : null,
+  };
+}

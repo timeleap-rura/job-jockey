@@ -1,0 +1,135 @@
+{
+  "Comment": "Runs one job (docs/design.md §2.3). The steps Lambda decides retries after each attempt, since they are configured per job. Only States.ALL is caught: MiniStack names every Lambda error Runtime.HandlerError (§2.9).",
+  "StartAt": "Prepare",
+  "States": {
+    "Prepare": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${steps_function_arn}",
+        "Payload": {
+          "step": "prepare",
+          "input.$": "$",
+          "executionArn.$": "$$.Execution.Id",
+          "executionStartedAt.$": "$$.Execution.StartTime"
+        }
+      },
+      "OutputPath": "$.Payload",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Next": "Route"
+    },
+    "Route": {
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.action", "StringEquals": "skip", "Next": "Skipped" },
+        { "Variable": "$.runner", "StringEquals": "ecs", "Next": "StartEcs" }
+      ],
+      "Default": "StartLambda"
+    },
+    "Skipped": { "Type": "Succeed" },
+    "StartLambda": {
+      "Type": "Pass",
+      "Parameters": { "attemptStartedAt.$": "$$.State.EnteredTime" },
+      "ResultPath": "$.timing",
+      "Next": "RunLambda"
+    },
+    "RunLambda": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName.$": "$.lambda.functionArn",
+        "Payload.$": "$.lambda.payload"
+      },
+      "TimeoutSecondsPath": "$.timeoutSeconds",
+      "ResultPath": "$.result",
+      "Retry": [
+        {
+          "Comment": "Lambda service errors, not errors of the job.",
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.failure", "Next": "FinishAttempt" }
+      ],
+      "Next": "FinishAttempt"
+    },
+    "StartEcs": {
+      "Type": "Pass",
+      "Parameters": { "attemptStartedAt.$": "$$.State.EnteredTime" },
+      "ResultPath": "$.timing",
+      "Next": "RunEcs"
+    },
+    "RunEcs": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::ecs:runTask.sync",
+      "Parameters": {
+        "Cluster.$": "$.ecs.cluster",
+        "TaskDefinition.$": "$.ecs.taskDefinition",
+        "LaunchType": "FARGATE",
+        "StartedBy.$": "$.ecs.startedBy",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "Subnets.$": "$.ecs.subnets",
+            "SecurityGroups.$": "$.ecs.securityGroups",
+            "AssignPublicIp.$": "$.ecs.assignPublicIp"
+          }
+        },
+        "Overrides": {
+          "ContainerOverrides": [
+            { "Name.$": "$.ecs.container", "Environment.$": "$.ecs.environment" }
+          ]
+        }
+      },
+      "TimeoutSecondsPath": "$.timeoutSeconds",
+      "ResultPath": "$.result",
+      "Catch": [
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.failure", "Next": "FinishAttempt" }
+      ],
+      "Next": "FinishAttempt"
+    },
+    "FinishAttempt": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${steps_function_arn}",
+        "Payload": { "step": "finish_attempt", "state.$": "$" }
+      },
+      "OutputPath": "$.Payload",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Next": "Decide"
+    },
+    "Decide": {
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.outcome", "StringEquals": "succeeded", "Next": "Succeeded" },
+        { "Variable": "$.outcome", "StringEquals": "retry", "Next": "Backoff" }
+      ],
+      "Default": "Failed"
+    },
+    "Backoff": { "Type": "Wait", "SecondsPath": "$.waitSeconds", "Next": "Route" },
+    "Succeeded": { "Type": "Succeed" },
+    "Failed": { "Type": "Fail", "ErrorPath": "$.error", "CausePath": "$.cause" }
+  }
+}

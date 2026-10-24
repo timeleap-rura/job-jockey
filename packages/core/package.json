@@ -6,9 +6,11 @@
     ".": "./src/index.ts",
     "./db": "./src/db/index.ts",
     "./config": "./src/config/index.ts",
+    "./executions": "./src/executions/index.ts",
     "./ports": "./src/ports/index.ts",
     "./aws": "./src/adapters/aws/index.ts",
-    "./testing": "./src/ports/memory.ts"
+    "./testing": "./src/ports/memory.ts",
+    "./testing/db": "./src/testing/db.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
@@ -17,11 +19,13 @@
     "db:migrate": "node src/db/migrate-cli.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-cloudwatch-logs": "^3.1156.0",
     "@aws-sdk/client-ecs": "^3.1156.0",
     "@aws-sdk/client-lambda": "^3.1156.0",
     "@aws-sdk/client-rds-data": "^3.1155.0",
     "@aws-sdk/client-scheduler": "^3.1156.0",
     "@aws-sdk/client-secrets-manager": "^3.1156.0",
+    "@aws-sdk/client-sfn": "^3.1156.0",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",
     "yaml": "^2.9.1",

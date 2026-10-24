@@ -1,5 +1,12 @@
 // The AWS adapters (packages/core/src/adapters/aws) against MiniStack: the only implementations of
 // the ports that talk to a cloud, and the ones unit tests replace with in-memory fakes.
+
+import {
+  CloudWatchLogsClient,
+  CreateLogGroupCommand,
+  CreateLogStreamCommand,
+  PutLogEventsCommand,
+} from "@aws-sdk/client-cloudwatch-logs";
 import {
   CreateClusterCommand,
   ECSClient,
@@ -12,7 +19,14 @@ import {
   DeleteSecretCommand,
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager";
-import { AwsResourceInspector, AwsScheduleRegistry, AwsSecretStore } from "@job-scheduler/core/aws";
+import { CreateStateMachineCommand, SFNClient } from "@aws-sdk/client-sfn";
+import {
+  AwsLogStore,
+  AwsResourceInspector,
+  AwsScheduleRegistry,
+  AwsSecretStore,
+  AwsWorkflowEngine,
+} from "@job-scheduler/core/aws";
 import { canonicalJson } from "@job-scheduler/core/config";
 import type { ScheduleSpec } from "@job-scheduler/core/ports";
 import { strToU8, zipSync } from "fflate";
@@ -148,6 +162,135 @@ describe("AwsResourceInspector", () => {
     await expect(inspector.getTags(`arn:aws:sqs:${REGION}:${ACCOUNT_ID}:queue`)).rejects.toThrow(
       "unsupported resource",
     );
+  });
+
+  it("finds the awslogs settings of a container, and tasks by startedBy", async () => {
+    const ecs = new ECSClient(config);
+    const td = await ecs.send(
+      new RegisterTaskDefinitionCommand({
+        family: "logged",
+        requiresCompatibilities: ["FARGATE"],
+        networkMode: "awsvpc",
+        cpu: "256",
+        memory: "512",
+        containerDefinitions: [
+          {
+            name: "app",
+            image: "busybox",
+            logConfiguration: {
+              logDriver: "awslogs",
+              options: {
+                "awslogs-group": "/ecs/logged",
+                "awslogs-region": REGION,
+                "awslogs-stream-prefix": "job",
+              },
+            },
+          },
+          { name: "sidecar", image: "busybox" },
+        ],
+      }),
+    );
+    const cluster = await ecs.send(new CreateClusterCommand({ clusterName: "logged" }));
+    const inspector = new AwsResourceInspector(new LambdaClient(config), ecs);
+    const arn = td.taskDefinition?.taskDefinitionArn as string;
+    expect(await inspector.getContainerLogConfig(arn, "app")).toEqual({
+      logGroup: "/ecs/logged",
+      streamPrefix: "job",
+    });
+    expect(await inspector.getContainerLogConfig(arn, "sidecar")).toBeNull();
+    expect(await inspector.getContainerLogConfig(arn, "missing")).toBeNull();
+    // Running tasks needs Docker in MiniStack (docs/design.md §2.9), so there are none to find.
+    expect(
+      await inspector.listTasksStartedBy(cluster.cluster?.clusterArn as string, "execution-1"),
+    ).toEqual([]);
+  });
+});
+
+describe("AwsWorkflowEngine", () => {
+  it("starts, describes and stops executions of its state machine", async () => {
+    const sfn = new SFNClient(config);
+    const { stateMachineArn } = await sfn.send(
+      new CreateStateMachineCommand({
+        name: "engine-test",
+        roleArn,
+        definition: JSON.stringify({
+          StartAt: "Wait",
+          States: { Wait: { Type: "Wait", Seconds: 30, End: true } },
+        }),
+      }),
+    );
+    const engine = new AwsWorkflowEngine(stateMachineArn as string, sfn);
+    const arn = await engine.start("run-1", { trigger: "manual", executionId: "x" });
+    expect(arn).toBe(engine.executionArnFor("run-1"));
+    expect(await engine.describe(arn)).toMatchObject({
+      executionArn: arn,
+      status: "RUNNING",
+      input: JSON.stringify({ trigger: "manual", executionId: "x" }),
+      stopDate: null,
+    });
+    await engine.stop(arn, "stopped by test");
+    const stopped = await engine.describe(arn);
+    expect(stopped?.status).toBe("ABORTED");
+    expect(stopped?.stopDate).toBeInstanceOf(Date);
+    expect(await engine.describe(engine.executionArnFor("missing"))).toBeNull();
+  });
+});
+
+describe("AwsLogStore", () => {
+  it("filters events by time, stream and pattern, and reads a missing group as empty", async () => {
+    const logs = new CloudWatchLogsClient(config);
+    await logs.send(new CreateLogGroupCommand({ logGroupName: "/aws/lambda/logged" }));
+    const t0 = Date.now() - 60_000;
+    for (const [stream, events] of [
+      [
+        "s1",
+        [
+          { timestamp: t0, message: "START RequestId: r1" },
+          { timestamp: t0 + 2, message: "r1 done" },
+        ],
+      ],
+      ["s2", [{ timestamp: t0 + 1, message: "START RequestId: r2" }]],
+    ] as const) {
+      await logs.send(
+        new CreateLogStreamCommand({ logGroupName: "/aws/lambda/logged", logStreamName: stream }),
+      );
+      await logs.send(
+        new PutLogEventsCommand({
+          logGroupName: "/aws/lambda/logged",
+          logStreamName: stream,
+          logEvents: [...events],
+        }),
+      );
+    }
+    const store = new AwsLogStore(logs);
+    const all = await store.filter({ logGroup: "/aws/lambda/logged", startTime: t0, limit: 100 });
+    expect(all.events.map((e) => e.message)).toEqual([
+      "START RequestId: r1",
+      "START RequestId: r2",
+      "r1 done",
+    ]);
+    expect(all.events[0]?.stream).toBe("s1");
+    const narrowed = await store.filter({
+      logGroup: "/aws/lambda/logged",
+      streams: ["s2"],
+      startTime: t0,
+      endTime: t0 + 10,
+      limit: 100,
+    });
+    expect(narrowed.events.map((e) => e.message)).toEqual(["START RequestId: r2"]);
+    // A single term: MiniStack does not support `?term` (any of), which the log lookup only uses
+    // with RequestIds, and MiniStack provides none (docs/design.md §2.9).
+    const matched = await store.filter({
+      logGroup: "/aws/lambda/logged",
+      pattern: '"r1"',
+      startTime: t0,
+      limit: 100,
+    });
+    expect(matched.events.map((e) => e.message)).toEqual(["START RequestId: r1", "r1 done"]);
+    expect(await store.filter({ logGroup: "/missing", startTime: 0, limit: 1 })).toEqual({
+      events: [],
+      nextToken: null,
+    });
   });
 });
 

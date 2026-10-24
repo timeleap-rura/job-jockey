@@ -10,10 +10,12 @@
     "e2e:dev": "E2E_TARGET=dev playwright test"
   },
   "devDependencies": {
+    "@aws-sdk/client-cloudwatch-logs": "^3.1156.0",
     "@aws-sdk/client-ecs": "^3.1156.0",
     "@aws-sdk/client-lambda": "^3.1156.0",
     "@aws-sdk/client-scheduler": "^3.1156.0",
     "@aws-sdk/client-secrets-manager": "^3.1156.0",
+    "@aws-sdk/client-sfn": "^3.1156.0",
     "@hono/node-server": "^2.1.5",
     "@job-scheduler/api": "workspace:*",
     "@job-scheduler/core": "workspace:*",
@@ -21,6 +23,7 @@
     "@playwright/test": "^1.64.1",
     "@testcontainers/postgresql": "^12.2.1",
     "@types/pg": "^8.23.1",
+    "aws-jwt-verify": "^5.2.1",
     "drizzle-orm": "^0.45.4",
     "fflate": "^0.8.3",
     "pg": "^8.23.1",

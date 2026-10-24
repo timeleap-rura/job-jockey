@@ -2,8 +2,7 @@
 // bundles run against PostgreSQL (migrated by the migrate bundle's migrations) and MiniStack with
 // infra/envs/local applied by Terraform. Also runs the jobctl CLI against the same stack.
 import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -19,6 +18,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import pg from "pg";
 import type { StartedTestContainer } from "testcontainers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readConfigFiles } from "../support/environment.ts";
 import { applyLocalInfra, awsEnv, clientConfig, startMiniStack } from "../support/ministack.ts";
 import { bundles, localConfigDir, repoRoot } from "../support/paths.ts";
 
@@ -32,17 +32,6 @@ let endpoint: string;
 let pool: pg.Pool;
 let env: Record<string, string>;
 let files: Record<string, string>;
-
-const readFiles = async (dir: string) => {
-  const out: Record<string, string> = {};
-  for (const e of await readdir(dir, { recursive: true, withFileTypes: true })) {
-    if (e.isFile() && e.name.endsWith(".yaml")) {
-      const path = join(e.parentPath, e.name);
-      out[relative(dir, path)] = await readFile(path, "utf8");
-    }
-  }
-  return out;
-};
 
 beforeAll(async () => {
   [postgres, { container: ministack, endpoint }] = await Promise.all([
@@ -62,7 +51,7 @@ beforeAll(async () => {
   };
   // The bundles read their settings from process.env, like on Lambda.
   Object.assign(process.env, env);
-  files = await readFiles(localConfigDir);
+  files = await readConfigFiles(localConfigDir);
 });
 
 afterAll(async () => {
@@ -240,10 +229,13 @@ describe("config sync", () => {
 
     const reconciler = await load(bundles.reconciler, "reconcile");
     expect(await reconciler({})).toEqual({
-      created: ["job.extract.every-5-minutes"],
-      updated: ["pipeline.sample-etl.nightly"],
-      deleted: [],
-      failed: [],
+      schedules: {
+        created: ["job.extract.every-5-minutes"],
+        updated: ["pipeline.sample-etl.nightly"],
+        deleted: [],
+        failed: [],
+      },
+      executions: { finished: [], failed: [] },
     });
     const after = await registry().list();
     expect(after.map((s) => [s.name, s.state]).sort()).toEqual([

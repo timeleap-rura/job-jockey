@@ -34,6 +34,63 @@ export interface ScheduleRegistry {
 export interface ResourceInspector {
   // The resource's tags, or null if it does not exist.
   getTags(arn: string): Promise<Record<string, string> | null>;
+  // Where a container of an ECS task definition sends its logs (awslogs driver), or null if it does
+  // not use awslogs.
+  getContainerLogConfig(
+    taskDefinitionArn: string,
+    containerName: string,
+  ): Promise<{ logGroup: string; streamPrefix: string } | null>;
+  // ARNs of the ECS tasks started with the given `startedBy` (running or recently stopped).
+  listTasksStartedBy(clusterArn: string, startedBy: string): Promise<string[]>;
+}
+
+export type WorkflowStatus =
+  | "RUNNING"
+  | "SUCCEEDED"
+  | "FAILED"
+  | "TIMED_OUT"
+  | "ABORTED"
+  | "PENDING_REDRIVE";
+
+export type WorkflowExecution = {
+  executionArn: string;
+  status: WorkflowStatus;
+  input: string | null;
+  startDate: Date;
+  stopDate: Date | null;
+  error: string | null;
+  cause: string | null;
+};
+
+// Step Functions, bound to the job-runner state machine.
+export interface WorkflowEngine {
+  // Starts an execution named `name` (unique for 90 days) and returns its ARN.
+  start(name: string, input: unknown): Promise<string>;
+  // The ARN an execution started with `name` has (whether or not it exists).
+  executionArnFor(name: string): string;
+  stop(executionArn: string, cause: string): Promise<void>;
+  // null if there is no such execution.
+  describe(executionArn: string): Promise<WorkflowExecution | null>;
+}
+
+export type LogEvent = { timestamp: number; message: string; stream: string };
+
+export type LogQuery = {
+  logGroup: string;
+  // Only these streams, when given.
+  streams?: string[];
+  // CloudWatch Logs filter pattern, when given.
+  pattern?: string;
+  startTime: number;
+  endTime?: number;
+  nextToken?: string;
+  limit: number;
+};
+
+// CloudWatch Logs.
+export interface LogStore {
+  // Events in time order. A missing log group reads as empty.
+  filter(query: LogQuery): Promise<{ events: LogEvent[]; nextToken: string | null }>;
 }
 
 // Secrets Manager. Values are only read by the notifier; config apply only checks existence.

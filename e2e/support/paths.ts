@@ -10,6 +10,8 @@ export const bundles = {
   preTokenGeneration: join(repoRoot, "apps/workers/dist/pre-token-generation"),
   configApply: join(repoRoot, "apps/workers/dist/config-apply"),
   reconciler: join(repoRoot, "apps/workers/dist/reconciler"),
+  runnerSteps: join(repoRoot, "apps/workers/dist/runner-steps"),
+  orchestrator: join(repoRoot, "apps/workers/dist/orchestrator"),
 };
 
 // Sample config applied to the local environment (pnpm dev:apply).
