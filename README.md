@@ -1,6 +1,6 @@
 # job-jockey
 
-社内向けのジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.md) を参照。
+社内向けのジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.md)、ジョブの載せ方は [docs/adding-a-job.md](docs/adding-a-job.md) を参照。
 
 ## 構成
 
