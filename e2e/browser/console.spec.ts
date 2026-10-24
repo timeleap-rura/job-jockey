@@ -7,6 +7,9 @@ import {
   type TestUser,
 } from "../support/constants.ts";
 
+const signedIn = (page: Page) =>
+  page.getByRole("region", { name: "signed in user" }).locator(".who");
+
 const signInAs = async (page: Page, user: TestUser) => {
   const res = await page.request.put("/__dev/user", { data: user });
   expect(res.status()).toBe(204);
@@ -25,28 +28,29 @@ test.describe("console sign-in", () => {
     expect(url.searchParams.get("redirect_uri")).toBe(`${CONSOLE_URL}/auth/callback`);
     expect(url.searchParams.get("identity_provider")).toBe("Google");
 
-    await expect(page.getByText('"username": "google_alice"')).toBeVisible();
-    await expect(page.getByText('"execute"')).toBeVisible();
-    await expect(page).toHaveURL(`${CONSOLE_URL}/`);
+    await expect(signedIn(page)).toHaveText("google_alice");
+    await expect(page.getByText("(operator)")).toBeVisible();
+    // The console starts on the jobs.
+    await expect(page).toHaveURL(`${CONSOLE_URL}/jobs`);
   });
 
   test("returns to the deep link that started the sign-in", async ({ page }) => {
     await signInAs(page, { username: "google_bob", roles: ["viewer"] });
     await page.goto("/jobs/daily-report?tab=runs");
-    await expect(page.getByText('"username": "google_bob"')).toBeVisible();
+    await expect(signedIn(page)).toHaveText("google_bob");
     await expect(page).toHaveURL(`${CONSOLE_URL}/jobs/daily-report?tab=runs`);
   });
 
   test("shows an error for users without any role", async ({ page }) => {
     await signInAs(page, { username: "google_carol", roles: [] });
     await page.goto("/");
-    await expect(page.getByRole("alert")).toHaveText("GET /me failed: 403");
+    await expect(page.getByRole("alert")).toHaveText(/^GET \/me failed: 403/);
   });
 
   test("signs in again when the API rejects the session", async ({ page }) => {
     await signInAs(page, { username: "google_alice", roles: ["operator"] });
     await page.goto("/");
-    await expect(page.getByText('"username": "google_alice"')).toBeVisible();
+    await expect(signedIn(page)).toHaveText("google_alice");
 
     // Simulate a revoked/expired token that the browser still considers valid.
     await page.evaluate(() => {
@@ -58,14 +62,14 @@ test.describe("console sign-in", () => {
     const authorize = page.waitForRequest((r) => r.url().startsWith(`${IDP_URL}/authorize`));
     await page.reload();
     await authorize;
-    await expect(page.getByText('"username": "google_alice"')).toBeVisible();
+    await expect(signedIn(page)).toHaveText("google_alice");
     await expect(page.getByRole("alert")).toHaveCount(0);
   });
 
   test("logs out through the Cognito logout endpoint", async ({ page }) => {
     await signInAs(page, { username: "google_alice", roles: ["operator"] });
     await page.goto("/");
-    await expect(page.getByText('"username": "google_alice"')).toBeVisible();
+    await expect(signedIn(page)).toHaveText("google_alice");
 
     const logout = page.waitForRequest((r) => r.url().startsWith(`${IDP_URL}/logout`));
     await page.getByRole("button", { name: "Logout" }).click();

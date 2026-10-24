@@ -1,0 +1,249 @@
+// Executions: the history (filtered by job and status, paged), and one execution with its
+// attempts, input / output, logs and a stop button while it runs.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import {
+  ErrorInfo,
+  ExecutionsTable,
+  Json,
+  KeyValues,
+  Pager,
+  QueryView,
+  Section,
+  StatusBadge,
+  triggerLabel,
+  useCanExecute,
+  useConsole,
+} from "../components.tsx";
+import type { Status } from "../data.ts";
+import { formatDuration, formatTime, isActive, STATUSES } from "../format.ts";
+import { LogViewer } from "../LogViewer.tsx";
+import { LIST_REFRESH_MS } from "./jobs.tsx";
+
+// How often a running execution or pipeline run is read again.
+export const ACTIVE_REFRESH_MS = 3000;
+
+export type ListSearch = { status?: Status; cursor?: string };
+
+const parseListSearch = (search: Record<string, unknown>): ListSearch => ({
+  ...(typeof search.status === "string" && (STATUSES as readonly string[]).includes(search.status)
+    ? { status: search.status as Status }
+    : {}),
+  ...(typeof search.cursor === "string" && search.cursor ? { cursor: search.cursor } : {}),
+});
+
+const nonEmpty = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+
+// The filters of the history pages, from the address. The router keeps unknown and invalid params
+// next to the validated ones, so the pages read their filters through these too.
+export const executionSearch = (search: Record<string, unknown>) => {
+  const job = nonEmpty(search.job);
+  return { ...parseListSearch(search), ...(job ? { job } : {}) };
+};
+export const pipelineRunSearch = (search: Record<string, unknown>) => {
+  const pipeline = nonEmpty(search.pipeline);
+  return { ...parseListSearch(search), ...(pipeline ? { pipeline } : {}) };
+};
+
+export function StatusFilter({
+  value,
+  onChange,
+}: {
+  value: Status | undefined;
+  onChange: (status: Status | undefined) => void;
+}) {
+  return (
+    <label>
+      Status
+      <select
+        value={value ?? ""}
+        onChange={(e) => onChange((e.target.value || undefined) as Status | undefined)}
+      >
+        <option value="">any</option>
+        {STATUSES.map((s) => (
+          <option key={s} value={s}>
+            {s}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function ExecutionsPage() {
+  const { api } = useConsole();
+  const search = executionSearch(useSearch({ from: "/executions" }));
+  const navigate = useNavigate({ from: "/executions" });
+  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => api.listJobs() });
+  const executions = useQuery({
+    queryKey: ["executions", search],
+    queryFn: () => api.listExecutions(search),
+    refetchInterval: LIST_REFRESH_MS,
+  });
+  // A new filter starts from the newest page.
+  const filter = (next: Partial<typeof search>) =>
+    void navigate({ search: { ...search, ...next, cursor: undefined } });
+
+  return (
+    <>
+      <h1>Executions</h1>
+      <div className="filters">
+        <label>
+          Job
+          <select
+            value={search.job ?? ""}
+            onChange={(e) => filter({ job: e.target.value || undefined })}
+          >
+            <option value="">any</option>
+            {(jobs.data ?? []).map((j) => (
+              <option key={j.name} value={j.name}>
+                {j.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <StatusFilter value={search.status} onChange={(status) => filter({ status })} />
+      </div>
+      <QueryView query={executions}>
+        {(page) => (
+          <>
+            <ExecutionsTable items={page.items} />
+            <Pager
+              cursor={search.cursor}
+              nextCursor={page.nextCursor}
+              onPage={(cursor) => void navigate({ search: { ...search, cursor } })}
+            />
+          </>
+        )}
+      </QueryView>
+    </>
+  );
+}
+
+export function ExecutionPage() {
+  const { id } = useParams({ from: "/executions/$id" });
+  const { api } = useConsole();
+  const canExecute = useCanExecute();
+  const queryClient = useQueryClient();
+  const execution = useQuery({
+    queryKey: ["execution", id],
+    queryFn: () => api.getExecution(id),
+    refetchInterval: (q) =>
+      q.state.data && isActive(q.state.data.status) ? ACTIVE_REFRESH_MS : false,
+  });
+  const stop = useMutation({
+    mutationFn: () => api.stopExecution(id),
+    onSuccess: (stopped) => queryClient.setQueryData(["execution", id], stopped),
+  });
+
+  return (
+    <>
+      <p className="breadcrumbs">
+        <Link to="/executions">Executions</Link> /
+      </p>
+      <QueryView query={execution}>
+        {(e) => (
+          <>
+            <div className="title-row">
+              <h1>
+                <Link to="/jobs/$name" params={{ name: e.job }}>
+                  {e.job}
+                </Link>{" "}
+                <StatusBadge status={e.status} />
+              </h1>
+              {canExecute && isActive(e.status) && (
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={stop.isPending}
+                  onClick={() => {
+                    if (window.confirm(`Stop this execution of ${e.job}?`)) stop.mutate();
+                  }}
+                >
+                  Stop
+                </button>
+              )}
+            </div>
+            {stop.error && (
+              <p role="alert" className="error">
+                {stop.error.message}
+              </p>
+            )}
+            <ErrorInfo error={e.error} />
+            <Section title="Summary">
+              <KeyValues
+                items={[
+                  ["Execution", <code key="id">{e.id}</code>],
+                  ["Trigger", triggerLabel(e)],
+                  ...(e.pipelineRunId
+                    ? ([
+                        [
+                          "Pipeline run",
+                          <Link key="run" to="/pipeline-runs/$id" params={{ id: e.pipelineRunId }}>
+                            <code>{e.pipelineRunId.slice(0, 8)}</code> (node {e.nodeId})
+                          </Link>,
+                        ],
+                      ] as [string, ReactNode][])
+                    : []),
+                  ["Scheduled at", formatTime(e.scheduledAt)],
+                  ["Started", formatTime(e.startedAt)],
+                  ["Finished", formatTime(e.finishedAt)],
+                  ["Duration", formatDuration(e.startedAt, e.finishedAt)],
+                  ["Timeout", e.timeoutSeconds ? `${e.timeoutSeconds}s per attempt` : "—"],
+                ]}
+              />
+            </Section>
+            <Section title="Attempts">
+              {e.attempts.length === 0 ? (
+                <p className="muted">No attempt has finished yet.</p>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Status</th>
+                      <th>Started</th>
+                      <th>Duration</th>
+                      <th>Error</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {e.attempts.map((a) => (
+                      <tr key={a.attempt}>
+                        <td>{a.attempt}</td>
+                        <td>
+                          <StatusBadge status={a.status} />
+                        </td>
+                        <td>{formatTime(a.startedAt)}</td>
+                        <td>{formatDuration(a.startedAt, a.finishedAt)}</td>
+                        <td>{a.error ? a.error.error : ""}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </Section>
+            <div className="columns">
+              <Section title="Input">
+                <Json value={e.input} label="input" />
+                {e.override && (
+                  <>
+                    <h3>Overridden for this run</h3>
+                    <Json value={e.override} label="override" />
+                  </>
+                )}
+              </Section>
+              <Section title="Output">
+                <Json value={e.output} label="output" />
+              </Section>
+            </div>
+            <Section title="Logs">
+              <LogViewer executionId={e.id} running={isActive(e.status)} />
+            </Section>
+          </>
+        )}
+      </QueryView>
+    </>
+  );
+}

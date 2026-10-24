@@ -1,0 +1,150 @@
+// Jobs: the list, and one job with its definition, schedules, manual run and recent executions.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import {
+  Empty,
+  ExecutionsTable,
+  Json,
+  KeyValues,
+  QueryView,
+  SchedulesTable,
+  Section,
+  useConsole,
+} from "../components.tsx";
+import type { RunOverride } from "../data.ts";
+import { RunForm } from "../RunForm.tsx";
+
+export const LIST_REFRESH_MS = 10_000;
+
+export function JobsPage() {
+  const { api } = useConsole();
+  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => api.listJobs() });
+  return (
+    <>
+      <h1>Jobs</h1>
+      <QueryView query={jobs}>
+        {(items) =>
+          items.length === 0 ? (
+            <Empty>No jobs. Jobs are defined in config/jobs and applied from the repository.</Empty>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Runner</th>
+                  <th>Owner</th>
+                  <th>Schedules</th>
+                  <th>Description</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((j) => (
+                  <tr key={j.name}>
+                    <td>
+                      <Link to="/jobs/$name" params={{ name: j.name }}>
+                        {j.name}
+                      </Link>
+                    </td>
+                    <td>{j.runner}</td>
+                    <td>{j.ownerTeam}</td>
+                    <td>
+                      {j.schedules.length === 0
+                        ? "—"
+                        : j.schedules.map((s) => <code key={s.name}>{s.expression}</code>)}
+                    </td>
+                    <td>{j.description ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        }
+      </QueryView>
+    </>
+  );
+}
+
+export function JobPage() {
+  const { name } = useParams({ from: "/jobs/$name" });
+  const { api } = useConsole();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const job = useQuery({ queryKey: ["job", name], queryFn: () => api.getJob(name) });
+  const executions = useQuery({
+    queryKey: ["executions", { job: name }],
+    queryFn: () => api.listExecutions({ job: name, limit: 20 }),
+    refetchInterval: LIST_REFRESH_MS,
+  });
+  const run = useMutation({
+    mutationFn: ({ override, key }: { override: RunOverride; key: string }) =>
+      api.runJob(name, override, key),
+    onSuccess: (execution) => {
+      void queryClient.invalidateQueries({ queryKey: ["executions"] });
+      void navigate({ to: "/executions/$id", params: { id: execution.id } });
+    },
+  });
+
+  return (
+    <>
+      <p className="breadcrumbs">
+        <Link to="/jobs">Jobs</Link> /
+      </p>
+      <h1>{name}</h1>
+      <QueryView query={job}>
+        {(j) => (
+          <>
+            {j.description && <p>{j.description}</p>}
+            <Section title="Definition">
+              <KeyValues
+                items={[
+                  ["Owner", j.ownerTeam],
+                  ["Runner", j.runner],
+                  ["Timeout", `${j.timeoutSeconds}s per attempt`],
+                  [
+                    "Retry",
+                    j.retry.maxAttempts === 0
+                      ? "none"
+                      : `up to ${j.retry.maxAttempts} times, ${j.retry.intervalSeconds}s × ${j.retry.backoffRate}^n`,
+                  ],
+                  ["Concurrency", `${j.concurrency.policy} (max ${j.concurrency.max})`],
+                  ["Log group", j.logGroup ?? "from the task definition"],
+                  [
+                    "Manual overrides",
+                    j.manualRun.overridable.length > 0
+                      ? j.manualRun.overridable.join(", ")
+                      : "none",
+                  ],
+                ]}
+              />
+              <h3>Target</h3>
+              <Json value={j.target} label="target" />
+              <h3>Input</h3>
+              <Json value={j.input} label="input" />
+            </Section>
+            <Section title="Schedules">
+              <SchedulesTable schedules={j.schedules} />
+            </Section>
+            <Section title="Run">
+              <RunForm
+                overridable={j.manualRun.overridable}
+                onRun={(override, key) => run.mutateAsync({ override, key })}
+              />
+            </Section>
+          </>
+        )}
+      </QueryView>
+      <Section
+        title="Recent executions"
+        actions={
+          <Link to="/executions" search={{ job: name }}>
+            All executions
+          </Link>
+        }
+      >
+        <QueryView query={executions}>
+          {(page) => <ExecutionsTable items={page.items} showJob={false} />}
+        </QueryView>
+      </Section>
+    </>
+  );
+}

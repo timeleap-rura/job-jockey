@@ -1,28 +1,45 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Api } from "./api.ts";
-import { ApiError } from "./query.ts";
+import { type RouterHistory, RouterProvider } from "@tanstack/react-router";
+import { useState } from "react";
+import { ConsoleContext, ErrorMessage, Loading } from "./components.tsx";
+import type { ConsoleApi } from "./data.ts";
+import { createConsoleRouter } from "./router.tsx";
 
-export const App = ({ api, onLogout }: { api: Api; onLogout: () => void }) => {
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: async () => {
-      const res = await api.api.v1.me.$get();
-      if (!res.ok) throw new ApiError(res.status, `GET /me failed: ${res.status}`);
-      return res.json();
-    },
-  });
+// Loads the signed-in principal (its permissions decide what the screens offer), then the screens.
+export const App = ({
+  api,
+  onLogout,
+  history,
+}: {
+  api: ConsoleApi;
+  onLogout: () => void;
+  // The browser's by default; tests pass a memory history.
+  history?: RouterHistory;
+}) => {
+  const [router] = useState(() => createConsoleRouter(history));
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api.me() });
 
-  return (
-    <main style={{ fontFamily: "system-ui, sans-serif", padding: 24 }}>
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1 style={{ margin: 0 }}>Job Scheduler</h1>
+  if (me.error) {
+    return (
+      <main className="content">
+        <h1>Job Scheduler</h1>
+        <ErrorMessage error={me.error} />
         <button type="button" onClick={onLogout}>
           Logout
         </button>
-      </header>
-      {me.isPending && <p>Loading…</p>}
-      {me.isError && <p role="alert">{me.error.message}</p>}
-      {me.data && <pre>{JSON.stringify(me.data, null, 2)}</pre>}
-    </main>
+      </main>
+    );
+  }
+  if (!me.data) {
+    return (
+      <main className="content">
+        <Loading />
+      </main>
+    );
+  }
+  return (
+    <ConsoleContext.Provider value={{ api, me: me.data, onLogout }}>
+      <RouterProvider router={router} />
+    </ConsoleContext.Provider>
   );
 };

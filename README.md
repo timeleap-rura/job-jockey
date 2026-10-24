@@ -45,6 +45,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 | DB         | Docker の PostgreSQL 16 (`:54329`)。起動時にマイグレーションを当てる                                                       | Aurora Serverless v2 (RDS Data API) |
 | AWS        | Docker の [MiniStack](https://github.com/ministackorg/ministack) (`:45660`)。`infra/envs/local` を Terraform で apply する | EventBridge Scheduler など          |
 | 設定       | `packages/local-stack/config` のサンプル設定を反映する                                                                     | `config/`                           |
+- コンソール (`http://localhost:5173`) では、ジョブ・パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run のグラフ、ログを見られる (画面の一覧は docs/design.md §4)。
 - Vite が `/api`、`/config.json`、`/__dev` を local-stack に proxy するので、CloudFront と同じく同一オリジンで動く。
 - モック IdP の署名鍵と、ログインするユーザーは `packages/local-stack/.state/` に保存される。API が再起動してもログインは切れない。
 - ログインするユーザーとロールは切り替えられる。切り替えた後は、ログアウトすると反映される。
@@ -104,7 +105,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 | Terraform      | `pnpm test:infra`                          | `infra/modules/*/tests/`。`terraform test` をモック provider で実行するので、AWS の認証情報は不要                                                                                                                                                       |
 
 e2e の内訳:
-- **browser** (Playwright): `e2e/support/stack.ts` でローカルに次を立て、ブラウザからログイン、ディープリンク、権限エラー、セッション失効時の再ログイン、ログアウト、M2M 認可、API からのジョブの手動実行・ログ・停止、パイプラインの手動実行を通しで確認する。
+- **browser** (Playwright): `e2e/support/stack.ts` でローカルに次を立て、ブラウザからログイン、ディープリンク、権限エラー、セッション失効時の再ログイン、ログアウト、M2M 認可、API からのジョブの手動実行・ログ・停止、パイプラインの手動実行、コンソールの画面 (ジョブの上書き付き手動実行からログまで、停止、パイプライン run のグラフ、viewer の制限) を通しで確認する。
   - Cognito の代わりのモック OIDC プロバイダー
   - CloudFront の代わりのサーバー (`/api/*` を Hono アプリに、それ以外をビルド済みのコンソールに振り分ける)
   - `pnpm dev` と同じ PostgreSQL と MiniStack (`infra/envs/local` とサンプル設定を反映したもの) を、Docker のコンテナで新しく立てる

@@ -1,0 +1,250 @@
+// Small building blocks shared by the screens.
+import { Link } from "@tanstack/react-router";
+import { createContext, type ReactNode, useContext } from "react";
+import type { ConsoleApi, Execution, Me, NodeStatus, PipelineRunPage, Schedule } from "./data.ts";
+import { formatDuration, formatJson, formatTime, statusTone } from "./format.ts";
+
+// The API and the signed-in principal, for every screen.
+export type ConsoleContextValue = { api: ConsoleApi; me: Me; onLogout: () => void };
+export const ConsoleContext = createContext<ConsoleContextValue | null>(null);
+export const useConsole = () => {
+  const value = useContext(ConsoleContext);
+  if (!value) throw new Error("useConsole outside of ConsoleContext");
+  return value;
+};
+// Running and stopping need the execute permission (operator role / execute scope).
+export const useCanExecute = () => useConsole().me.permissions.includes("execute");
+
+export const StatusBadge = ({ status }: { status: NodeStatus }) => (
+  <span className={`status status-${statusTone(status)}`}>{status}</span>
+);
+
+export const Loading = () => <p className="muted">Loading…</p>;
+
+export const ErrorMessage = ({ error }: { error: Error }) => (
+  <p role="alert" className="error">
+    {error.message}
+  </p>
+);
+
+// Loading and error states of a query, then its data.
+export function QueryView<T>({
+  query,
+  children,
+}: {
+  query: { data: T | undefined; error: Error | null; isPending: boolean };
+  children: (data: T) => ReactNode;
+}) {
+  if (query.error) return <ErrorMessage error={query.error} />;
+  if (query.isPending || query.data === undefined) return <Loading />;
+  return <>{children(query.data)}</>;
+}
+
+export const Section = ({
+  title,
+  actions,
+  children,
+}: {
+  title: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) => (
+  <section className="section">
+    <div className="section-header">
+      <h2>{title}</h2>
+      {actions}
+    </div>
+    {children}
+  </section>
+);
+
+export const KeyValues = ({ items }: { items: [string, ReactNode][] }) => (
+  <dl className="key-values">
+    {items.map(([key, value]) => (
+      <div key={key}>
+        <dt>{key}</dt>
+        <dd>{value}</dd>
+      </div>
+    ))}
+  </dl>
+);
+
+export const Json = ({ value, label }: { value: unknown; label: string }) => (
+  <figure className="json" aria-label={label}>
+    <pre>{formatJson(value)}</pre>
+  </figure>
+);
+
+export const ErrorInfo = ({ error }: { error: { error: string; cause: string | null } | null }) =>
+  error ? (
+    <div className="error-box" role="note" aria-label="error">
+      <strong>{error.error}</strong>
+      {error.cause && <pre>{error.cause}</pre>}
+    </div>
+  ) : null;
+
+export const Empty = ({ children }: { children: ReactNode }) => <p className="muted">{children}</p>;
+
+export const SchedulesTable = ({ schedules }: { schedules: Schedule[] }) =>
+  schedules.length === 0 ? (
+    <Empty>No schedules. Runs start only manually.</Empty>
+  ) : (
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Expression</th>
+          <th>Time zone</th>
+          <th>Enabled</th>
+          <th>Input</th>
+        </tr>
+      </thead>
+      <tbody>
+        {schedules.map((s) => (
+          <tr key={s.name}>
+            <td>{s.name}</td>
+            <td>
+              <code>{s.expression}</code>
+            </td>
+            <td>{s.timezone}</td>
+            <td>{s.enabled ? "yes" : "no"}</td>
+            <td>
+              <code>{JSON.stringify(s.input)}</code>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+export const ExecutionsTable = ({
+  items,
+  showJob = true,
+}: {
+  items: Execution[];
+  showJob?: boolean;
+}) =>
+  items.length === 0 ? (
+    <Empty>No executions.</Empty>
+  ) : (
+    <table>
+      <thead>
+        <tr>
+          <th>Execution</th>
+          {showJob && <th>Job</th>}
+          <th>Status</th>
+          <th>Trigger</th>
+          <th>Started</th>
+          <th>Duration</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((e) => (
+          <tr key={e.id}>
+            <td>
+              <Link to="/executions/$id" params={{ id: e.id }}>
+                <code>{e.id.slice(0, 8)}</code>
+              </Link>
+            </td>
+            {showJob && (
+              <td>
+                <Link to="/jobs/$name" params={{ name: e.job }}>
+                  {e.job}
+                </Link>
+              </td>
+            )}
+            <td>
+              <StatusBadge status={e.status} />
+            </td>
+            <td>{triggerLabel(e)}</td>
+            <td>{formatTime(e.startedAt ?? e.createdAt)}</td>
+            <td>{formatDuration(e.startedAt, e.finishedAt)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+export const triggerLabel = (e: {
+  trigger: string;
+  triggeredBy: string;
+  schedule: string | null;
+  nodeId?: string | null;
+}) => {
+  if (e.trigger === "scheduled") return `schedule ${e.schedule ?? ""}`.trim();
+  if (e.trigger === "pipeline") return `pipeline node ${e.nodeId ?? ""}`.trim();
+  return `manual (${e.triggeredBy})`;
+};
+
+export const PipelineRunsTable = ({
+  items,
+  showPipeline = true,
+}: {
+  items: PipelineRunPage["items"];
+  showPipeline?: boolean;
+}) =>
+  items.length === 0 ? (
+    <Empty>No runs.</Empty>
+  ) : (
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          {showPipeline && <th>Pipeline</th>}
+          <th>Status</th>
+          <th>Trigger</th>
+          <th>Started</th>
+          <th>Duration</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((r) => (
+          <tr key={r.id}>
+            <td>
+              <Link to="/pipeline-runs/$id" params={{ id: r.id }}>
+                <code>{r.id.slice(0, 8)}</code>
+              </Link>
+            </td>
+            {showPipeline && (
+              <td>
+                <Link to="/pipelines/$name" params={{ name: r.pipeline }}>
+                  {r.pipeline}
+                </Link>
+              </td>
+            )}
+            <td>
+              <StatusBadge status={r.status} />
+            </td>
+            <td>{triggerLabel(r)}</td>
+            <td>{formatTime(r.startedAt ?? r.createdAt)}</td>
+            <td>{formatDuration(r.startedAt, r.finishedAt)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+// Older/newer pages through a cursor kept in the URL.
+export const Pager = ({
+  nextCursor,
+  cursor,
+  onPage,
+}: {
+  nextCursor: string | null;
+  cursor: string | undefined;
+  onPage: (cursor: string | undefined) => void;
+}) =>
+  nextCursor || cursor ? (
+    <div className="pager">
+      {cursor && (
+        <button type="button" onClick={() => onPage(undefined)}>
+          Newest
+        </button>
+      )}
+      {nextCursor && (
+        <button type="button" onClick={() => onPage(nextCursor)}>
+          Older
+        </button>
+      )}
+    </div>
+  ) : null;

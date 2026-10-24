@@ -3,8 +3,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { createApi } from "./api.ts";
+import "./styles.css";
 import { CALLBACK_PATH, createUserManager, logout } from "./auth.ts";
 import { loadConfig } from "./config.ts";
+import { createConsoleApi } from "./data.ts";
 import { createQueryClient } from "./query.ts";
 
 const boot = async () => {
@@ -42,7 +44,10 @@ const boot = async () => {
   createRoot(root).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
-        <App api={createApi(userManager)} onLogout={() => void logout(userManager, config)} />
+        <App
+          api={createConsoleApi(createApi(userManager))}
+          onLogout={() => void logout(userManager, config)}
+        />
       </QueryClientProvider>
     </StrictMode>,
   );

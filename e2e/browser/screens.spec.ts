@@ -1,0 +1,77 @@
+// The console's screens against the local backend: the sample config (packages/local-stack/config)
+// applied to MiniStack, whose job-runner really runs the sample job.
+import { expect, type Page, test } from "@playwright/test";
+import type { TestUser } from "../support/constants.ts";
+
+const signInAs = async (page: Page, user: TestUser) => {
+  const res = await page.request.put("/__dev/user", { data: user });
+  expect(res.status()).toBe(204);
+};
+const operator = { username: "google_alice", roles: ["operator"] } satisfies TestUser;
+const viewer = { username: "google_bob", roles: ["viewer"] } satisfies TestUser;
+
+test.describe("console screens", () => {
+  test("browse jobs, run one with an override, and follow it to its logs", async ({ page }) => {
+    await signInAs(page, operator);
+    await page.goto("/jobs");
+    await page.getByRole("link", { name: "extract", exact: true }).click();
+    await expect(page).toHaveURL(/\/jobs\/extract$/);
+    await expect(page.getByText("rate(5 minutes)")).toBeVisible();
+
+    await page.getByLabel(/^Input/).fill('{"from": "console"}');
+    await page.getByRole("button", { name: "Run now" }).click();
+    await expect(page).toHaveURL(/\/executions\/[0-9a-f-]{36}$/);
+    await expect(page.getByText("SUCCEEDED", { exact: true }).first()).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(page.getByLabel("output")).toContainText('"from": "console"');
+    await expect(page.getByLabel("log events")).toContainText("sample job ran", {
+      timeout: 30_000,
+    });
+
+    // The run shows up in the history, filtered by job through the address.
+    await page
+      .getByRole("navigation", { name: "main" })
+      .getByRole("link", { name: "Executions" })
+      .click();
+    await page.getByLabel("Job").selectOption("extract");
+    await expect(page).toHaveURL(/\/executions\?job=extract$/);
+    await expect(page.getByText("manual (user:google_alice)").first()).toBeVisible();
+  });
+
+  test("stop a running job from its execution", async ({ page }) => {
+    await signInAs(page, operator);
+    await page.goto("/jobs/extract");
+    await page.getByLabel(/^Input/).fill('{"sleepSeconds": 60}');
+    await page.getByRole("button", { name: "Run now" }).click();
+    await expect(page.getByText("RUNNING", { exact: true })).toBeVisible({ timeout: 60_000 });
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Stop" }).click();
+    await expect(page.getByText("ABORTED", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+  });
+
+  test("run a pipeline and watch its nodes finish in the graph", async ({ page }) => {
+    await signInAs(page, operator);
+    await page.goto("/pipelines");
+    await page.getByRole("link", { name: "sample-etl" }).click();
+    await expect(page.getByRole("img", { name: "pipeline graph" })).toBeVisible();
+    await page.getByRole("button", { name: "Run now" }).click();
+    await expect(page).toHaveURL(/\/pipeline-runs\/[0-9a-f-]{36}$/);
+    const load = page.getByRole("link", { name: "load: SUCCEEDED" });
+    await expect(load).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByRole("link", { name: "extract-orders: SUCCEEDED" })).toBeVisible();
+    await load.click();
+    await expect(page).toHaveURL(/\/executions\/[0-9a-f-]{36}$/);
+    await expect(page.getByText("pipeline node load")).toBeVisible();
+  });
+
+  test("viewers can browse but not run or stop", async ({ page }) => {
+    await signInAs(page, viewer);
+    await page.goto("/jobs/extract");
+    await expect(page.getByText(/Running needs the operator role/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run now" })).toHaveCount(0);
+    await page.goto("/pipelines/sample-etl");
+    await expect(page.getByText(/Running needs the operator role/)).toBeVisible();
+  });
+});

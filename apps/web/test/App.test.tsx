@@ -1,37 +1,53 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { App } from "../src/App.tsx";
-import type { Api } from "../src/api.ts";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { ApiError } from "../src/query.ts";
+import { fakeApi, renderConsole, viewer } from "./support/console.tsx";
 
 afterEach(cleanup);
 
-const renderApp = (response: Response, onLogout = vi.fn()) => {
-  const api = { api: { v1: { me: { $get: async () => response } } } } as unknown as Api;
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={client}>
-      <App api={api} onLogout={onLogout} />
-    </QueryClientProvider>,
-  );
-  return { onLogout };
-};
-
 describe("App", () => {
-  it("shows the signed-in principal", async () => {
-    renderApp(Response.json({ type: "user", username: "google_alice", roles: ["operator"] }));
+  it("shows the signed-in user and the navigation, starting on the jobs", async () => {
+    const { history } = renderConsole("/");
     expect(screen.getByText("Loading…")).toBeDefined();
-    expect(await screen.findByText(/google_alice/)).toBeDefined();
+    const user = await screen.findByRole("region", { name: "signed in user" });
+    expect(within(user).getByText("google_alice")).toBeDefined();
+    expect(within(user).getByText("(operator)")).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "Jobs" })).toBeDefined();
+    expect(history.location.pathname).toBe("/jobs");
+    const nav = screen.getByRole("navigation", { name: "main" });
+    expect([...nav.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
+      "Jobs",
+      "Pipelines",
+      "Executions",
+      "Pipeline runs",
+    ]);
   });
 
-  it("shows API errors as ApiError with the status", async () => {
-    renderApp(new Response("", { status: 403 }));
-    expect((await screen.findByRole("alert")).textContent).toBe("GET /me failed: 403");
+  it("names M2M clients by id with their permissions", async () => {
+    renderConsole("/jobs", fakeApi({ type: "client", id: "ci", permissions: ["read"] }));
+    const user = await screen.findByRole("region", { name: "signed in user" });
+    expect(within(user).getByText("client ci")).toBeDefined();
+    expect(within(user).getByText("(read)")).toBeDefined();
   });
 
-  it("logs out", () => {
-    const { onLogout } = renderApp(Response.json({}));
+  it("shows why the principal could not be loaded, and can still log out", async () => {
+    const api = fakeApi();
+    api.me.mockRejectedValue(new ApiError(403, "GET /me failed: 403 (forbidden)"));
+    const { onLogout } = renderConsole("/", api);
+    expect((await screen.findByRole("alert")).textContent).toBe("GET /me failed: 403 (forbidden)");
     fireEvent.click(screen.getByRole("button", { name: "Logout" }));
     expect(onLogout).toHaveBeenCalledOnce();
+  });
+
+  it("logs out from the header", async () => {
+    const { onLogout } = renderConsole("/jobs", fakeApi(viewer));
+    fireEvent.click(await screen.findByRole("button", { name: "Logout" }));
+    expect(onLogout).toHaveBeenCalledOnce();
+  });
+
+  it("shows a not found page for unknown addresses, keeping the address", async () => {
+    const { history } = renderConsole("/nope?x=1");
+    expect(await screen.findByRole("heading", { name: "Not found" })).toBeDefined();
+    await waitFor(() => expect(history.location.href).toBe("/nope?x=1"));
   });
 });
