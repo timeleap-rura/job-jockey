@@ -150,12 +150,13 @@ module "scheduler" {
 }
 
 module "runner" {
-  source                  = "../runner"
-  name                    = local.name
-  runner_steps_source_dir = "${local.repo_root}/apps/workers/dist/runner-steps"
-  orchestrator_source_dir = "${local.repo_root}/apps/workers/dist/orchestrator"
-  environment             = local.db_environment
-  db_policy_jsons         = [module.database.data_api_policy_json]
+  source                      = "../runner"
+  name                        = local.name
+  runner_steps_source_dir     = "${local.repo_root}/apps/workers/dist/runner-steps"
+  orchestrator_source_dir     = "${local.repo_root}/apps/workers/dist/orchestrator"
+  pipeline_starter_source_dir = "${local.repo_root}/apps/workers/dist/pipeline-starter"
+  environment                 = local.db_environment
+  db_policy_jsons             = [module.database.data_api_policy_json]
 }
 
 module "config_sync" {
@@ -169,7 +170,7 @@ module "config_sync" {
   sync_policy_json        = module.scheduler.sync_policy_json
   inspect_policy_json     = module.scheduler.inspect_policy_json
 
-  describe_executions_policy_json = module.runner.describe_policy_json
+  executions_policy_json = module.runner.execute_policy_json
 }
 
 # Runtime config for the console. CI must exclude this key when syncing the build to the bucket.

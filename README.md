@@ -7,7 +7,7 @@
 ```
 apps/api        Hono API (Internal ALB → Lambda)
 apps/web        React コンソール (S3 + CloudFront)
-apps/workers    Cognito トリガー、DB マイグレーション、config-apply、reconciler、job-runner のステップ、orchestrator などの Lambda
+apps/workers    Cognito トリガー、DB マイグレーション、config-apply、reconciler、job-runner のステップ、orchestrator、pipeline-starter などの Lambda
 apps/jobctl     設定ファイルの validate / diff / apply CLI
 packages/core   共有ドメインロジック、Drizzle スキーマ、マイグレーション、設定の検証と反映、ジョブの実行、ポートと AWS アダプター
 packages/local-stack  ローカル開発・e2e 用のモック IdP、ローカルルーティング、サンプル設定
@@ -73,7 +73,16 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
   curl -s -X POST localhost:5173/api/v1/executions/<id>/stop -H "authorization: Bearer $token"
   ```
 
-- job-runner の Lambda (`apps/workers` の `runner-steps` と `orchestrator`) は MiniStack の中で動く。変更したら `pnpm dev:infra` でビルドしてデプロイし直す (`pnpm dev` も最初にこれを行う)。
+- パイプラインも同じように動く (サンプルの `sample-etl` は 2 つの `extract` が `load` に fan-in する)。
+
+  ```sh
+  curl -s localhost:5173/api/v1/pipelines/sample-etl/runs -H "authorization: Bearer $token" \
+    -H 'content-type: application/json' -d '{"input": {"sleepSeconds": 5}}'
+  curl -s localhost:5173/api/v1/pipeline-runs/<id> -H "authorization: Bearer $token"      # ノードごとの状態
+  curl -s -X POST localhost:5173/api/v1/pipeline-runs/<id>/stop -H "authorization: Bearer $token"
+  ```
+
+- job-runner とパイプラインの Lambda (`apps/workers` の `runner-steps`、`orchestrator`、`pipeline-starter`) は MiniStack の中で動く。変更したら `pnpm dev:infra` でビルドしてデプロイし直す (`pnpm dev` も最初にこれを行う)。
 - 設定の反映は `jobctl` をローカル向けに動かして行う。MiniStack 上の Scheduler にスケジュールが登録される。
 
   ```sh
@@ -95,7 +104,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 | Terraform      | `pnpm test:infra`                          | `infra/modules/*/tests/`。`terraform test` をモック provider で実行するので、AWS の認証情報は不要                                                                                                                                                       |
 
 e2e の内訳:
-- **browser** (Playwright): `e2e/support/stack.ts` でローカルに次を立て、ブラウザからログイン、ディープリンク、権限エラー、セッション失効時の再ログイン、ログアウト、M2M 認可、API からのジョブの手動実行・ログ・停止を通しで確認する。
+- **browser** (Playwright): `e2e/support/stack.ts` でローカルに次を立て、ブラウザからログイン、ディープリンク、権限エラー、セッション失効時の再ログイン、ログアウト、M2M 認可、API からのジョブの手動実行・ログ・停止、パイプラインの手動実行を通しで確認する。
   - Cognito の代わりのモック OIDC プロバイダー
   - CloudFront の代わりのサーバー (`/api/*` を Hono アプリに、それ以外をビルド済みのコンソールに振り分ける)
   - `pnpm dev` と同じ PostgreSQL と MiniStack (`infra/envs/local` とサンプル設定を反映したもの) を、Docker のコンテナで新しく立てる
@@ -104,6 +113,7 @@ e2e の内訳:
 - **integration / aws-adapters**: AWS アダプター (ポートの AWS 実装) を MiniStack に対して動かす。ユニットテストではインメモリ実装に置き換えている部分。
 - **integration / config-sync**: PostgreSQL と、`infra/envs/local` を apply した MiniStack に対して、config-apply / config-plan / reconciler のバンドルと `jobctl` CLI を動かす。
 - **integration / job-runner**: 同じ環境で、API から手動実行したジョブが job-runner (MiniStack の中の `runner-steps` バンドル) で動き、結果・リトライ・停止・同時実行の skip・ログが記録されること、スケジュールからの起動、ステータス変更イベント経由の orchestrator、reconciler による補正を確認する。
+- **integration / pipelines**: 同じ環境で、パイプラインの run が fan-out / fan-in の順にノードを動かすこと (下流は MiniStack の中の orchestrator が起動する)、`triggerRule` による失敗の伝播と `one_failed`、停止、スケジュールからの起動 (pipeline-starter)、reconciler によるタイムアウト、同時に前進しても下流を 1 回しか起動しないこと (行ロック) を確認する。
 
 ローカルでは再現できず、カバーしていないもの:
 - RDS Data API ドライバーの挙動

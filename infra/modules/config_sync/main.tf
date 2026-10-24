@@ -40,8 +40,8 @@ variable "inspect_policy_json" {
   type = string
 }
 
-variable "describe_executions_policy_json" {
-  description = "Lets the reconciler describe job-runner executions (an output of the runner module)."
+variable "executions_policy_json" {
+  description = "Lets the reconciler start, stop and describe job-runner executions (the runner module's execute_policy_json)."
   type        = string
 }
 
@@ -78,7 +78,7 @@ module "reconciler" {
   name         = "${var.name}-reconciler"
   source_dir   = var.reconciler_source_dir
   environment  = local.environment
-  policy_jsons = [var.data_api_policy_json, var.sync_policy_json, var.describe_executions_policy_json]
+  policy_jsons = [var.data_api_policy_json, var.sync_policy_json, var.executions_policy_json]
   timeout      = 300
 }
 

@@ -1,6 +1,7 @@
-# Job execution (docs/design.md §2.3): the job-runner state machine, the Lambda steps it calls, and
-# the orchestrator that records final statuses from its Execution Status Change events. Also
-# applied to MiniStack for local development (infra/envs/local).
+# Job and pipeline execution (docs/design.md §2.3, §2.5): the job-runner state machine, the Lambda
+# steps it calls, the orchestrator that records final statuses from its Execution Status Change
+# events and starts downstream pipeline nodes, and the pipeline-starter that EventBridge Scheduler
+# invokes for pipeline schedules. Also applied to MiniStack for local development (infra/envs/local).
 terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
@@ -16,6 +17,10 @@ variable "runner_steps_source_dir" {
 }
 
 variable "orchestrator_source_dir" {
+  type = string
+}
+
+variable "pipeline_starter_source_dir" {
   type = string
 }
 
@@ -38,8 +43,20 @@ locals {
   region     = data.aws_region.current.region
   # The scheduler module targets this name (its job_runner_arn).
   state_machine_name = "${var.name}-job-runner"
-  executions_arn     = "arn:aws:states:${local.region}:${local.account_id}:execution:${local.state_machine_name}:*"
-  managed_tag        = { "aws:ResourceTag/job-scheduler:managed" = "true" }
+  # Known before the state machine exists, so the Lambdas it calls can start it too.
+  state_machine_arn = "arn:aws:states:${local.region}:${local.account_id}:stateMachine:${local.state_machine_name}"
+  executions_arn    = "arn:aws:states:${local.region}:${local.account_id}:execution:${local.state_machine_name}:*"
+  managed_tag       = { "aws:ResourceTag/job-scheduler:managed" = "true" }
+
+  # Starting pipeline nodes: each is a job-runner execution, checked for before it is started.
+  start_nodes_policy_json = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = "states:StartExecution", Resource = local.state_machine_arn },
+      { Effect = "Allow", Action = "states:DescribeExecution", Resource = local.executions_arn },
+    ]
+  })
+  pipeline_environment = merge(var.environment, { JOB_RUNNER_ARN = local.state_machine_arn })
 }
 
 module "runner_steps" {
@@ -55,8 +72,18 @@ module "orchestrator" {
   source       = "../lambda_function"
   name         = "${var.name}-orchestrator"
   source_dir   = var.orchestrator_source_dir
-  environment  = var.environment
-  policy_jsons = var.db_policy_jsons
+  environment  = local.pipeline_environment
+  policy_jsons = concat(var.db_policy_jsons, [local.start_nodes_policy_json])
+  timeout      = 60
+}
+
+# The scheduler module targets this name (its pipeline_starter_arn).
+module "pipeline_starter" {
+  source       = "../lambda_function"
+  name         = "${var.name}-pipeline-starter"
+  source_dir   = var.pipeline_starter_source_dir
+  environment  = local.pipeline_environment
+  policy_jsons = concat(var.db_policy_jsons, [local.start_nodes_policy_json])
   timeout      = 60
 }
 
@@ -182,7 +209,8 @@ output "environment" {
   value = { JOB_RUNNER_ARN = aws_sfn_state_machine.job_runner.arn }
 }
 
-# For the API: manual runs and stops.
+# For the API (manual runs and stops) and the reconciler (finishing executions whose final status
+# was missed, starting pipeline nodes, and stopping the nodes of timed-out pipeline runs).
 output "execute_policy_json" {
   value = jsonencode({
     Version = "2012-10-17"
@@ -193,12 +221,20 @@ output "execute_policy_json" {
   })
 }
 
-# For the reconciler: finishing executions whose final status was missed.
-output "describe_policy_json" {
-  value = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = "states:DescribeExecution", Resource = local.executions_arn }]
-  })
+output "pipeline_starter_name" {
+  value = module.pipeline_starter.function_name
+}
+
+output "orchestrator_policy_jsons" {
+  value = module.orchestrator.policy_jsons
+}
+
+output "pipeline_starter_policy_jsons" {
+  value = module.pipeline_starter.policy_jsons
+}
+
+output "start_nodes_policy_json" {
+  value = local.start_nodes_policy_json
 }
 
 # For the API: job logs. Jobs log to log groups of their own, so any group in the account; the API

@@ -3,13 +3,20 @@ kind: Pipeline
 metadata:
   name: sample-etl
   ownerTeam: platform
+  description: Sample pipeline (two extracts fan in to load)
 spec:
   nodes:
-    - id: extract
+    - id: extract-orders
       job: extract
+      input: { source: orders }
+    - id: extract-customers
+      job: extract
+      input: { source: customers }
     - id: load
       job: load
-      dependsOn: [extract]
+      dependsOn: [extract-orders, extract-customers]
+  manualRun:
+    overridable: [input]
   schedules:
     - name: nightly
       cron: "0 2 * * ? *"

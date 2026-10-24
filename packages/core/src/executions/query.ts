@@ -1,7 +1,7 @@
-// Read models for the API: jobs, schedules and executions.
+// Read models for the API: jobs, schedules (of jobs and pipelines) and executions.
 import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
-import { executions, jobs, schedules } from "../db/schema.ts";
+import { executions, jobs, pipelines, schedules } from "../db/schema.ts";
 import type { Attempt, ExecutionErrorInfo, ExecutionStatus, JobSnapshot } from "./model.ts";
 
 export type ScheduleView = {
@@ -57,7 +57,7 @@ export type ExecutionView = {
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 
 type ScheduleRow = typeof schedules.$inferSelect;
-const scheduleView = (s: ScheduleRow, target: string): ScheduleView => ({
+export const scheduleView = (s: ScheduleRow, target: string): ScheduleView => ({
   targetType: s.targetType,
   target,
   name: s.name,
@@ -126,26 +126,36 @@ export async function getJob(db: Db, name: string): Promise<JobView | null> {
   return jobView(job, scheduleRows);
 }
 
-// Pipeline schedules appear here once pipelines exist in the API (milestone 4); their target name
-// is resolved the same way.
 export async function listSchedules(
   db: Db,
   filter: { targetType?: "job" | "pipeline"; target?: string } = {},
 ): Promise<ScheduleView[]> {
-  if (filter.targetType === "pipeline") return [];
+  const targetName = sql<string>`coalesce(${jobs.name}, ${pipelines.name})`;
   const rows = await db
-    .select({ schedule: schedules, jobName: jobs.name })
+    .select({ schedule: schedules, target: targetName })
     .from(schedules)
-    .innerJoin(jobs, and(eq(schedules.targetType, "job"), eq(jobs.id, schedules.targetId)))
+    .leftJoin(
+      jobs,
+      and(eq(schedules.targetType, "job"), eq(jobs.id, schedules.targetId), isNull(jobs.deletedAt)),
+    )
+    .leftJoin(
+      pipelines,
+      and(
+        eq(schedules.targetType, "pipeline"),
+        eq(pipelines.id, schedules.targetId),
+        isNull(pipelines.deletedAt),
+      ),
+    )
     .where(
       and(
         isNull(schedules.deletedAt),
-        isNull(jobs.deletedAt),
-        ...(filter.target ? [eq(jobs.name, filter.target)] : []),
+        sql`${targetName} is not null`,
+        ...(filter.targetType ? [eq(schedules.targetType, filter.targetType)] : []),
+        ...(filter.target ? [eq(targetName, filter.target)] : []),
       ),
     )
-    .orderBy(asc(jobs.name), asc(schedules.name));
-  return rows.map((r) => scheduleView(r.schedule, r.jobName));
+    .orderBy(asc(schedules.targetType), asc(targetName), asc(schedules.name));
+  return rows.map((r) => scheduleView(r.schedule, r.target));
 }
 
 const executionColumns = {

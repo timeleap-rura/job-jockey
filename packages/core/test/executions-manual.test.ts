@@ -8,6 +8,7 @@ import {
   type ExecutionServiceDeps,
   startManualRun,
   stopExecution,
+  stopWorkflow,
 } from "../src/executions/manual.ts";
 import { recordWorkflowOutcome } from "../src/executions/outcome.ts";
 import {
@@ -243,5 +244,7 @@ describe("stopExecution", () => {
     expect(
       (await deps.db.select().from(executions).where(eq(executions.id, done.id)))[0]?.status,
     ).toBe("SUCCEEDED");
+    // Stopping the workflow of an execution that is gone does nothing.
+    await expect(stopWorkflow(deps, crypto.randomUUID(), "cause")).resolves.toBeUndefined();
   });
 });

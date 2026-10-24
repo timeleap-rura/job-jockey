@@ -62,6 +62,9 @@ export type JobPayload = {
     trigger: "scheduled" | "manual" | "pipeline";
     scheduledAt: string | null;
     attempt: number;
+    // Set when the execution is a node of a pipeline run.
+    pipelineRunId: string | null;
+    nodeId: string | null;
   };
 };
 

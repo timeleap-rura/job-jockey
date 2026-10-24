@@ -120,3 +120,42 @@ test.describe("jobs", () => {
     expect(res.status()).toBe(403);
   });
 });
+
+test.describe("pipelines", () => {
+  type Run = { id: string; status: string; nodes: { id: string; status: string }[] };
+  const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+  test("runs a pipeline manually and shows each node", async ({ request }) => {
+    const token = await clientCredentialsToken(request, "job-scheduler/read job-scheduler/execute");
+    const listed = (await (
+      await request.get("/api/v1/pipelines", { headers: auth(token) })
+    ).json()) as { items: { name: string }[] };
+    expect(listed.items.map((p) => p.name)).toContain("sample-etl");
+
+    const res = await request.post("/api/v1/pipelines/sample-etl/runs", {
+      headers: { ...auth(token), "idempotency-key": crypto.randomUUID() },
+      data: { input: { from: "e2e" } },
+    });
+    expect(res.status()).toBe(202);
+    const { id } = (await res.json()) as Run;
+    const run = async () =>
+      (await (
+        await request.get(`/api/v1/pipeline-runs/${id}`, { headers: auth(token) })
+      ).json()) as Run;
+    await expect.poll(async () => (await run()).status, { timeout: 90_000 }).toBe("SUCCEEDED");
+    expect(Object.fromEntries((await run()).nodes.map((n) => [n.id, n.status]))).toEqual({
+      "extract-orders": "SUCCEEDED",
+      "extract-customers": "SUCCEEDED",
+      load: "SUCCEEDED",
+    });
+  });
+
+  test("forbids running pipelines without the execute scope", async ({ request }) => {
+    const token = await clientCredentialsToken(request, "job-scheduler/read");
+    const res = await request.post("/api/v1/pipelines/sample-etl/runs", {
+      headers: auth(token),
+      data: {},
+    });
+    expect(res.status()).toBe(403);
+  });
+});

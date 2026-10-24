@@ -22,6 +22,13 @@
       "when": 1792815225238,
       "tag": "0002_executions_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1792822013058,
+      "tag": "0003_pipeline_runs",
+      "breakpoints": true
     }
   ]
 }

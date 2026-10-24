@@ -79,6 +79,8 @@ describe("scheduled runs", () => {
             trigger: "scheduled",
             scheduledAt: "2026-10-24T01:00:00.000Z",
             attempt: 1,
+            pipelineRunId: null,
+            nodeId: null,
           },
         },
       },
@@ -255,6 +257,8 @@ describe("ECS jobs", () => {
           { Name: "JOB_TRIGGER", Value: "manual" },
           { Name: "JOB_SCHEDULED_AT", Value: "" },
           { Name: "JOB_ATTEMPT", Value: "1" },
+          { Name: "JOB_PIPELINE_RUN_ID", Value: "" },
+          { Name: "JOB_PIPELINE_NODE_ID", Value: "" },
         ],
       },
     });

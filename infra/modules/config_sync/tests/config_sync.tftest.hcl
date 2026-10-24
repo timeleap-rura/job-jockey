@@ -44,7 +44,7 @@ variables {
   sync_policy_json        = "{\"Statement\":\"sync\"}"
   inspect_policy_json     = "{\"Statement\":\"inspect\"}"
 
-  describe_executions_policy_json = "{\"Statement\":\"describe\"}"
+  executions_policy_json = "{\"Statement\":\"executions\"}"
 }
 
 run "config_plan_cannot_apply_or_write_schedules" {
@@ -73,7 +73,7 @@ run "config_apply_and_reconciler_can_sync" {
   }
 
   assert {
-    condition     = toset(module.reconciler.policy_jsons) == toset([var.data_api_policy_json, var.sync_policy_json, var.describe_executions_policy_json])
+    condition     = toset(module.reconciler.policy_jsons) == toset([var.data_api_policy_json, var.sync_policy_json, var.executions_policy_json])
     error_message = "The reconciler only needs the database, the schedules and to describe executions."
   }
 

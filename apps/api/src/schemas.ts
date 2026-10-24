@@ -136,3 +136,83 @@ export const RunRequestSchema = z
       .openapi({ description: "Needs `timeoutSeconds` in manualRun.overridable." }),
   })
   .openapi("RunRequest");
+
+const NodeSchema = z.object({
+  id: z.string(),
+  job: z.string(),
+  dependsOn: z.array(z.string()),
+  triggerRule: z.enum(["all_success", "all_done", "one_failed"]),
+  input: jsonObject,
+});
+
+export const PipelineSchema = z
+  .object({
+    name: z.string(),
+    description: z.string().nullable(),
+    ownerTeam: z.string(),
+    nodes: z.array(NodeSchema),
+    timeoutSeconds: z.number().int(),
+    concurrency: z.object({ policy: z.enum(["allow", "skip"]), max: z.number().int() }),
+    notifications: z.array(z.object({ on: z.array(z.string()), destination: z.string() })),
+    manualRun: z.object({ overridable: z.array(z.string()) }),
+    schedules: z.array(ScheduleSchema),
+    updatedAt: z.string(),
+  })
+  .openapi("Pipeline");
+
+export const NODE_STATUSES = [...EXECUTION_STATUSES, "UPSTREAM_FAILED"] as const;
+
+const pipelineRunFields = {
+  id: z.string(),
+  pipeline: z.string(),
+  trigger: z.enum(["scheduled", "manual", "pipeline"]),
+  triggeredBy: z.string(),
+  schedule: z.string().nullable(),
+  status: z.enum(EXECUTION_STATUSES),
+  override: jsonObject.nullable(),
+  input: jsonObject.openapi({ description: "Merged over each node's input (shallow)." }),
+  timeoutSeconds: z.number().int(),
+  error: ErrorInfoSchema.nullable(),
+  scheduledAt: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  createdAt: z.string(),
+};
+
+export const PipelineRunSummarySchema = z.object(pipelineRunFields).openapi("PipelineRunSummary");
+
+export const PipelineRunSchema = z
+  .object({
+    ...pipelineRunFields,
+    nodes: z.array(
+      NodeSchema.extend({
+        status: z.enum(NODE_STATUSES),
+        executionId: z.string().nullable(),
+        startedAt: z.string().nullable(),
+        finishedAt: z.string().nullable(),
+      }),
+    ),
+  })
+  .openapi("PipelineRun");
+
+export const PipelineRunPageSchema = z
+  .object({ items: z.array(PipelineRunSummarySchema), nextCursor: z.string().nullable() })
+  .openapi("PipelineRunPage");
+
+export const PipelineRunRequestSchema = z
+  .strictObject({
+    input: jsonObject.optional().openapi({
+      description:
+        "Merged over every node's input (shallow). Needs `input` in manualRun.overridable.",
+    }),
+    timeoutSeconds: z
+      .number()
+      .int()
+      .min(1)
+      .max(365 * 24 * 60 * 60)
+      .optional()
+      .openapi({
+        description: "Of the whole run. Needs `timeoutSeconds` in manualRun.overridable.",
+      }),
+  })
+  .openapi("PipelineRunRequest");

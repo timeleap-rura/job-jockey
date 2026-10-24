@@ -1,12 +1,14 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
 const recordWorkflowOutcome = vi.fn();
-const createDb = vi.fn();
-const dbConfigFromEnv = vi.fn();
+const advanceAfterExecution = vi.fn();
+const executionServiceFromEnv = vi.fn();
 vi.mock("@job-scheduler/core/executions", () => ({ recordWorkflowOutcome }));
-vi.mock("@job-scheduler/core/db", () => ({ createDb, dbConfigFromEnv }));
+vi.mock("@job-scheduler/core/pipelines", () => ({ advanceAfterExecution }));
+vi.mock("@job-scheduler/core/aws", () => ({ executionServiceFromEnv }));
 
 const db = { db: true };
+const deps = { db, engine: true };
 const event = (detail: object) => ({
   version: "0",
   source: "aws.states",
@@ -17,7 +19,8 @@ const event = (detail: object) => ({
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  createDb.mockReturnValue(db);
+  executionServiceFromEnv.mockReturnValue(deps);
+  advanceAfterExecution.mockResolvedValue(null);
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
@@ -29,7 +32,7 @@ test("records the outcome of a status change", async () => {
     await handler(
       event({ input: '{"a":1}', stopDate: 1_792_810_800_000, error: "E", cause: "stopped" }),
     ),
-  ).toEqual(recorded);
+  ).toEqual({ recorded, pipelineRun: null });
   expect(recordWorkflowOutcome).toHaveBeenCalledWith(db, {
     executionArn: "arn:e",
     status: "ABORTED",
@@ -38,17 +41,28 @@ test("records the outcome of a status change", async () => {
     error: "E",
     cause: "stopped",
   });
+  expect(advanceAfterExecution).toHaveBeenCalledWith(deps, "e1");
   expect(console.log).toHaveBeenCalledWith(
     JSON.stringify({
       message: "workflow status",
       executionArn: "arn:e",
       workflowStatus: "ABORTED",
       recorded,
+      pipelineRun: null,
     }),
   );
 });
 
-test("passes missing fields as null", async () => {
+test("advances the pipeline run of a node execution, also when its status was recorded before", async () => {
+  const recorded = { executionId: "e2", status: "SUCCEEDED", changed: false };
+  const pipelineRun = { pipelineRunId: "r1", status: "RUNNING", toStart: ["e3"] };
+  recordWorkflowOutcome.mockResolvedValue(recorded);
+  advanceAfterExecution.mockResolvedValue(pipelineRun);
+  const { handler } = await import("../src/orchestrator.ts");
+  expect(await handler(event({ status: "SUCCEEDED" }))).toEqual({ recorded, pipelineRun });
+});
+
+test("passes missing fields as null, and advances nothing for workflows that are not ours", async () => {
   recordWorkflowOutcome.mockResolvedValue(null);
   const { handler } = await import("../src/orchestrator.ts");
   await handler(event({ status: "RUNNING", input: null, stopDate: null }));
@@ -61,7 +75,8 @@ test("passes missing fields as null", async () => {
     error: null,
     cause: null,
   });
-  expect(createDb).toHaveBeenCalledTimes(1);
+  expect(advanceAfterExecution).not.toHaveBeenCalled();
+  expect(executionServiceFromEnv).toHaveBeenCalledTimes(1);
 });
 
 test("rejects other events", async () => {

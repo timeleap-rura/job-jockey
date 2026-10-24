@@ -142,12 +142,23 @@ export const pipelineRuns = pgTable(
     override: jsonb("override"),
     status: executionStatus("status").notNull(),
     pipelineSnapshot: jsonb("pipeline_snapshot").notNull(),
+    // Why the run was skipped, stopped or timed out.
+    error: jsonb("error"),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index("pipeline_runs_pipeline_created_idx").on(t.pipelineId, t.createdAt)],
+  (t) => [
+    index("pipeline_runs_pipeline_created_idx").on(t.pipelineId, t.createdAt),
+    // Finding running pipeline runs (concurrency policy, timeouts).
+    index("pipeline_runs_pipeline_status_idx").on(t.pipelineId, t.status),
+    index("pipeline_runs_status_idx").on(t.status),
+    // EventBridge Scheduler delivers at least once; a repeated delivery finds the first run.
+    uniqueIndex("pipeline_runs_schedule_time_uq")
+      .on(t.scheduleId, t.scheduledAt)
+      .where(sql`${t.scheduleId} is not null and ${t.scheduledAt} is not null`),
+  ],
 );
 
 export const executions = pgTable(

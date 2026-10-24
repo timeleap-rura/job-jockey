@@ -171,6 +171,8 @@ describe("manual runs", () => {
         trigger: "manual",
         scheduledAt: null,
         attempt: 1,
+        pipelineRunId: null,
+        nodeId: null,
       },
     });
   });

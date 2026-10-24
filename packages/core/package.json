@@ -7,6 +7,7 @@
     "./db": "./src/db/index.ts",
     "./config": "./src/config/index.ts",
     "./executions": "./src/executions/index.ts",
+    "./pipelines": "./src/pipelines/index.ts",
     "./ports": "./src/ports/index.ts",
     "./aws": "./src/adapters/aws/index.ts",
     "./testing": "./src/ports/memory.ts",

@@ -1,6 +1,7 @@
 # AWS resources for local development, applied to MiniStack by `pnpm dev` (docs/design.md §2.9).
 # Uses the same scheduler and runner modules as the AWS environments, so schedules start the real
-# job-runner state machine, whose Lambdas (bundles from `pnpm build`) run inside MiniStack. The
+# job-runner state machine and pipeline-starter, whose Lambdas (bundles from `pnpm build`) run
+# inside MiniStack. The
 # Lambdas of config_sync are not deployed: `jobctl --local` runs the same code in-process instead.
 terraform {
   required_version = ">= 1.10"
@@ -56,11 +57,12 @@ module "scheduler" {
 }
 
 module "runner" {
-  source                  = "../../modules/runner"
-  name                    = local.name
-  runner_steps_source_dir = "${local.repo_root}/apps/workers/dist/runner-steps"
-  orchestrator_source_dir = "${local.repo_root}/apps/workers/dist/orchestrator"
-  environment             = { DATABASE_URL = var.database_url }
+  source                      = "../../modules/runner"
+  name                        = local.name
+  runner_steps_source_dir     = "${local.repo_root}/apps/workers/dist/runner-steps"
+  orchestrator_source_dir     = "${local.repo_root}/apps/workers/dist/orchestrator"
+  pipeline_starter_source_dir = "${local.repo_root}/apps/workers/dist/pipeline-starter"
+  environment                 = { DATABASE_URL = var.database_url }
 }
 
 # A job target for packages/local-stack/config.

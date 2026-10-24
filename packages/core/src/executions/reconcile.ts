@@ -1,6 +1,6 @@
 // Run by the reconciler: finishes executions whose final status was missed (an Execution Status
 // Change event that was lost, or an API that crashed between recording a manual run and starting
-// it), by asking Step Functions.
+// it), by asking Step Functions. Pipeline runs are advanced afterwards (pipelines/reconcile.ts).
 import { and, asc, eq, inArray, lt } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { executions } from "../db/schema.ts";
@@ -45,6 +45,8 @@ export async function reconcileExecutions(
       const workflow = await engine.describe(executionArn);
       if (!workflow) {
         if (row.status !== "PENDING") throw new Error(`workflow ${executionArn} does not exist`);
+        // Pipeline nodes are started (again) by reconcilePipelineRuns.
+        if (row.trigger === "pipeline") continue;
         await db
           .update(executions)
           .set({

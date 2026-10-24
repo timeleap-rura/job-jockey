@@ -236,6 +236,7 @@ describe("config sync", () => {
         failed: [],
       },
       executions: { finished: [], failed: [] },
+      pipelineRuns: { finished: [], failed: [] },
     });
     const after = await registry().list();
     expect(after.map((s) => [s.name, s.state]).sort()).toEqual([

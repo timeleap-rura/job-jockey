@@ -12,6 +12,7 @@ export const bundles = {
   reconciler: join(repoRoot, "apps/workers/dist/reconciler"),
   runnerSteps: join(repoRoot, "apps/workers/dist/runner-steps"),
   orchestrator: join(repoRoot, "apps/workers/dist/orchestrator"),
+  pipelineStarter: join(repoRoot, "apps/workers/dist/pipeline-starter"),
 };
 
 // Sample config applied to the local environment (pnpm dev:apply).

@@ -88,12 +88,16 @@ spec:
       "jobName": "daily-report",
       "trigger": "scheduled",
       "scheduledAt": "2026-10-24T00:00:00.000Z",
-      "attempt": 1
+      "attempt": 1,
+      "pipelineRunId": null,
+      "nodeId": null
     }
   }
   ```
 
-- **ECS**: コンテナ `containerName` に環境変数で渡る: `JOB_INPUT` (JSON)、`JOB_EXECUTION_ID`、`JOB_NAME`、`JOB_TRIGGER`、`JOB_SCHEDULED_AT` (手動実行では空)、`JOB_ATTEMPT`。終了コードが 0 なら成功。ログをコンソールで見るには、コンテナに `awslogs` ログドライバー (`awslogs-stream-prefix` 付き) を設定する。
+  `pipelineRunId` / `nodeId` は、パイプラインのノードとして実行されたときに入る。
+
+- **ECS**: コンテナ `containerName` に環境変数で渡る: `JOB_INPUT` (JSON)、`JOB_EXECUTION_ID`、`JOB_NAME`、`JOB_TRIGGER`、`JOB_SCHEDULED_AT` (手動実行では空)、`JOB_ATTEMPT`、`JOB_PIPELINE_RUN_ID` / `JOB_PIPELINE_NODE_ID` (パイプラインのノードのときだけ)。終了コードが 0 なら成功。ログをコンソールで見るには、コンテナに `awslogs` ログドライバー (`awslogs-stream-prefix` 付き) を設定する。
 
 実行のされ方:
 - `input` は、ジョブの `input` に、スケジュールの `input`、手動実行の上書きの順に重ねる (トップレベルのキー単位)。
@@ -120,7 +124,15 @@ spec:
       job: aggregate-sales
       dependsOn: [ingest-pos, ingest-ec] # fan-in
       triggerRule: all_success # all_success (既定) / all_done / one_failed
-  timeoutSeconds: 7200 # 既定: 86400
+      input: { mode: full } # このノードだけに渡す
+    - id: alert
+      job: notify-oncall
+      dependsOn: [aggregate]
+      triggerRule: one_failed # aggregate が失敗したときだけ動く
+  timeoutSeconds: 7200 # run 全体の上限。既定: 86400
+  concurrency: { policy: skip, max: 1 } # run 単位。既定: allow
+  manualRun:
+    overridable: [input, timeoutSeconds]
   schedules:
     - name: nightly
       cron: "0 2 * * ? *"
@@ -130,7 +142,20 @@ spec:
       destination: data-platform-alerts
 ```
 
-循環、存在しないジョブやノードへの参照はエラーになる。
+循環、存在しないジョブやノードへの参照はエラーになる。同じジョブを複数のノードで使ってよい。
+
+### パイプラインの実行
+
+- `dependsOn` のないノードから始まり、上流が終わるたびに `triggerRule` を満たした下流のノードが動く。各ノードはジョブ単体と同じように実行される (ジョブの `timeoutSeconds`、`retry`、`concurrency` が効く)。
+- `triggerRule`:
+  - `all_success` (既定): 上流がすべて成功したら動く。上流が 1 つでも失敗すると `UPSTREAM_FAILED` になり、その下流にも伝わる。
+  - `all_done`: 上流がすべて終わったら、結果によらず動く。後始末に使う。
+  - `one_failed`: 上流のどれかが失敗したらすぐ動く。失敗がないまま上流が終わると `SKIPPED`。
+  - 失敗とみなすのは `FAILED` / `TIMED_OUT` / `ABORTED` / `UPSTREAM_FAILED`。ジョブの `concurrency` で飛ばされたノード (`SKIPPED`) は成功でも失敗でもなく、`all_success` の下流も `SKIPPED` になる。
+- run の結果: 失敗したノードが 1 つでもあれば `FAILED`、なければ `SUCCEEDED`。`one_failed` のノードで後始末をしても `FAILED` のまま。
+- ノードの `input` は、ジョブの `input` → ノードの `input` → run の入力 (スケジュールの `input`、手動実行の上書き) の順に重ねる。run の入力は全ノードに渡る。日付が必要なら、ジョブ側で `context.scheduledAt` (run の予定時刻) から求める。
+- `timeoutSeconds` を過ぎた run は `TIMED_OUT` になり、実行中のノードは止められる。判定は reconciler が 10 分ごとに行うので、最大 10 分ほど遅れる。
+- 停止すると、実行中のノードは止まり (`ABORTED`)、まだ動いていないノードは動かない。
 
 ## NotificationDestination
 

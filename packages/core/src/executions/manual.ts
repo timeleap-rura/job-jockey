@@ -20,7 +20,7 @@ export type ExecutionServiceDeps = {
 
 // Who asked: a signed-in user or an M2M client.
 export type Actor = { type: "user" | "client"; id: string; name: string };
-const actorLabel = (actor: Actor) => `${actor.type}:${actor.name}`;
+export const actorLabel = (actor: Actor) => `${actor.type}:${actor.name}`;
 
 export type ManualRunRequest = {
   jobName: string;
@@ -41,6 +41,7 @@ export async function startManualRun(
     idempotencyKey,
     canonicalJson({ job: request.jobName, override: request.override }),
     () => startRun(deps, request),
+    (id) => getExecution(deps.db, id),
   );
 }
 
@@ -55,14 +56,7 @@ async function startRun(
     .where(and(eq(jobs.name, jobName), isNull(jobs.deletedAt)));
   if (!job) throw new ExecutionServiceError("not_found", `job "${jobName}" does not exist`);
 
-  const overridable = (job.manualRun as { overridable: string[] }).overridable;
-  const notAllowed = Object.keys(override).filter((k) => !overridable.includes(k));
-  if (notAllowed.length > 0) {
-    throw new ExecutionServiceError(
-      "invalid",
-      `job "${jobName}" does not allow overriding ${notAllowed.join(", ")} (manualRun.overridable: [${overridable.join(", ")}])`,
-    );
-  }
+  checkOverride(`job "${jobName}"`, job.manualRun, override);
 
   const triggeredBy = actorLabel(actor);
   const [row] = await db
@@ -112,27 +106,58 @@ async function startRun(
   return (await getExecution(db, execution.id)) as ExecutionView;
 }
 
+// Only the fields listed in manualRun.overridable may be overridden.
+export function checkOverride(what: string, manualRun: unknown, override: RunOverride) {
+  const { overridable } = manualRun as { overridable: string[] };
+  const notAllowed = Object.keys(override).filter((k) => !overridable.includes(k));
+  if (notAllowed.length > 0) {
+    throw new ExecutionServiceError(
+      "invalid",
+      `${what} does not allow overriding ${notAllowed.join(", ")} (manualRun.overridable: [${overridable.join(", ")}])`,
+    );
+  }
+}
+
 export async function stopExecution(
   deps: ExecutionServiceDeps,
   executionId: string,
   actor: Actor,
 ): Promise<ExecutionView> {
-  const { db, engine } = deps;
+  const { db } = deps;
   const current = await getExecution(db, executionId);
   if (!current)
     throw new ExecutionServiceError("not_found", `execution ${executionId} does not exist`);
   if (!isActive(current.status)) {
     throw new ExecutionServiceError("conflict", `execution is already ${current.status}`);
   }
-  const cause = `stopped by ${actorLabel(actor)}`;
-  const now = new Date();
+  await stopWorkflow(deps, executionId, `stopped by ${actorLabel(actor)}`);
+  await db.insert(auditLogs).values({
+    actor: actorLabel(actor),
+    actorType: actor.type,
+    action: "execution.stop",
+    resourceType: "execution",
+    resourceId: executionId,
+    detail: { job: current.job },
+  });
+  return (await getExecution(db, executionId)) as ExecutionView;
+}
+
+// Stops the execution's workflow and records it as ABORTED with `cause`, without waiting for the
+// status change event. Also used when a pipeline run is stopped or times out.
+export async function stopWorkflow(
+  deps: { db: Db; engine: WorkflowEngine },
+  executionId: string,
+  cause: string,
+  now: Date = new Date(),
+): Promise<void> {
+  const { db, engine } = deps;
   const [row] = await db.select().from(executions).where(eq(executions.id, executionId));
-  const executionArn = row?.sfnExecutionArn ?? engine.executionArnFor(executionId);
+  if (!row) return;
+  const executionArn = row.sfnExecutionArn ?? engine.executionArnFor(executionId);
   const stopped = { error: "Execution.Stopped", cause };
   const workflow = await engine.describe(executionArn);
   if (workflow) {
     if (workflow.status === "RUNNING") await engine.stop(executionArn, cause);
-    // Record the result now rather than waiting for the status change event.
     const after = await engine.describe(executionArn);
     if (after) await recordWorkflowOutcome(db, after, now);
     // Say who stopped it, also when the event got there first (MiniStack's carries no cause).
@@ -155,26 +180,19 @@ export async function stopExecution(
         and(eq(executions.id, executionId), inArray(executions.status, ["PENDING", "RUNNING"])),
       );
   }
-  await db.insert(auditLogs).values({
-    actor: actorLabel(actor),
-    actorType: actor.type,
-    action: "execution.stop",
-    resourceType: "execution",
-    resourceId: executionId,
-    detail: { job: current.job },
-  });
-  return (await getExecution(db, executionId)) as ExecutionView;
 }
 
 // Idempotency-Key: the same key from the same principal returns the first response instead of
-// running again. Reusing a key for a different request is an error.
-async function withIdempotency(
+// running again. Reusing a key for a different request is an error. `run` returns what it created;
+// `find` looks it up again by id for repeated requests.
+export async function withIdempotency<T extends { id: string }>(
   db: Db,
   actor: Actor,
   key: string,
   request: string,
-  run: () => Promise<ExecutionView>,
-): Promise<ExecutionView> {
+  run: () => Promise<T>,
+  find: (id: string) => Promise<T | null>,
+): Promise<T> {
   const principal = actorLabel(actor);
   const requestHash = createHash("sha256").update(request).digest("hex");
   const claimed = await db
@@ -193,24 +211,24 @@ async function withIdempotency(
         "Idempotency-Key was already used for a different request",
       );
     }
-    const response = existing?.response as { executionId?: string } | undefined;
-    const execution = response?.executionId && (await getExecution(db, response.executionId));
-    if (!execution) {
+    const response = existing?.response as { id?: string } | undefined;
+    const found = response?.id && (await find(response.id));
+    if (!found) {
       throw new ExecutionServiceError(
         "conflict",
         "a request with this Idempotency-Key is in progress",
       );
     }
-    return execution;
+    return found;
   }
   const where = and(eq(idempotencyKeys.principal, principal), eq(idempotencyKeys.key, key));
   try {
-    const execution = await run();
+    const created = await run();
     await db
       .update(idempotencyKeys)
-      .set({ response: { executionId: execution.id } })
+      .set({ response: { id: created.id } })
       .where(where);
-    return execution;
+    return created;
   } catch (e) {
     // Nothing ran (or it failed to start), so the client may retry with the same key.
     await db.delete(idempotencyKeys).where(where);

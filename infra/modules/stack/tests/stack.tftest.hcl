@@ -125,6 +125,12 @@ override_data {
   values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
 }
 
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.runner.module.pipeline_starter.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
 variables {
   env                   = "test"
   vpc_cidr_block        = "10.40.0.0/16"
@@ -192,8 +198,14 @@ run "schedules_and_the_api_reach_the_job_runner" {
   }
 
   assert {
-    condition     = contains(module.config_sync.reconciler_policy_jsons, module.runner.describe_policy_json)
-    error_message = "The reconciler must be allowed to describe job-runner executions."
+    condition     = contains(module.config_sync.reconciler_policy_jsons, module.runner.execute_policy_json)
+    error_message = "The reconciler must be allowed to start, stop and describe job-runner executions."
+  }
+
+  assert {
+    # Both derive the name; the scheduler module's must be the function the runner module creates.
+    condition     = endswith(module.scheduler.environment.PIPELINE_STARTER_ARN, ":function:${module.runner.pipeline_starter_name}")
+    error_message = "Pipeline schedules must invoke the pipeline-starter the runner module creates."
   }
 }
 

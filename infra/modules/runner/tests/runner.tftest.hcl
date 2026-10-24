@@ -37,11 +37,18 @@ override_data {
   values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
 }
 
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.pipeline_starter.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
 variables {
-  name                    = "job-scheduler-test"
-  runner_steps_source_dir = "dist/runner-steps"
-  orchestrator_source_dir = "dist/orchestrator"
-  environment             = { DATABASE_URL = "postgres://x" }
+  name                        = "job-scheduler-test"
+  runner_steps_source_dir     = "dist/runner-steps"
+  orchestrator_source_dir     = "dist/orchestrator"
+  pipeline_starter_source_dir = "dist/pipeline-starter"
+  environment                 = { DATABASE_URL = "postgres://x" }
 }
 
 run "state_machine_only_runs_managed_jobs" {
@@ -139,13 +146,42 @@ run "api_policies_are_limited_to_this_state_machine" {
     error_message = "The API may only start, stop and describe job runner executions."
   }
 
-  assert {
-    condition     = jsondecode(output.describe_policy_json).Statement[0].Action == "states:DescribeExecution"
-    error_message = "The reconciler may only describe executions."
-  }
 
   assert {
     condition     = output.environment == { JOB_RUNNER_ARN = aws_sfn_state_machine.job_runner.arn }
     error_message = "The environment must point executionServiceFromEnv at the job runner."
+  }
+}
+
+run "pipeline_lambdas_can_only_start_job_runner_executions" {
+  command = apply
+
+  assert {
+    condition = [for s in jsondecode(output.start_nodes_policy_json).Statement : [s.Action, s.Resource]] == [
+      ["states:StartExecution", aws_sfn_state_machine.job_runner.arn],
+      ["states:DescribeExecution", "arn:aws:states:ap-northeast-1:123456789012:execution:job-scheduler-test-job-runner:*"],
+    ]
+    error_message = "Pipeline nodes may only be started as job-runner executions."
+  }
+
+  assert {
+    condition = alltrue([
+      for jsons in [output.orchestrator_policy_jsons, output.pipeline_starter_policy_jsons] :
+      contains(jsons, output.start_nodes_policy_json)
+    ])
+    error_message = "The orchestrator and the pipeline-starter must be allowed to start pipeline nodes."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in [module.orchestrator.environment, module.pipeline_starter.environment] :
+      env.JOB_RUNNER_ARN == aws_sfn_state_machine.job_runner.arn && env.DATABASE_URL == "postgres://x"
+    ])
+    error_message = "The orchestrator and the pipeline-starter must start nodes on this job runner."
+  }
+
+  assert {
+    condition     = module.pipeline_starter.function_name == "job-scheduler-test-pipeline-starter"
+    error_message = "The pipeline-starter must have the name the scheduler module targets."
   }
 }

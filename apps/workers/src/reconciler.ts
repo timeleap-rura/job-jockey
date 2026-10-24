@@ -1,6 +1,7 @@
 // Runs periodically and repairs what events and API calls may have missed (docs/design.md §2):
 // makes EventBridge Scheduler match the database again (syncs that failed during config apply,
-// schedules changed by hand), and finishes executions whose final status was never recorded.
+// schedules changed by hand), finishes executions whose final status was never recorded, and
+// advances pipeline runs (timeouts, missed events, nodes that did not start).
 import { configServiceFromEnv, executionServiceFromEnv } from "@job-scheduler/core/aws";
 import {
   type ConfigServiceDeps,
@@ -12,9 +13,17 @@ import {
   type ReconcileExecutionsResult,
   reconcileExecutions,
 } from "@job-scheduler/core/executions";
+import {
+  type ReconcilePipelineRunsResult,
+  reconcilePipelineRuns,
+} from "@job-scheduler/core/pipelines";
 
 export type ReconcilerDeps = { config: ConfigServiceDeps; executions: ExecutionServiceDeps };
-export type ReconcilerResult = { schedules: SyncResult; executions: ReconcileExecutionsResult };
+export type ReconcilerResult = {
+  schedules: SyncResult;
+  executions: ReconcileExecutionsResult;
+  pipelineRuns: ReconcilePipelineRunsResult;
+};
 
 export function createHandler(getDeps: () => ReconcilerDeps) {
   return async (): Promise<ReconcilerResult> => {
@@ -23,6 +32,9 @@ export function createHandler(getDeps: () => ReconcilerDeps) {
     console.log(JSON.stringify({ message: "reconciled schedules", ...schedules }));
     const executions = await reconcileExecutions(deps.executions);
     console.log(JSON.stringify({ message: "reconciled executions", ...executions }));
+    // After the executions, so that runs see the node executions finished above.
+    const pipelineRuns = await reconcilePipelineRuns(deps.executions);
+    console.log(JSON.stringify({ message: "reconciled pipeline runs", ...pipelineRuns }));
     // Failing the invocation makes the Lambda error metric (and its alarm) reflect it.
     const problems = [
       ...(schedules.failed.length > 0
@@ -35,9 +47,14 @@ export function createHandler(getDeps: () => ReconcilerDeps) {
             `failed to check ${executions.failed.length} execution(s): ${JSON.stringify(executions.failed)}`,
           ]
         : []),
+      ...(pipelineRuns.failed.length > 0
+        ? [
+            `failed to check ${pipelineRuns.failed.length} pipeline run(s): ${JSON.stringify(pipelineRuns.failed)}`,
+          ]
+        : []),
     ];
     if (problems.length > 0) throw new Error(problems.join("; "));
-    return { schedules, executions };
+    return { schedules, executions, pipelineRuns };
   };
 }
 
