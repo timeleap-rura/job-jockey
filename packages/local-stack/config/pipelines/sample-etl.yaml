@@ -1,0 +1,19 @@
+apiVersion: job-scheduler/v1
+kind: Pipeline
+metadata:
+  name: sample-etl
+  ownerTeam: platform
+spec:
+  nodes:
+    - id: extract
+      job: extract
+    - id: load
+      job: load
+      dependsOn: [extract]
+  schedules:
+    - name: nightly
+      cron: "0 2 * * ? *"
+      timezone: Asia/Tokyo
+  notifications:
+    - on: [failure, timeout]
+      destination: local-alerts

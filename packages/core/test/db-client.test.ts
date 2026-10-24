@@ -101,6 +101,18 @@ describe("createDb", () => {
     expect(rdsData).not.toHaveBeenCalled();
   });
 
+  it("survives idle connections being closed by the server", () => {
+    const db = createDb({ driver: "postgres", url: "postgres://localhost:1/db" });
+    const pool = (db as unknown as { $client: import("pg").Pool }).$client;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    // Without a listener, EventEmitter throws on "error".
+    pool.emit("error", new Error("terminating connection due to administrator command"));
+    expect(log).toHaveBeenCalledWith(
+      "idle database connection failed: terminating connection due to administrator command",
+    );
+    log.mockRestore();
+  });
+
   it("waits with real timers by default", async () => {
     vi.useFakeTimers();
     try {

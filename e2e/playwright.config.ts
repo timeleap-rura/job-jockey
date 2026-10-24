@@ -18,7 +18,8 @@ export default defineConfig({
           cwd: "..",
           url: `${CONSOLE_URL}/api/v1/health`,
           reuseExistingServer: true,
-          timeout: 180_000,
+          // Starts Docker containers and applies infra/envs/local to MiniStack first.
+          timeout: 300_000,
           stdout: "pipe",
         }
       : {

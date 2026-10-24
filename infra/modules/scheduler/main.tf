@@ -1,0 +1,121 @@
+# EventBridge Scheduler for the jobs and pipelines in config/ (docs/design.md §2): the schedule
+# group, the role schedules run as, their dead-letter queue, and the IAM policies for syncing them.
+# Also applied to MiniStack for local development (infra/envs/local).
+terraform {
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~> 6.0" }
+  }
+}
+
+variable "name" {
+  type = string
+}
+
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
+locals {
+  account_id = data.aws_caller_identity.current.account_id
+  region     = data.aws_region.current.region
+  # Created by later milestones; the names are fixed so schedules can point at them already.
+  job_runner_arn       = "arn:aws:states:${local.region}:${local.account_id}:stateMachine:${var.name}-job-runner"
+  pipeline_starter_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:${var.name}-pipeline-starter"
+}
+
+# Dedicated to schedules managed from config/: the sync deletes anything else in this group.
+resource "aws_scheduler_schedule_group" "this" {
+  name = var.name
+}
+
+resource "aws_sqs_queue" "dead_letter" {
+  name                      = "${var.name}-scheduler-dlq"
+  message_retention_seconds = 1209600
+  sqs_managed_sse_enabled   = true
+}
+
+resource "aws_iam_role" "scheduler" {
+  name = "${var.name}-scheduler"
+  path = "/job-scheduler/system/"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "scheduler.amazonaws.com" }
+      Condition = { StringEquals = { "aws:SourceAccount" = local.account_id } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "scheduler" {
+  name = "start-targets"
+  role = aws_iam_role.scheduler.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = "states:StartExecution", Resource = local.job_runner_arn },
+      { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = local.pipeline_starter_arn },
+      { Effect = "Allow", Action = "sqs:SendMessage", Resource = aws_sqs_queue.dead_letter.arn },
+    ]
+  })
+}
+
+# Environment variables read by configServiceFromEnv (packages/core/src/adapters/aws/runtime.ts).
+output "environment" {
+  value = {
+    AWS_ACCOUNT_ID       = local.account_id
+    SCHEDULE_GROUP       = aws_scheduler_schedule_group.this.name
+    JOB_RUNNER_ARN       = local.job_runner_arn
+    PIPELINE_STARTER_ARN = local.pipeline_starter_arn
+    SCHEDULER_ROLE_ARN   = aws_iam_role.scheduler.arn
+    SCHEDULER_DLQ_ARN    = aws_sqs_queue.dead_letter.arn
+  }
+}
+
+# Writing schedules, limited to this system's group.
+output "sync_policy_json" {
+  value = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["scheduler:CreateSchedule", "scheduler:UpdateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule"]
+        Resource = "arn:aws:scheduler:${local.region}:${local.account_id}:schedule/${aws_scheduler_schedule_group.this.name}/*"
+      },
+      # ListSchedules does not support resource-level permissions.
+      { Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*" },
+      {
+        Effect    = "Allow"
+        Action    = "iam:PassRole"
+        Resource  = aws_iam_role.scheduler.arn
+        Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } }
+      },
+    ]
+  })
+}
+
+# Looking up job targets and notification secrets (the checks of config plan / apply).
+output "inspect_policy_json" {
+  value = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "lambda:GetFunction"
+        Resource = "arn:aws:lambda:${local.region}:${local.account_id}:function:*"
+      },
+      # DescribeTaskDefinition does not support resource-level permissions.
+      { Effect = "Allow", Action = "ecs:DescribeTaskDefinition", Resource = "*" },
+      {
+        Effect   = "Allow"
+        Action   = "ecs:DescribeClusters"
+        Resource = "arn:aws:ecs:${local.region}:${local.account_id}:cluster/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "secretsmanager:DescribeSecret"
+        Resource = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:job-scheduler/*"
+      },
+    ]
+  })
+}

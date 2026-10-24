@@ -207,6 +207,15 @@ importers:
         specifier: ^8.10.164
         version: 8.10.164
 
+  apps/jobctl:
+    dependencies:
+      '@aws-sdk/client-lambda':
+        specifier: ^3.1156.0
+        version: 3.1156.0
+      '@job-scheduler/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+
   apps/web:
     dependencies:
       '@job-scheduler/api':
@@ -257,7 +266,10 @@ importers:
         version: link:../../packages/core
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@types/pg@8.23.1)(pg@8.23.1)
+        version: 0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@electric-sql/pglite@0.5.11)(@types/pg@8.23.1)(pg@8.23.1)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/aws-lambda':
         specifier: ^8.10.164
@@ -265,6 +277,18 @@ importers:
 
   e2e:
     devDependencies:
+      '@aws-sdk/client-ecs':
+        specifier: ^3.1156.0
+        version: 3.1156.0
+      '@aws-sdk/client-lambda':
+        specifier: ^3.1156.0
+        version: 3.1156.0
+      '@aws-sdk/client-scheduler':
+        specifier: ^3.1156.0
+        version: 3.1156.0
+      '@aws-sdk/client-secrets-manager':
+        specifier: ^3.1156.0
+        version: 3.1156.0
       '@hono/node-server':
         specifier: ^2.1.5
         version: 2.1.5(hono@4.13.13)
@@ -288,23 +312,50 @@ importers:
         version: 8.23.1
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@types/pg@8.23.1)(pg@8.23.1)
+        version: 0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@electric-sql/pglite@0.5.11)(@types/pg@8.23.1)(pg@8.23.1)
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      testcontainers:
+        specifier: ^12.2.1
+        version: 12.2.1
 
   packages/core:
     dependencies:
+      '@aws-sdk/client-ecs':
+        specifier: ^3.1156.0
+        version: 3.1156.0
+      '@aws-sdk/client-lambda':
+        specifier: ^3.1156.0
+        version: 3.1156.0
       '@aws-sdk/client-rds-data':
         specifier: ^3.1155.0
         version: 3.1155.0
+      '@aws-sdk/client-scheduler':
+        specifier: ^3.1156.0
+        version: 3.1156.0
+      '@aws-sdk/client-secrets-manager':
+        specifier: ^3.1156.0
+        version: 3.1156.0
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@types/pg@8.23.1)(pg@8.23.1)
+        version: 0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@electric-sql/pglite@0.5.11)(@types/pg@8.23.1)(pg@8.23.1)
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.5.11
+        version: 0.5.11
       '@smithy/types':
         specifier: ^4.19.0
         version: 4.19.0
@@ -326,6 +377,9 @@ importers:
       '@job-scheduler/core':
         specifier: workspace:*
         version: link:../core
+      '@job-scheduler/jobctl':
+        specifier: workspace:*
+        version: link:../../apps/jobctl
       aws-jwt-verify:
         specifier: ^5.2.1
         version: 5.2.1
@@ -343,8 +397,24 @@ packages:
     peerDependencies:
       zod: ^4.0.0
 
+  '@aws-sdk/client-ecs@3.1156.0':
+    resolution: {integrity: sha512-Y6nC8/+MUodxR3ssoWh8eF2IBVmba6CW7E4/YEtmTeYOlK43xzkcP8Aix+aErCsrm1v4BnH/yFCfx/xg2I1rgQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-lambda@3.1156.0':
+    resolution: {integrity: sha512-HMwqZ9ImXWSm7wRKytFaanXYbRm1wK4wPXz59mNgLZxNr461MLj3xfNGzJGnb6a3gZ0yYTkPwUDk0LGCwtb3bQ==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/client-rds-data@3.1155.0':
     resolution: {integrity: sha512-lvMsKgSSYaj6h2g3KJ5RlgNykxMzjTXsJGiFPnbl78xy6hE55VZmvY0RCk291ZU4GVQiiUk08+EMTPWm2UPXtA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-scheduler@3.1156.0':
+    resolution: {integrity: sha512-ODbqitEsbf8gVWWdwu1UuiVDlQEAZLb1/NrdeaM1Qxmi1fQRzxD/B4f8gkcdKVW2dLDrNY0rmwFkOdAea+KUaw==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-secrets-manager@3.1156.0':
+    resolution: {integrity: sha512-poP++IuNmZZ6e79fesFn9qTy/IScNiH9I9bCWyevlOFQMI+ZfZQ0Sfz3dsc+c0uMtYVpofRIAd1WO7lCAKhxxg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/core@3.978.5':
@@ -510,6 +580,9 @@ packages:
 
   '@drizzle-team/brocli@0.10.2':
     resolution: {integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==}
+
+  '@electric-sql/pglite@0.5.11':
+    resolution: {integrity: sha512-SWuqsTjA4DDWqgZ05PC1RJaq8e00p5KACxbqaikDFQ8dIGA0SLRzuPniky7IW+q/c5RDNMdEXwv7mFBWIx9Hxw==}
 
   '@esbuild-kit/core-utils@3.3.2':
     resolution: {integrity: sha512-sPRAnw9CdSsRmEtnsl2WXWdyquogVpB3yZ3dgwJfe8zrOzTsV7cJvmwrKVa+0ma5BoiGJ+BoqkMvawbayKUsqQ==}
@@ -1823,6 +1896,9 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.3:
+    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
+
   foreground-child@3.3.1:
     resolution: {integrity: sha512-gIXjKqtFuWEgzFRJA9WCQeSJLZDjgJUOMCMzxtvFq/37KojM1BFGufqsCy0r4qSQmYLsZYMeyRqzIWOMup03sw==}
     engines: {node: '>=14'}
@@ -2509,7 +2585,51 @@ snapshots:
       openapi3-ts: 4.6.2
       zod: 4.6.7
 
+  '@aws-sdk/client-ecs@3.1156.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.5
+      '@aws-sdk/credential-provider-node': 3.972.88
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.36.2
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.12.1
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-lambda@3.1156.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.5
+      '@aws-sdk/credential-provider-node': 3.972.88
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.36.2
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.12.1
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
   '@aws-sdk/client-rds-data@3.1155.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.5
+      '@aws-sdk/credential-provider-node': 3.972.88
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.36.2
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.12.1
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-scheduler@3.1156.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.5
+      '@aws-sdk/credential-provider-node': 3.972.88
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.36.2
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.12.1
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-secrets-manager@3.1156.0':
     dependencies:
       '@aws-sdk/core': 3.978.5
       '@aws-sdk/credential-provider-node': 3.972.88
@@ -2723,6 +2843,8 @@ snapshots:
     optional: true
 
   '@drizzle-team/brocli@0.10.2': {}
+
+  '@electric-sql/pglite@0.5.11': {}
 
   '@esbuild-kit/core-utils@3.3.2':
     dependencies:
@@ -3551,9 +3673,10 @@ snapshots:
       esbuild: 0.25.12
       tsx: 4.23.15
 
-  drizzle-orm@0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@types/pg@8.23.1)(pg@8.23.1):
+  drizzle-orm@0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@electric-sql/pglite@0.5.11)(@types/pg@8.23.1)(pg@8.23.1):
     optionalDependencies:
       '@aws-sdk/client-rds-data': 3.1155.0
+      '@electric-sql/pglite': 0.5.11
       '@types/pg': 8.23.1
       pg: 8.23.1
 
@@ -3677,6 +3800,8 @@ snapshots:
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
+
+  fflate@0.8.3: {}
 
   foreground-child@3.3.1:
     dependencies:

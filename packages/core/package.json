@@ -4,7 +4,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./db": "./src/db/index.ts"
+    "./db": "./src/db/index.ts",
+    "./config": "./src/config/index.ts",
+    "./ports": "./src/ports/index.ts",
+    "./aws": "./src/adapters/aws/index.ts",
+    "./testing": "./src/ports/memory.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
@@ -13,11 +17,18 @@
     "db:migrate": "node src/db/migrate-cli.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-ecs": "^3.1156.0",
+    "@aws-sdk/client-lambda": "^3.1156.0",
     "@aws-sdk/client-rds-data": "^3.1155.0",
+    "@aws-sdk/client-scheduler": "^3.1156.0",
+    "@aws-sdk/client-secrets-manager": "^3.1156.0",
     "drizzle-orm": "^0.45.4",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.5.11",
     "@smithy/types": "^4.19.0",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11"

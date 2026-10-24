@@ -140,6 +140,23 @@ module "migrate" {
   timeout      = 300
 }
 
+module "scheduler" {
+  source = "../scheduler"
+  name   = local.name
+}
+
+module "config_sync" {
+  source                  = "../config_sync"
+  name                    = local.name
+  env                     = var.env
+  config_apply_source_dir = "${local.repo_root}/apps/workers/dist/config-apply"
+  reconciler_source_dir   = "${local.repo_root}/apps/workers/dist/reconciler"
+  environment             = merge(local.db_environment, module.scheduler.environment)
+  data_api_policy_json    = module.database.data_api_policy_json
+  sync_policy_json        = module.scheduler.sync_policy_json
+  inspect_policy_json     = module.scheduler.inspect_policy_json
+}
+
 # Runtime config for the console. CI must exclude this key when syncing the build to the bucket.
 resource "aws_s3_object" "console_config" {
   bucket        = module.frontend.bucket_name
@@ -168,6 +185,14 @@ output "distribution_id" {
 
 output "migrate_function_name" {
   value = module.migrate.function_name
+}
+
+output "config_apply_function_name" {
+  value = module.config_sync.config_apply_function_name
+}
+
+output "config_plan_function_name" {
+  value = module.config_sync.config_plan_function_name
 }
 
 output "saml_sp_settings" {

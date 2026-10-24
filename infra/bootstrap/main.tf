@@ -98,10 +98,55 @@ resource "aws_iam_role_policy_attachment" "deploy" {
   policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
 }
 
+# Pull request workflows preview config changes with `jobctl diff`. Any pull request in the
+# repository can assume this role, so it may only invoke config-plan, which refuses to apply and
+# cannot write schedules (infra/modules/scheduling).
+data "aws_iam_policy_document" "config_plan_assume" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repository}:pull_request"]
+    }
+  }
+}
+
+resource "aws_iam_role" "config_plan" {
+  name               = "job-scheduler-config-plan"
+  assume_role_policy = data.aws_iam_policy_document.config_plan_assume.json
+}
+
+resource "aws_iam_role_policy" "config_plan" {
+  name = "invoke-config-plan"
+  role = aws_iam_role.config_plan.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = "arn:aws:lambda:ap-northeast-1:${var.aws_account_id}:function:job-scheduler-${var.env}-config-plan"
+    }]
+  })
+}
+
 output "tfstate_bucket" {
   value = aws_s3_bucket.tfstate.bucket
 }
 
 output "deploy_role_arn" {
   value = aws_iam_role.deploy.arn
+}
+
+output "config_plan_role_arn" {
+  value = aws_iam_role.config_plan.arn
 }

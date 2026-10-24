@@ -1,0 +1,9 @@
+# Sample config for local development, applied to MiniStack by `pnpm dev:apply` (and `pnpm dev`).
+# The real config is in /config.
+apiVersion: job-scheduler/v1
+kind: Environment
+metadata:
+  name: local
+spec:
+  variables:
+    AWS_ACCOUNT_ID: "000000000000"

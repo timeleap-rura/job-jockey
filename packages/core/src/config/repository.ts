@@ -1,0 +1,306 @@
+// Reads the applied config from the database and writes plans to it.
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import type { Db } from "../db/client.ts";
+import {
+  auditLogs,
+  configRevisions,
+  jobs,
+  notificationDestinations,
+  pipelines,
+  schedules,
+} from "../db/schema.ts";
+import type { DesiredJob, DesiredPipeline, DesiredSchedule, DesiredState } from "./model.ts";
+import type { CurrentSchedule, CurrentState, Plan } from "./plan.ts";
+import { schedulerNameFor } from "./scheduler-name.ts";
+
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type Queryable = Db | Tx;
+
+// Serializes concurrent applies (e.g. two merges deploying at once).
+const APPLY_LOCK_KEY = 7_315_204_811;
+
+export async function lockForApply(tx: Tx) {
+  await tx.execute(sql`select pg_advisory_xact_lock(${APPLY_LOCK_KEY})`);
+}
+
+export async function loadCurrentState(db: Queryable): Promise<CurrentState> {
+  const [jobRows, pipelineRows, destinationRows, scheduleRows] = await Promise.all([
+    db.select().from(jobs).where(isNull(jobs.deletedAt)),
+    db.select().from(pipelines).where(isNull(pipelines.deletedAt)),
+    db.select().from(notificationDestinations),
+    db.select().from(schedules).where(isNull(schedules.deletedAt)),
+  ]);
+  const schedulesOf = (targetType: "job" | "pipeline", targetId: string): CurrentSchedule[] =>
+    scheduleRows
+      .filter((s) => s.targetType === targetType && s.targetId === targetId)
+      .map((s) => ({
+        id: s.id,
+        schedulerName: s.schedulerName,
+        name: s.name,
+        expression: s.expression,
+        timezone: s.timezone,
+        enabled: s.enabled,
+        input: s.input as Record<string, unknown>,
+        startAt: s.startAt?.toISOString() ?? null,
+        endAt: s.endAt?.toISOString() ?? null,
+      }));
+  return {
+    jobs: jobRows.map((j) => ({
+      id: j.id,
+      name: j.name,
+      description: j.description,
+      ownerTeam: j.ownerTeam,
+      runner: j.runner,
+      target: j.target,
+      defaultInput: j.defaultInput,
+      timeoutSec: j.timeoutSec,
+      retry: j.retry,
+      concurrency: j.concurrency,
+      notifications: j.notifications,
+      logConfig: j.logConfig,
+      manualRun: j.manualRun,
+      schedules: schedulesOf("job", j.id),
+    })) as CurrentState["jobs"],
+    pipelines: pipelineRows.map((p) => ({
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      ownerTeam: p.ownerTeam,
+      nodes: p.nodes,
+      timeoutSec: p.timeoutSec,
+      concurrency: p.concurrency,
+      notifications: p.notifications,
+      manualRun: p.manualRun,
+      schedules: schedulesOf("pipeline", p.id),
+    })) as CurrentState["pipelines"],
+    destinations: destinationRows.map((d) => ({
+      id: d.id,
+      name: d.name,
+      type: "slack_webhook",
+      secretName: d.secretName,
+      channelLabel: d.channelLabel,
+    })),
+  };
+}
+
+export type RevisionInfo = { gitSha: string; actor: string };
+
+// Applies a non-empty plan inside the caller's transaction and returns the new revision id.
+export async function writePlan(
+  tx: Tx,
+  current: CurrentState,
+  desired: DesiredState,
+  plan: Plan,
+  info: RevisionInfo,
+): Promise<string> {
+  const now = new Date();
+  const [revision] = await tx
+    .insert(configRevisions)
+    .values({ gitSha: info.gitSha, appliedBy: info.actor, diff: plan })
+    .returning({ id: configRevisions.id });
+  const revisionId = (revision as { id: string }).id;
+
+  const actions = (kind: string) => {
+    const byAction = {
+      create: new Set<string>(),
+      update: new Set<string>(),
+      delete: new Set<string>(),
+    };
+    for (const c of plan.changes) if (c.kind === kind) byAction[c.action].add(c.name);
+    return byAction;
+  };
+
+  // Destinations are not referenced by foreign keys, so they are deleted outright.
+  const destinationActions = actions("destination");
+  for (const d of desired.destinations) {
+    const values = {
+      name: d.name,
+      type: d.type,
+      secretName: d.secretName,
+      channelLabel: d.channelLabel,
+    };
+    if (destinationActions.create.has(d.name))
+      await tx.insert(notificationDestinations).values(values);
+    if (destinationActions.update.has(d.name)) {
+      await tx
+        .update(notificationDestinations)
+        .set({ ...values, updatedAt: now })
+        .where(eq(notificationDestinations.name, d.name));
+    }
+  }
+  if (destinationActions.delete.size > 0) {
+    await tx
+      .delete(notificationDestinations)
+      .where(inArray(notificationDestinations.name, [...destinationActions.delete]));
+  }
+
+  const jobIds = await writeTargets(
+    tx,
+    "job",
+    current.jobs,
+    desired.jobs,
+    actions("job"),
+    revisionId,
+    now,
+  );
+  const pipelineIds = await writeTargets(
+    tx,
+    "pipeline",
+    current.pipelines,
+    desired.pipelines,
+    actions("pipeline"),
+    revisionId,
+    now,
+  );
+
+  const scheduleActions = actions("schedule");
+  const currentSchedules = new Map<string, CurrentSchedule>();
+  for (const [type, targets] of [
+    ["job", current.jobs],
+    ["pipeline", current.pipelines],
+  ] as const) {
+    for (const t of targets)
+      for (const s of t.schedules) currentSchedules.set(`${type}/${t.name}/${s.name}`, s);
+  }
+  for (const [type, targets, ids] of [
+    ["job", desired.jobs, jobIds],
+    ["pipeline", desired.pipelines, pipelineIds],
+  ] as const) {
+    for (const t of targets) {
+      for (const s of t.schedules) {
+        const key = `${type}/${t.name}/${s.name}`;
+        const values = scheduleValues(s);
+        if (scheduleActions.create.has(key)) {
+          await tx.insert(schedules).values({
+            ...values,
+            targetType: type,
+            targetId: ids.get(t.name) as string,
+            name: s.name,
+            schedulerName: schedulerNameFor(type, t.name, s.name),
+          });
+        }
+        if (scheduleActions.update.has(key)) {
+          const id = (currentSchedules.get(key) as CurrentSchedule).id;
+          await tx
+            .update(schedules)
+            .set({ ...values, updatedAt: now })
+            .where(eq(schedules.id, id));
+        }
+      }
+    }
+  }
+  const deletedScheduleIds = [...scheduleActions.delete].map(
+    (key) => (currentSchedules.get(key) as CurrentSchedule).id,
+  );
+  if (deletedScheduleIds.length > 0) {
+    await tx
+      .update(schedules)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(and(inArray(schedules.id, deletedScheduleIds), isNull(schedules.deletedAt)));
+  }
+
+  const count = (action: string) => plan.changes.filter((c) => c.action === action).length;
+  await tx.insert(auditLogs).values({
+    actor: info.actor,
+    actorType: "ci",
+    action: "config.apply",
+    resourceType: "config_revision",
+    resourceId: revisionId,
+    detail: {
+      gitSha: info.gitSha,
+      create: count("create"),
+      update: count("update"),
+      delete: count("delete"),
+    },
+  });
+  return revisionId;
+}
+
+// Writes jobs or pipelines and returns the ids of the desired ones by name.
+async function writeTargets(
+  tx: Tx,
+  type: "job" | "pipeline",
+  current: { id: string; name: string }[],
+  desired: (DesiredJob | DesiredPipeline)[],
+  byAction: Record<"create" | "update" | "delete", Set<string>>,
+  configRevisionId: string,
+  now: Date,
+): Promise<Map<string, string>> {
+  const table = type === "job" ? jobs : pipelines;
+  const ids = new Map(current.map((c) => [c.name, c.id]));
+  for (const d of desired) {
+    const { schedules: _schedules, ...values } = d;
+    if (byAction.create.has(d.name)) {
+      const [row] = await tx
+        .insert(table)
+        .values({ ...values, configRevisionId } as never)
+        .returning({ id: table.id });
+      ids.set(d.name, (row as { id: string }).id);
+    }
+    if (byAction.update.has(d.name)) {
+      await tx
+        .update(table)
+        .set({ ...values, configRevisionId, updatedAt: now } as never)
+        .where(eq(table.id, ids.get(d.name) as string));
+    }
+  }
+  const deletedIds = current.filter((c) => byAction.delete.has(c.name)).map((c) => c.id);
+  if (deletedIds.length > 0) {
+    await tx
+      .update(table)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(inArray(table.id, deletedIds));
+  }
+  return ids;
+}
+
+const scheduleValues = (s: DesiredSchedule) => ({
+  expression: s.expression,
+  timezone: s.timezone,
+  enabled: s.enabled,
+  input: s.input,
+  startAt: s.startAt ? new Date(s.startAt) : null,
+  endAt: s.endAt ? new Date(s.endAt) : null,
+});
+
+export type ActiveSchedule = {
+  id: string;
+  schedulerName: string;
+  targetType: "job" | "pipeline";
+  targetId: string;
+  expression: string;
+  timezone: string;
+  enabled: boolean;
+  startAt: Date | null;
+  endAt: Date | null;
+};
+
+// Schedules of jobs and pipelines that are not deleted: what EventBridge Scheduler should contain.
+export async function loadActiveSchedules(db: Queryable): Promise<ActiveSchedule[]> {
+  return db
+    .select({
+      id: schedules.id,
+      schedulerName: schedules.schedulerName,
+      targetType: schedules.targetType,
+      targetId: schedules.targetId,
+      expression: schedules.expression,
+      timezone: schedules.timezone,
+      enabled: schedules.enabled,
+      startAt: schedules.startAt,
+      endAt: schedules.endAt,
+    })
+    .from(schedules)
+    .leftJoin(jobs, and(eq(schedules.targetType, "job"), eq(jobs.id, schedules.targetId)))
+    .leftJoin(
+      pipelines,
+      and(eq(schedules.targetType, "pipeline"), eq(pipelines.id, schedules.targetId)),
+    )
+    .where(
+      and(
+        isNull(schedules.deletedAt),
+        sql`coalesce(${jobs.id}, ${pipelines.id}) is not null`,
+        isNull(jobs.deletedAt),
+        isNull(pipelines.deletedAt),
+      ),
+    );
+}

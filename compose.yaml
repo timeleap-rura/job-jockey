@@ -17,5 +17,23 @@ services:
       timeout: 3s
       retries: 30
 
+  # AWS emulator (docs/design.md §2.9). infra/envs/local is applied to it by `pnpm dev`. It keeps
+  # no state across restarts; Terraform recreates what is missing on the next `pnpm dev`.
+  ministack:
+    image: ministackorg/ministack:1.5.32
+    ports:
+      - "45660:4566"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request as r; r.urlopen('http://localhost:4566/_ministack/health')",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
 volumes:
   postgres:

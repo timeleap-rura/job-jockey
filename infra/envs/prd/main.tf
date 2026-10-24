@@ -130,6 +130,10 @@ output "migrate_function_name" {
   value = module.stack.migrate_function_name
 }
 
+output "config_apply_function_name" {
+  value = module.stack.config_apply_function_name
+}
+
 output "saml_sp_settings" {
   value = module.stack.saml_sp_settings
 }

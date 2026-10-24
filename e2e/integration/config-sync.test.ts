@@ -1,0 +1,328 @@
+// Config apply end to end, as in an AWS environment: the config-apply / config-plan / reconciler
+// bundles run against PostgreSQL (migrated by the migrate bundle's migrations) and MiniStack with
+// infra/envs/local applied by Terraform. Also runs the jobctl CLI against the same stack.
+import { execFile } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import {
+  DeleteScheduleCommand,
+  GetScheduleCommand,
+  SchedulerClient,
+  UpdateScheduleCommand,
+} from "@aws-sdk/client-scheduler";
+import { AwsScheduleRegistry } from "@job-scheduler/core/aws";
+import type { ConfigResult } from "@job-scheduler/core/config";
+import { runMigrations } from "@job-scheduler/core/db";
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import pg from "pg";
+import type { StartedTestContainer } from "testcontainers";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { applyLocalInfra, awsEnv, clientConfig, startMiniStack } from "../support/ministack.ts";
+import { bundles, localConfigDir, repoRoot } from "../support/paths.ts";
+
+const execFileAsync = promisify(execFile);
+
+type Handler = (event: unknown) => Promise<ConfigResult>;
+
+let postgres: StartedPostgreSqlContainer;
+let ministack: StartedTestContainer;
+let endpoint: string;
+let pool: pg.Pool;
+let env: Record<string, string>;
+let files: Record<string, string>;
+
+const readFiles = async (dir: string) => {
+  const out: Record<string, string> = {};
+  for (const e of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (e.isFile() && e.name.endsWith(".yaml")) {
+      const path = join(e.parentPath, e.name);
+      out[relative(dir, path)] = await readFile(path, "utf8");
+    }
+  }
+  return out;
+};
+
+beforeAll(async () => {
+  [postgres, { container: ministack, endpoint }] = await Promise.all([
+    new PostgreSqlContainer("postgres:16-alpine").start(),
+    startMiniStack(),
+  ]);
+  await runMigrations(
+    { driver: "postgres", url: postgres.getConnectionUri() },
+    join(bundles.migrate, "migrations"),
+  );
+  pool = new pg.Pool({ connectionString: postgres.getConnectionUri() });
+  env = {
+    ...(await applyLocalInfra(endpoint)),
+    ...awsEnv(endpoint),
+    ENV_NAME: "local",
+    DATABASE_URL: postgres.getConnectionUri(),
+  };
+  // The bundles read their settings from process.env, like on Lambda.
+  Object.assign(process.env, env);
+  files = await readFiles(localConfigDir);
+});
+
+afterAll(async () => {
+  await pool?.end();
+  await Promise.all([postgres?.stop(), ministack?.stop()]);
+});
+
+// A query string loads a separate instance of the module, so each bundle sees the environment as it
+// is at import time (config-plan reads CONFIG_APPLY_MODE then).
+const load = async (dir: string, instance: string) =>
+  (
+    (await import(`${pathToFileURL(join(dir, "index.mjs")).href}?${instance}`)) as {
+      handler: Handler;
+    }
+  ).handler;
+
+const registry = () =>
+  new AwsScheduleRegistry(
+    env.SCHEDULE_GROUP as string,
+    new SchedulerClient(clientConfig(endpoint)),
+  );
+const query = async (sql: string) => (await pool.query(sql)).rows;
+
+describe("config sync", () => {
+  it("plans, applies, and re-applies without changes", async () => {
+    const configApply = await load(bundles.configApply, "apply");
+
+    const plan = await configApply({ mode: "plan", files });
+    expect(plan).toMatchObject({ env: "local", mode: "plan", ok: true, errors: [] });
+    expect(plan.plan?.changes.map((c) => `${c.action} ${c.kind} ${c.name}`)).toEqual([
+      "create destination local-alerts",
+      "create job extract",
+      "create job load",
+      "create pipeline sample-etl",
+      "create schedule job/extract/every-5-minutes",
+      "create schedule pipeline/sample-etl/nightly",
+    ]);
+    expect(await query("select * from jobs")).toEqual([]);
+
+    const applied = await configApply({
+      mode: "apply",
+      files,
+      gitSha: "abc123",
+      actor: "github:e2e",
+    });
+    expect(applied).toMatchObject({ ok: true, revisionId: expect.any(String) });
+    expect(applied.sync).toEqual({
+      created: ["job.extract.every-5-minutes", "pipeline.sample-etl.nightly"],
+      updated: [],
+      deleted: [],
+      failed: [],
+    });
+
+    const [job] = await query("select id, name from jobs where name = 'extract'");
+    const [schedule] = await query(
+      "select id from schedules where scheduler_name = 'job.extract.every-5-minutes'",
+    );
+    const scheduler = new SchedulerClient(clientConfig(endpoint));
+    const created = await scheduler.send(
+      new GetScheduleCommand({
+        GroupName: env.SCHEDULE_GROUP,
+        Name: "job.extract.every-5-minutes",
+      }),
+    );
+    expect(created).toMatchObject({
+      ScheduleExpression: "rate(5 minutes)",
+      State: "ENABLED",
+      Target: {
+        Arn: env.JOB_RUNNER_ARN,
+        RoleArn: env.SCHEDULER_ROLE_ARN,
+        DeadLetterConfig: { Arn: env.SCHEDULER_DLQ_ARN },
+      },
+    });
+    expect(JSON.parse(created.Target?.Input as string)).toEqual({
+      trigger: "scheduled",
+      jobId: job.id,
+      scheduleId: schedule.id,
+      scheduledAt: "<aws.scheduler.scheduled-time>",
+    });
+
+    const again = await configApply({
+      mode: "apply",
+      files,
+      gitSha: "abc123",
+      actor: "github:e2e",
+    });
+    expect(again).toMatchObject({ ok: true, revisionId: null, plan: { changes: [] } });
+    expect(again.sync).toEqual({ created: [], updated: [], deleted: [], failed: [] });
+    expect(await query("select git_sha, applied_by from config_revisions")).toEqual([
+      { git_sha: "abc123", applied_by: "github:e2e" },
+    ]);
+  });
+
+  it("serializes concurrent applies", async () => {
+    // Two merges deploying at once: without the lock both would insert the new job.
+    const configApply = await load(bundles.configApply, "apply");
+    const withJob = {
+      ...files,
+      "jobs/concurrent.yaml": (files["jobs/load.yaml"] as string).replace(
+        "name: load",
+        "name: concurrent",
+      ),
+    };
+    const results = await Promise.all(
+      ["sha-1", "sha-2"].map((gitSha) =>
+        configApply({ mode: "apply", files: withJob, gitSha, actor: "github:e2e" }),
+      ),
+    );
+    expect(results.map((r) => r.ok)).toEqual([true, true]);
+    expect(results.filter((r) => r.revisionId !== null)).toHaveLength(1);
+    expect(await query("select count(*)::int as n from jobs where name = 'concurrent'")).toEqual([
+      { n: 1 },
+    ]);
+    // Back to the sample config for the following tests.
+    await configApply({ mode: "apply", files, gitSha: "abc123", actor: "github:e2e" });
+  });
+
+  it("rejects targets that are missing or not managed, without writing", async () => {
+    const configApply = await load(bundles.configApply, "apply");
+    const job = (name: string, fn: string) =>
+      (files["jobs/load.yaml"] as string)
+        .replace("name: load", `name: ${name}`)
+        .replace("function:sample-job", `function:${fn}`);
+    const result = await configApply({
+      mode: "apply",
+      files: { ...files, "jobs/ghost.yaml": job("ghost", "does-not-exist") },
+      gitSha: "def456",
+      actor: "github:e2e",
+    });
+    expect(result).toMatchObject({ ok: false, plan: null });
+    expect(result.errors).toEqual([
+      {
+        file: "jobs/ghost.yaml",
+        path: "spec.target.functionArn",
+        message:
+          "arn:aws:lambda:ap-northeast-1:000000000000:function:does-not-exist does not exist",
+      },
+    ]);
+    expect(await query("select name from jobs where name = 'ghost'")).toEqual([]);
+  });
+
+  it("config-plan refuses to apply", async () => {
+    process.env.CONFIG_APPLY_MODE = "plan";
+    try {
+      const configPlan = await load(bundles.configApply, "plan");
+      await expect(configPlan({ mode: "apply", files, gitSha: "x", actor: "y" })).rejects.toThrow(
+        "this function only plans",
+      );
+      expect((await configPlan({ mode: "plan", files })).plan).toEqual({ changes: [] });
+    } finally {
+      delete process.env.CONFIG_APPLY_MODE;
+    }
+  });
+
+  it("the reconciler repairs schedules changed or deleted by hand", async () => {
+    const scheduler = new SchedulerClient(clientConfig(endpoint));
+    const group = env.SCHEDULE_GROUP;
+    await scheduler.send(
+      new DeleteScheduleCommand({ GroupName: group, Name: "job.extract.every-5-minutes" }),
+    );
+    const nightly = await scheduler.send(
+      new GetScheduleCommand({ GroupName: group, Name: "pipeline.sample-etl.nightly" }),
+    );
+    await scheduler.send(
+      new UpdateScheduleCommand({
+        GroupName: group,
+        Name: "pipeline.sample-etl.nightly",
+        ScheduleExpression: nightly.ScheduleExpression,
+        ScheduleExpressionTimezone: nightly.ScheduleExpressionTimezone,
+        FlexibleTimeWindow: { Mode: "OFF" },
+        State: "DISABLED",
+        Target: nightly.Target,
+      }),
+    );
+
+    const reconciler = await load(bundles.reconciler, "reconcile");
+    expect(await reconciler({})).toEqual({
+      created: ["job.extract.every-5-minutes"],
+      updated: ["pipeline.sample-etl.nightly"],
+      deleted: [],
+      failed: [],
+    });
+    const after = await registry().list();
+    expect(after.map((s) => [s.name, s.state]).sort()).toEqual([
+      ["job.extract.every-5-minutes", "ENABLED"],
+      ["pipeline.sample-etl.nightly", "ENABLED"],
+    ]);
+  });
+
+  it("removes what was deleted from the config", async () => {
+    const configApply = await load(bundles.configApply, "apply");
+    const { "pipelines/sample-etl.yaml": _, ...withoutPipeline } = files;
+    const result = await configApply({
+      mode: "apply",
+      files: withoutPipeline,
+      gitSha: "ghi789",
+      actor: "github:e2e",
+    });
+    expect(result.plan?.changes.map((c) => `${c.action} ${c.kind} ${c.name}`)).toEqual([
+      "delete pipeline sample-etl",
+      "delete schedule pipeline/sample-etl/nightly",
+    ]);
+    expect(result.sync?.deleted).toEqual(["pipeline.sample-etl.nightly"]);
+    expect((await registry().list()).map((s) => s.name)).toEqual(["job.extract.every-5-minutes"]);
+    expect(await query("select name from pipelines where deleted_at is null")).toEqual([]);
+  });
+});
+
+describe("jobctl", () => {
+  const jobctl = (...args: string[]) =>
+    execFileAsync("node", [join(repoRoot, "apps/jobctl/src/cli.ts"), ...args], {
+      cwd: repoRoot,
+      env: { ...process.env, ...env },
+    }).then(
+      ({ stdout }) => ({ code: 0, stdout }),
+      (e: { code: number; stdout: string }) => ({ code: e.code, stdout: e.stdout }),
+    );
+
+  it("validates the repository's config and the local sample config", async () => {
+    expect(await jobctl("validate")).toMatchObject({
+      code: 0,
+      stdout: expect.stringContaining("dev: ok"),
+    });
+    expect(await jobctl("validate", "--config-dir", localConfigDir)).toEqual({
+      code: 0,
+      stdout: "local: ok (2 jobs, 1 pipelines, 1 notification destinations)\n",
+    });
+  });
+
+  it("diffs and applies in-process with --local", async () => {
+    const diff = await jobctl("diff", "--env", "local", "--local", "--config-dir", localConfigDir);
+    expect(diff).toEqual({
+      code: 0,
+      stdout:
+        "+ pipeline sample-etl\n+ schedule pipeline/sample-etl/nightly\n\nPlan: 2 to create, 0 to update, 0 to delete.\n",
+    });
+    const apply = await jobctl(
+      "apply",
+      "--env",
+      "local",
+      "--local",
+      "--config-dir",
+      localConfigDir,
+      "--git-sha",
+      "jkl012",
+      "--actor",
+      "local:e2e",
+    );
+    expect(apply.code).toBe(0);
+    expect(apply.stdout).toContain("Scheduler: 1 created, 0 updated, 0 deleted, 0 failed.");
+    expect(
+      (await jobctl("diff", "--env", "local", "--local", "--config-dir", localConfigDir)).stdout,
+    ).toBe("No changes.\n");
+  });
+
+  it("exits with 1 on config errors", async () => {
+    const result = await jobctl("diff", "--env", "prd", "--local", "--config-dir", localConfigDir);
+    expect(result).toEqual({
+      code: 1,
+      stdout: 'error: envs/prd.yaml: environment "prd" is not defined\n',
+    });
+  });
+});

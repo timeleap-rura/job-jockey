@@ -113,3 +113,11 @@ output "arn" {
 output "role_name" {
   value = aws_iam_role.this.name
 }
+
+output "environment" {
+  value = aws_lambda_function.this.environment[0].variables
+}
+
+output "policy_jsons" {
+  value = aws_iam_role_policy.this[*].policy
+}

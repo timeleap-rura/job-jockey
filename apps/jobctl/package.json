@@ -1,0 +1,19 @@
+{
+  "name": "@job-scheduler/jobctl",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/main.ts"
+  },
+  "bin": {
+    "jobctl": "./src/cli.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@aws-sdk/client-lambda": "^3.1156.0",
+    "@job-scheduler/core": "workspace:*"
+  }
+}

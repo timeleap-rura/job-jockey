@@ -1,0 +1,21 @@
+apiVersion: job-scheduler/v1
+kind: Job
+metadata:
+  name: extract
+  ownerTeam: platform
+  description: Sample job (extract)
+spec:
+  runner: lambda
+  target:
+    # Created by infra/envs/local.
+    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:sample-job
+  input: { step: extract }
+  timeoutSeconds: 300
+  manualRun:
+    overridable: [input]
+  schedules:
+    - name: every-5-minutes
+      rate: 5 minutes
+  notifications:
+    - on: [failure]
+      destination: local-alerts

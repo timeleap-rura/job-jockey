@@ -8,12 +8,14 @@
   "scripts": {
     "dev": "node --watch src/dev.ts",
     "dev:user": "node src/set-user.ts",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "jobctl": "node src/jobctl.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",
     "@job-scheduler/api": "workspace:*",
     "@job-scheduler/core": "workspace:*",
+    "@job-scheduler/jobctl": "workspace:*",
     "aws-jwt-verify": "^5.2.1",
     "hono": "^4.13.13",
     "oauth2-mock-server": "^9.3.0"

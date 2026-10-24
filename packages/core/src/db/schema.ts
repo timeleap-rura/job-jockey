@@ -106,11 +106,17 @@ export const schedules = pgTable(
     startAt: timestamp("start_at", { withTimezone: true }),
     endAt: timestamp("end_at", { withTimezone: true }),
     schedulerName: text("scheduler_name").notNull(),
+    // Removed schedules are kept because executions reference them.
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [
-    uniqueIndex("schedules_target_name_uq").on(t.targetType, t.targetId, t.name),
-    uniqueIndex("schedules_scheduler_name_uq").on(t.schedulerName),
+    uniqueIndex("schedules_target_name_active_uq")
+      .on(t.targetType, t.targetId, t.name)
+      .where(sql`${t.deletedAt} is null`),
+    uniqueIndex("schedules_scheduler_name_active_uq")
+      .on(t.schedulerName)
+      .where(sql`${t.deletedAt} is null`),
   ],
 );
 

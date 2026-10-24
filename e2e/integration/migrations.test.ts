@@ -62,7 +62,7 @@ describe("database migrations", () => {
     const [{ count }] = (await query<{ count: string }>(
       "select count(*) from drizzle.__drizzle_migrations",
     )) as [{ count: string }];
-    expect(Number(count)).toBe(1);
+    expect(Number(count)).toBe(2);
   });
 
   const insertJob = (name: string, deletedAt: Date | null = null) =>
@@ -107,6 +107,15 @@ describe("database migrations", () => {
     )) as [{ status: string; created_at: Date }];
     expect(execution.status).toBe("PENDING");
     expect(execution.created_at).toBeInstanceOf(Date);
+  });
+
+  it("allow re-creating a removed schedule but not duplicating an active one", async () => {
+    const [job] = (await insertJob("scheduled")) as [{ id: string }];
+    const insert = `insert into schedules (target_type, target_id, name, expression, timezone, scheduler_name, deleted_at)
+                    values ('job', $1, 'hourly', 'rate(1 hour)', 'UTC', 'job.scheduled.hourly', $2)`;
+    await query(insert, [job.id, new Date()]);
+    await query(insert, [job.id, null]);
+    await expectViolation(insert, [job.id, null], "23505");
   });
 
   it("scope idempotency keys per principal", async () => {

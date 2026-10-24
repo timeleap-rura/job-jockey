@@ -1,0 +1,8 @@
+apiVersion: job-scheduler/v1
+kind: Environment
+metadata:
+  name: dev
+spec:
+  variables:
+    # TODO: the AWS account ID of dev (same as infra/envs/dev/terraform.tfvars).
+    AWS_ACCOUNT_ID: "000000000000"

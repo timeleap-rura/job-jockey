@@ -1,0 +1,68 @@
+import { expect, test } from "vitest";
+import {
+  AwsResourceInspector,
+  AwsScheduleRegistry,
+  AwsSecretStore,
+  awsClientConfig,
+  configServiceFromEnv,
+} from "../src/adapters/aws/index.ts";
+
+const env = {
+  DATABASE_URL: "postgres://u:p@localhost:5432/db",
+  SCHEDULE_GROUP: "job-scheduler",
+  ENV_NAME: "dev",
+  AWS_ACCOUNT_ID: "123456789012",
+  AWS_REGION: "ap-northeast-1",
+  JOB_RUNNER_ARN: "arn:job-runner",
+  PIPELINE_STARTER_ARN: "arn:pipeline-starter",
+  SCHEDULER_ROLE_ARN: "arn:role",
+};
+
+test("wires the config service to AWS from the environment", () => {
+  const deps = configServiceFromEnv({ ...env, SCHEDULER_DLQ_ARN: "arn:dlq" });
+  expect(deps.registry).toBeInstanceOf(AwsScheduleRegistry);
+  expect(deps.inspector).toBeInstanceOf(AwsResourceInspector);
+  expect(deps.secrets).toBeInstanceOf(AwsSecretStore);
+  expect(deps).toMatchObject({
+    env: "dev",
+    accountId: "123456789012",
+    region: "ap-northeast-1",
+    targets: {
+      jobRunnerArn: "arn:job-runner",
+      pipelineStarterArn: "arn:pipeline-starter",
+      roleArn: "arn:role",
+      deadLetterArn: "arn:dlq",
+    },
+  });
+  expect(configServiceFromEnv(env).targets.deadLetterArn).toBeNull();
+});
+
+test("fails fast on missing settings", () => {
+  const { JOB_RUNNER_ARN: _, ...missing } = env;
+  expect(() => configServiceFromEnv(missing)).toThrow("JOB_RUNNER_ARN is not set");
+});
+
+test("client settings come from the given environment, not process.env", () => {
+  expect(awsClientConfig({ AWS_REGION: "ap-northeast-1" })).toEqual({ region: "ap-northeast-1" });
+  expect(
+    awsClientConfig({
+      AWS_REGION: "ap-northeast-1",
+      AWS_ENDPOINT_URL: "http://localhost:45660",
+      AWS_ACCESS_KEY_ID: "id",
+      AWS_SECRET_ACCESS_KEY: "secret",
+    }),
+  ).toEqual({
+    region: "ap-northeast-1",
+    endpoint: "http://localhost:45660",
+    credentials: { accessKeyId: "id", secretAccessKey: "secret" },
+  });
+  expect(
+    awsClientConfig({
+      AWS_ACCESS_KEY_ID: "id",
+      AWS_SECRET_ACCESS_KEY: "secret",
+      AWS_SESSION_TOKEN: "token",
+    }).credentials,
+  ).toEqual({ accessKeyId: "id", secretAccessKey: "secret", sessionToken: "token" });
+  // A key id alone is not usable.
+  expect(awsClientConfig({ AWS_ACCESS_KEY_ID: "id" })).toEqual({ region: undefined });
+});

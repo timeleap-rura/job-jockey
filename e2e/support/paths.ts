@@ -8,4 +8,9 @@ export const bundles = {
   api: join(repoRoot, "apps/api/dist/api"),
   migrate: join(repoRoot, "apps/workers/dist/migrate"),
   preTokenGeneration: join(repoRoot, "apps/workers/dist/pre-token-generation"),
+  configApply: join(repoRoot, "apps/workers/dist/config-apply"),
+  reconciler: join(repoRoot, "apps/workers/dist/reconciler"),
 };
+
+// Sample config applied to the local environment (pnpm dev:apply).
+export const localConfigDir = join(repoRoot, "packages/local-stack/config");

@@ -190,7 +190,10 @@ AWS アカウントなしで開発できることを必須とする。`pnpm dev`
 | API        | `packages/local-stack` (Node.js、`--watch` で自動再起動)                                           | Internal ALB → Lambda               |
 | 認証       | モック OIDC。Cognito のアクセストークンと同じ形の claim を発行し、ユーザーとロールを切り替えられる | Cognito + Google SAML               |
 | DB         | Docker Compose の PostgreSQL 16 (node-postgres)                                                    | Aurora Serverless v2 (RDS Data API) |
+| AWS        | Docker Compose の MiniStack。`infra/envs/local` を Terraform で apply する (下記)                  | 各サービス                          |
+| 設定       | `packages/local-stack/config` のサンプル設定を `jobctl --local` で反映する                         | `config/` を config-apply で反映    |
 - DB ドライバーは `DATABASE_URL` の有無で切り替える (`packages/core/src/db/client.ts`)。アプリのコードは共通の `Db` 型だけに依存させる。
+- `infra/envs/local` は、本番と同じ `scheduler` モジュール (Scheduler グループ、ロール、DLQ) に、サンプルのジョブ用 Lambda とシークレットを加えたもの。config-apply などの Lambda はデプロイせず、`jobctl --local` が同じコード (`packages/core` の config サービス) をプロセス内で動かす。
 - e2e (`e2e/`) も同じ local-stack を使う。CI では、ブラウザ e2e を開発環境 (`pnpm dev`) に対しても実行し、開発環境が壊れていないことを担保する。
 
 #### AWS サービスの再現 (マイルストーン2以降): ハイブリッド戦略
@@ -296,10 +299,16 @@ spec:
 
 ### 反映フロー
 
-- PR: `jobctl validate` (スキーマ検証) と `jobctl diff --env dev|stg|prd` を実行し、差分を PR にコメントする。
-- main へのマージ: dev に自動で apply する。stg / prd は GitHub Environments の承認を経て apply する。
-- apply はサーバー側 (`config-apply` Lambda) で 1 トランザクションで処理する: 差分計算 → 検証 (ARN の存在とタグ、DAG の検証、宛先シークレットの存在) → DB 更新 → Scheduler 反映。`config_revisions` に git SHA と差分を記録する。
-- 設定ファイルから消えたリソースは削除扱い (Scheduler も削除、DB は論理削除)。
+- PR: CI が `jobctl validate` (全環境の静的な検証) を実行する。`config/` を変える PR では、`jobctl diff --env dev|stg|prd` の結果を環境ごとに PR にコメントする (`.github/workflows/config.yml`)。
+- main へのマージ: dev に自動で apply する。stg / prd は GitHub Environments の承認を経て apply する (`deploy` ワークフロー)。
+- `jobctl` は `config/` の YAML を読んで Lambda に送るだけで、検証と反映はサーバー側で行う。クライアントを信用しないため。
+- **検証**: 静的な検証 (スキーマ、名前とファイル名の一致、変数の置換、参照、DAG の循環) と、AWS 側の確認 (ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり `job-scheduler:managed=true` タグを持つこと、ECS クラスターと通知先シークレットがあること)。どちらも plan の時点で行うので、PR で分かる。
+- **apply**: `config-apply` Lambda が、advisory lock を取った 1 トランザクションの中で、現在の状態の読み込み → 差分計算 → DB 更新を行う。変更があれば `config_revisions` に git SHA と差分を、`audit_logs` に実行者を記録する。
+- **Scheduler への反映**: DB のコミット後に、DB の状態に Scheduler を合わせる (作成・更新・削除)。DB が正であり、Scheduler の更新に失敗しても DB は戻さない。失敗は apply の結果として返し、次の apply か reconciler (10 分ごと) が直す。変更がない apply でも同期は行う。
+- 設定ファイルから消えたリソースは削除扱い (Scheduler も削除、DB は論理削除。通知先は参照されないので物理削除)。
+- Scheduler のスケジュール名は `<job|pipeline>.<名前>.<スケジュール名>`。64 文字を超える場合は切り詰めてハッシュを付ける。スケジュールの入力は id だけで、定義やスケジュールの `input` は実行時に DB から読む。
+- **権限の分離**: 同じコードを 2 つの Lambda としてデプロイする。`config-apply` (deploy ワークフローだけが呼べる) と、`config-plan` (`CONFIG_APPLY_MODE=plan` で apply を拒否し、Scheduler への書き込み権限も持たない)。PR のワークフローが引き受けられるロールは `config-plan` しか呼べないので、PR から設定を反映することはできない。
+- 未実装のジョブ実行 (job-runner、マイルストーン3) とパイプラインの起動 (pipeline-starter、マイルストーン4) は、名前を固定した ARN をスケジュールのターゲットにしておく。
 
 ### コンソール / API からの操作
 
@@ -337,15 +346,17 @@ GET    /api/v1/config/revisions
 apps/
   web/              React + Vite + TanStack Query/Router
   api/              Hono (ALB → Lambda)
-  workers/          config-apply, migrate, sfn-prepare, sfn-finalize, orchestrator, notifier, reconciler
+  workers/          config-apply, migrate, reconciler, (後続: sfn-prepare, sfn-finalize, orchestrator, notifier)
   jobctl/           設定ファイルの validate / diff / apply CLI
 packages/
-  core/             ドメインロジック, Drizzle スキーマ, 設定スキーマ (zod), DAG 評価
+  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), ポートと AWS アダプター
+  local-stack/      ローカル開発: モック IdP, API サーバー, サンプル設定
 config/             ジョブ / パイプライン / 通知先の定義
 infra/
-  modules/          network, auth, database, api, frontend, scheduler, runner, observability
+  modules/          network, auth, database, api, frontend, scheduler, config_sync, (後続: runner, observability)
   envs/{dev,stg,prd}/   アカウントごとの root module (S3 backend + use_lockfile)
-  bootstrap/        tfstate バケット, GitHub Actions 用 OIDC ロール
+  envs/local/       MiniStack 用の root module (ローカル開発、e2e)
+  bootstrap/        tfstate バケット, GitHub Actions 用 OIDC ロール (deploy 用と config-plan 用)
 docs/
 ```
 

@@ -3,15 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "pnpm run build:pre-token-generation && pnpm run build:migrate",
+    "build": "pnpm run build:pre-token-generation && pnpm run build:migrate && pnpm run build:config-apply && pnpm run build:reconciler",
     "build:pre-token-generation": "node ../../scripts/bundle-lambda.mjs src/pre-token-generation.ts dist/pre-token-generation",
     "build:migrate": "node ../../scripts/bundle-lambda.mjs src/migrate.ts dist/migrate --copy ../../packages/core/migrations:migrations",
+    "build:config-apply": "node ../../scripts/bundle-lambda.mjs src/config-apply.ts dist/config-apply",
+    "build:reconciler": "node ../../scripts/bundle-lambda.mjs src/reconciler.ts dist/reconciler",
     "typecheck": "tsc -p .",
     "test": "vitest run --coverage"
   },
   "dependencies": {
     "@job-scheduler/core": "workspace:*",
-    "drizzle-orm": "^0.45.4"
+    "drizzle-orm": "^0.45.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.164"

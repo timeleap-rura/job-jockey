@@ -66,7 +66,11 @@ export const createDb = (
   rdsData: () => RDSDataClient = createRdsDataClient,
 ): Db => {
   if (config.driver === "postgres") {
-    return drizzlePostgres(new pg.Pool({ connectionString: config.url }), { schema });
+    const pool = new pg.Pool({ connectionString: config.url });
+    // An idle connection that the server closes (restart, failover) emits "error" on the pool; without
+    // a listener that crashes the process. The next query opens a new connection.
+    pool.on("error", (e) => console.error(`idle database connection failed: ${e.message}`));
+    return drizzlePostgres(pool, { schema });
   }
   const { resourceArn, secretArn, database } = config;
   return drizzleDataApi(rdsData(), { resourceArn, secretArn, database, schema });

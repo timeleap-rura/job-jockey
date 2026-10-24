@@ -33,6 +33,15 @@ mock_provider "aws" {
   mock_data "aws_region" {
     defaults = { region = "ap-northeast-1" }
   }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "000000000000" }
+  }
+  mock_resource "aws_sqs_queue" {
+    defaults = { arn = "arn:aws:sqs:ap-northeast-1:000000000000:mock" }
+  }
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:ap-northeast-1:000000000000:rule/mock" }
+  }
   mock_resource "aws_rds_cluster" {
     defaults = {
       arn                = "arn:aws:rds:ap-northeast-1:000000000000:cluster:job-scheduler-test"
@@ -83,6 +92,24 @@ override_data {
   values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
 }
 
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.config_sync.module.config_apply.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.config_sync.module.config_plan.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.config_sync.module.reconciler.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
 variables {
   env                   = "test"
   vpc_cidr_block        = "10.40.0.0/16"
@@ -117,6 +144,14 @@ run "console_config_points_at_this_stack" {
   assert {
     condition     = aws_s3_object.console_config.cache_control == "no-cache"
     error_message = "config.json must not be cached."
+  }
+
+  assert {
+    condition = (
+      output.config_apply_function_name == "job-scheduler-test-config-apply" &&
+      output.config_plan_function_name == "job-scheduler-test-config-plan"
+    )
+    error_message = "jobctl derives these function names from the environment name."
   }
 }
 

@@ -1,0 +1,79 @@
+name: config
+
+# Previews what merging a change to config/ would do in each environment (`jobctl diff`) and posts it
+# on the pull request. The diff also checks job targets and secrets in that environment's account.
+#
+# Repository variables (outputs config_plan_role_arn of infra/bootstrap for each account):
+#   AWS_CONFIG_PLAN_ROLE_ARN_DEV / _STG / _PRD
+# The role can only invoke the config-plan Lambda, which cannot apply (docs/design.md §4). An
+# environment whose variable is not set yet is skipped.
+
+on:
+  pull_request:
+    paths: [config/**]
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - env: dev
+            role: AWS_CONFIG_PLAN_ROLE_ARN_DEV
+          - env: stg
+            role: AWS_CONFIG_PLAN_ROLE_ARN_STG
+          - env: prd
+            role: AWS_CONFIG_PLAN_ROLE_ARN_PRD
+    env:
+      ENV: ${{ matrix.env }}
+      ROLE_ARN: ${{ vars[matrix.role] }}
+    steps:
+      - if: env.ROLE_ARN == ''
+        run: echo "::notice::${{ matrix.role }} is not set; skipping $ENV"
+
+      - if: env.ROLE_ARN != ''
+        uses: actions/checkout@v5
+      - if: env.ROLE_ARN != ''
+        uses: jdx/mise-action@v3
+      - if: env.ROLE_ARN != ''
+        run: pnpm install --frozen-lockfile
+      - if: env.ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          aws-region: ap-northeast-1
+
+      - if: env.ROLE_ARN != ''
+        id: diff
+        run: |
+          set +e
+          pnpm --silent jobctl diff --env "$ENV" --format markdown > diff.md
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          cat diff.md
+
+      - if: env.ROLE_ARN != ''
+        name: comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          marker="<!-- jobctl-diff:$ENV -->"
+          body="$(printf '%s\n### `jobctl diff --env %s`\n\n%s\n' "$marker" "$ENV" "$(cat diff.md)")"
+          id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
+          fi
+
+      - if: env.ROLE_ARN != '' && steps.diff.outputs.code != '0'
+        run: |
+          echo "::error::jobctl diff failed for $ENV (see the comment on the pull request)"
+          exit 1

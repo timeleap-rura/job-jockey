@@ -1,0 +1,110 @@
+import {
+  CreateScheduleCommand,
+  DeleteScheduleCommand,
+  GetScheduleCommand,
+  type GetScheduleCommandOutput,
+  paginateListSchedules,
+  ResourceNotFoundException,
+  SchedulerClient,
+  UpdateScheduleCommand,
+} from "@aws-sdk/client-scheduler";
+import type { ScheduleRegistry, ScheduleSpec } from "../../ports/index.ts";
+
+// AWS defaults when a schedule has no retry policy.
+const DEFAULT_MAX_RETRY_ATTEMPTS = 185;
+const DEFAULT_MAX_EVENT_AGE_SECONDS = 86400;
+
+export class AwsScheduleRegistry implements ScheduleRegistry {
+  private readonly group: string;
+  private readonly client: SchedulerClient;
+
+  constructor(group: string, client = new SchedulerClient({})) {
+    this.group = group;
+    this.client = client;
+  }
+
+  async list(): Promise<ScheduleSpec[]> {
+    const names: string[] = [];
+    for await (const page of paginateListSchedules(
+      { client: this.client },
+      { GroupName: this.group },
+    )) {
+      for (const s of page.Schedules ?? []) if (s.Name) names.push(s.Name);
+    }
+    const specs: ScheduleSpec[] = [];
+    for (const name of names) {
+      try {
+        specs.push(
+          toSpec(
+            await this.client.send(new GetScheduleCommand({ GroupName: this.group, Name: name })),
+          ),
+        );
+      } catch (e) {
+        // Deleted between list and get.
+        if (!(e instanceof ResourceNotFoundException)) throw e;
+      }
+    }
+    return specs;
+  }
+
+  async create(spec: ScheduleSpec) {
+    await this.client.send(new CreateScheduleCommand(this.toInput(spec)));
+  }
+
+  async update(spec: ScheduleSpec) {
+    await this.client.send(new UpdateScheduleCommand(this.toInput(spec)));
+  }
+
+  async delete(name: string) {
+    try {
+      await this.client.send(new DeleteScheduleCommand({ GroupName: this.group, Name: name }));
+    } catch (e) {
+      if (!(e instanceof ResourceNotFoundException)) throw e;
+    }
+  }
+
+  private toInput(spec: ScheduleSpec) {
+    return {
+      GroupName: this.group,
+      Name: spec.name,
+      ScheduleExpression: spec.expression,
+      ScheduleExpressionTimezone: spec.timezone,
+      State: spec.state,
+      StartDate: spec.startAt ? new Date(spec.startAt) : undefined,
+      EndDate: spec.endAt ? new Date(spec.endAt) : undefined,
+      FlexibleTimeWindow: { Mode: "OFF" as const },
+      Target: {
+        Arn: spec.target.arn,
+        RoleArn: spec.target.roleArn,
+        Input: spec.target.input,
+        DeadLetterConfig: spec.target.deadLetterArn
+          ? { Arn: spec.target.deadLetterArn }
+          : undefined,
+        RetryPolicy: {
+          MaximumRetryAttempts: spec.target.maxRetryAttempts,
+          MaximumEventAgeInSeconds: spec.target.maxEventAgeSeconds,
+        },
+      },
+    };
+  }
+}
+
+function toSpec(s: GetScheduleCommandOutput): ScheduleSpec {
+  return {
+    name: s.Name as string,
+    expression: s.ScheduleExpression as string,
+    timezone: s.ScheduleExpressionTimezone ?? "UTC",
+    state: s.State === "DISABLED" ? "DISABLED" : "ENABLED",
+    startAt: s.StartDate?.toISOString() ?? null,
+    endAt: s.EndDate?.toISOString() ?? null,
+    target: {
+      arn: s.Target?.Arn ?? "",
+      roleArn: s.Target?.RoleArn ?? "",
+      input: s.Target?.Input ?? "",
+      deadLetterArn: s.Target?.DeadLetterConfig?.Arn ?? null,
+      maxRetryAttempts: s.Target?.RetryPolicy?.MaximumRetryAttempts ?? DEFAULT_MAX_RETRY_ATTEMPTS,
+      maxEventAgeSeconds:
+        s.Target?.RetryPolicy?.MaximumEventAgeInSeconds ?? DEFAULT_MAX_EVENT_AGE_SECONDS,
+    },
+  };
+}

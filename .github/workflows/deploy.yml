@@ -6,6 +6,8 @@ name: deploy
 # Each GitHub environment (dev / stg / prd) needs these variables:
 #   AWS_DEPLOY_ROLE_ARN  output deploy_role_arn of infra/bootstrap
 #   TFSTATE_BUCKET       output tfstate_bucket of infra/bootstrap
+#
+# A push to main that only changes config/ also deploys, which applies the config to dev.
 
 on:
   push:
@@ -52,7 +54,7 @@ jobs:
       - name: read outputs
         id: tf
         run: |
-          for key in console_bucket distribution_id migrate_function_name console_url; do
+          for key in console_bucket distribution_id migrate_function_name config_apply_function_name console_url; do
             echo "$key=$(terraform -chdir="$TF_DIR" output -raw "$key")" >> "$GITHUB_OUTPUT"
           done
 
@@ -62,6 +64,14 @@ jobs:
             --cli-read-timeout 310 /tmp/migrate.json > /tmp/invoke.json
           cat /tmp/migrate.json
           if [ "$(jq -r '.FunctionError // empty' /tmp/invoke.json)" != "" ]; then exit 1; fi
+
+      # Applies config/ (docs/design.md §4) after the migrations it may depend on.
+      - name: apply config
+        run: |
+          pnpm --silent jobctl apply --env "${{ inputs.env || 'dev' }}" \
+            --function "${{ steps.tf.outputs.config_apply_function_name }}" \
+            --git-sha "$GITHUB_SHA" --actor "github:$GITHUB_ACTOR" --format markdown | tee config-apply.md
+          cat config-apply.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: upload console
         run: |
