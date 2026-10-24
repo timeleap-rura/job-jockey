@@ -1,0 +1,21 @@
+# Local development dependencies. Started by `pnpm dev`.
+services:
+  postgres:
+    # Same major version as the Aurora cluster (infra/modules/database).
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: job_scheduler
+      POSTGRES_PASSWORD: job_scheduler
+      POSTGRES_DB: job_scheduler
+    ports:
+      - "54329:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U job_scheduler -d job_scheduler"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres:

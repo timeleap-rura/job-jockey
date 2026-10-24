@@ -1,8 +1,14 @@
 import { expect, type Page, test } from "@playwright/test";
-import { CONSOLE_URL, IDP_URL, SPA_CLIENT_ID, type TestUser } from "../support/constants.ts";
+import {
+  CONSOLE_URL,
+  IDP_URL,
+  SPA_CLIENT_ID,
+  TARGET,
+  type TestUser,
+} from "../support/constants.ts";
 
 const signInAs = async (page: Page, user: TestUser) => {
-  const res = await page.request.put("/__e2e/user", { data: user });
+  const res = await page.request.put("/__dev/user", { data: user });
   expect(res.status()).toBe(204);
 };
 
@@ -37,6 +43,25 @@ test.describe("console sign-in", () => {
     await expect(page.getByRole("alert")).toHaveText("GET /me failed: 403");
   });
 
+  test("signs in again when the API rejects the session", async ({ page }) => {
+    await signInAs(page, { username: "google_alice", roles: ["operator"] });
+    await page.goto("/");
+    await expect(page.getByText('"username": "google_alice"')).toBeVisible();
+
+    // Simulate a revoked/expired token that the browser still considers valid.
+    await page.evaluate(() => {
+      for (const key of Object.keys(sessionStorage).filter((k) => k.startsWith("oidc.user"))) {
+        const user = JSON.parse(sessionStorage.getItem(key) ?? "{}");
+        sessionStorage.setItem(key, JSON.stringify({ ...user, access_token: "revoked" }));
+      }
+    });
+    const authorize = page.waitForRequest((r) => r.url().startsWith(`${IDP_URL}/authorize`));
+    await page.reload();
+    await authorize;
+    await expect(page.getByText('"username": "google_alice"')).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
   test("logs out through the Cognito logout endpoint", async ({ page }) => {
     await signInAs(page, { username: "google_alice", roles: ["operator"] });
     await page.goto("/");
@@ -54,6 +79,9 @@ test.describe("console sign-in", () => {
 });
 
 test.describe("static hosting", () => {
+  // Only the built console mirrors CloudFront; the Vite dev server serves its own module graph.
+  test.skip(TARGET === "dev", "CloudFront behavior is only emulated for the built console");
+
   test("serves the SPA for client-side routes but 404s missing assets", async ({ request }) => {
     const route = await request.get("/pipelines/nightly", { maxRedirects: 0 });
     expect(route.status()).toBe(200);

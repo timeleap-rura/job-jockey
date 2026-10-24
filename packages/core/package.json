@@ -9,14 +9,17 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "test": "vitest run --coverage",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node src/db/migrate-cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-rds-data": "^3.1155.0",
-    "drizzle-orm": "^0.45.4"
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@smithy/types": "^4.19.0",
+    "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11"
   }
 }

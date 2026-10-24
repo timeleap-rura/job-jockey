@@ -7,6 +7,11 @@
     "node": ">=24"
   },
   "scripts": {
+    "dev": "pnpm dev:db && pnpm --parallel --filter @job-scheduler/local-stack --filter @job-scheduler/web run dev",
+    "dev:db": "docker compose up -d --wait postgres",
+    "dev:down": "docker compose down",
+    "dev:user": "pnpm --filter @job-scheduler/local-stack run dev:user",
+    "db:migrate": "pnpm --filter @job-scheduler/core run db:migrate",
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",

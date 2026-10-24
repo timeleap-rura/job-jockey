@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { CONSOLE_URL } from "./support/constants.ts";
+import { CONSOLE_URL, TARGET } from "./support/constants.ts";
 
 export default defineConfig({
   testDir: "browser",
@@ -11,10 +11,20 @@ export default defineConfig({
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
   use: { baseURL: CONSOLE_URL, trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: "node support/stack.ts",
-    url: `${CONSOLE_URL}/api/v1/health`,
-    reuseExistingServer: !process.env.CI,
-    stdout: "pipe",
-  },
+  webServer:
+    TARGET === "dev"
+      ? {
+          command: "pnpm dev",
+          cwd: "..",
+          url: `${CONSOLE_URL}/api/v1/health`,
+          reuseExistingServer: true,
+          timeout: 180_000,
+          stdout: "pipe",
+        }
+      : {
+          command: "node support/stack.ts",
+          url: `${CONSOLE_URL}/api/v1/health`,
+          reuseExistingServer: !process.env.CI,
+          stdout: "pipe",
+        },
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiError, createQueryClient, shouldRetry } from "../src/query.ts";
 
 describe("shouldRetry", () => {
@@ -16,6 +16,31 @@ describe("shouldRetry", () => {
   });
 
   it("is the default for queries", () => {
-    expect(createQueryClient().getDefaultOptions().queries?.retry).toBe(shouldRetry);
+    const client = createQueryClient({ onUnauthorized: () => {} });
+    expect(client.getDefaultOptions().queries?.retry).toBe(shouldRetry);
+  });
+});
+
+describe("createQueryClient", () => {
+  const fail = async (error: unknown) => {
+    const onUnauthorized = vi.fn();
+    const client = createQueryClient({ onUnauthorized });
+    await client
+      .fetchQuery({
+        queryKey: ["x"],
+        queryFn: () => Promise.reject(error),
+        retry: false,
+      })
+      .catch(() => {});
+    return onUnauthorized;
+  };
+
+  it("asks for a new sign-in when the API rejects the session", async () => {
+    expect(await fail(new ApiError(401, "x"))).toHaveBeenCalledOnce();
+  });
+
+  it("does not for other errors", async () => {
+    expect(await fail(new ApiError(403, "x"))).not.toHaveBeenCalled();
+    expect(await fail(new Error("network"))).not.toHaveBeenCalled();
   });
 });

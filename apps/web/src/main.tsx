@@ -11,6 +11,14 @@ const boot = async () => {
   const config = await loadConfig();
   const userManager = createUserManager(config);
 
+  const signIn = () =>
+    userManager.signinRedirect({
+      state: window.location.pathname + window.location.search,
+      ...(config.identityProvider
+        ? { extraQueryParams: { identity_provider: config.identityProvider } }
+        : {}),
+    });
+
   if (window.location.pathname === CALLBACK_PATH) {
     const user = await userManager.signinRedirectCallback();
     const returnTo = typeof user.state === "string" ? user.state : "/";
@@ -19,20 +27,21 @@ const boot = async () => {
 
   const user = await userManager.getUser();
   if (!user || user.expired) {
-    await userManager.signinRedirect({
-      state: window.location.pathname + window.location.search,
-      ...(config.identityProvider
-        ? { extraQueryParams: { identity_provider: config.identityProvider } }
-        : {}),
-    });
+    await signIn();
     return;
   }
+
+  const queryClient = createQueryClient({
+    onUnauthorized: () => {
+      void userManager.removeUser().then(signIn);
+    },
+  });
 
   const root = document.getElementById("root");
   if (!root) throw new Error("#root not found");
   createRoot(root).render(
     <StrictMode>
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <App api={createApi(userManager)} onLogout={() => void logout(userManager, config)} />
       </QueryClientProvider>
     </StrictMode>,

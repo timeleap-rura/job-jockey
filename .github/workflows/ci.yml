@@ -29,6 +29,9 @@ jobs:
       - run: pnpm --filter @job-scheduler/e2e exec playwright install --with-deps chromium
       # Integration (Postgres via Docker, Lambda bundles) and browser (Playwright) suites.
       - run: pnpm test:e2e
+      # The same browser suite against the local development environment (pnpm dev), so it
+      # keeps working for everyone.
+      - run: pnpm --filter @job-scheduler/e2e e2e:dev
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

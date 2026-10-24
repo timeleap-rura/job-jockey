@@ -1,11 +1,10 @@
-// Applies the migrations exactly as bundled into the migrate Lambda to a real PostgreSQL with the
-// same major version as the Aurora cluster. The Lambda itself talks to the RDS Data API, which has
-// no local equivalent, so the driver differs (node-postgres) but the SQL and the journal are the
-// same files.
+// Applies the migrations exactly as bundled into the migrate Lambda, through the same
+// runMigrations() it calls, to a real PostgreSQL with the same major version as the Aurora cluster.
+// In AWS the driver is the RDS Data API, which has no local equivalent; locally (and here) it is
+// node-postgres, but the SQL and the journal are the same files.
 import { join } from "node:path";
+import { runMigrations } from "@job-scheduler/core/db";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bundles } from "../support/paths.ts";
@@ -34,7 +33,10 @@ const expectViolation = async (sql: string, params: unknown[], code: string) => 
 
 describe("database migrations", () => {
   it("apply cleanly to an empty database", async () => {
-    await migrate(drizzle(pool), { migrationsFolder });
+    await runMigrations(
+      { driver: "postgres", url: container.getConnectionUri() },
+      migrationsFolder,
+    );
     const tables = await query<{ table_name: string }>(
       "select table_name from information_schema.tables where table_schema = 'public' order by 1",
     );
@@ -53,7 +55,10 @@ describe("database migrations", () => {
   });
 
   it("are idempotent", async () => {
-    await migrate(drizzle(pool), { migrationsFolder });
+    await runMigrations(
+      { driver: "postgres", url: container.getConnectionUri() },
+      migrationsFolder,
+    );
     const [{ count }] = (await query<{ count: string }>(
       "select count(*) from drizzle.__drizzle_migrations",
     )) as [{ count: string }];

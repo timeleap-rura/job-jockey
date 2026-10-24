@@ -21,6 +21,8 @@ await build({
   format: "esm",
   minify: true,
   sourcemap: "inline",
+  // Optional native binding of node-postgres (used only for local databases); never installed.
+  external: ["pg-native"],
   // Some bundled CommonJS dependencies call require(); provide it in the ESM output.
   banner: {
     js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",

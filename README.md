@@ -9,6 +9,7 @@ apps/api        Hono API (Internal ALB → Lambda)
 apps/web        React コンソール (S3 + CloudFront)
 apps/workers    Cognito トリガー、DB マイグレーションなどの Lambda
 packages/core   共有ドメインロジック、Drizzle スキーマ、マイグレーション
+packages/local-stack  ローカル開発・e2e 用のモック IdP とローカルルーティング
 infra/          Terraform (bootstrap / modules / envs/{dev,stg,prd})
 ```
 
@@ -23,16 +24,55 @@ pnpm lint && pnpm typecheck && pnpm test
 pnpm build      # Lambda の bundle (apps/*/dist) とコンソールのビルド
 ```
 
+### ローカル開発環境
+
+AWS アカウントなしで、手元だけで開発できる。必要なのは Docker だけ。
+
+```sh
+pnpm dev        # http://localhost:5173 を開く
+pnpm dev:down   # PostgreSQL を止める (データは volume に残る)
+```
+
+`pnpm dev` は次をまとめて起動する。
+
+| 役割       | ローカル                                                             | AWS での実体                        |
+| ---------- | -------------------------------------------------------------------- | ----------------------------------- |
+| コンソール | Vite (`:5173`、HMR)                                                  | S3 + CloudFront                     |
+| API        | `packages/local-stack` (`:8787`)。`apps/api` の変更で自動再起動する  | Internal ALB → Lambda               |
+| 認証       | モック OIDC プロバイダー (`:4174`)。誰でも即ログインできる           | Cognito + Google Workspace SAML     |
+| DB         | Docker の PostgreSQL 16 (`:54329`)。起動時にマイグレーションを当てる | Aurora Serverless v2 (RDS Data API) |
+- Vite が `/api`、`/config.json`、`/__dev` を local-stack に proxy するので、CloudFront と同じく同一オリジンで動く。
+- モック IdP の署名鍵と、ログインするユーザーは `packages/local-stack/.state/` に保存される。API が再起動してもログインは切れない。
+- ログインするユーザーとロールは切り替えられる。切り替えた後は、ログアウトすると反映される。
+
+  ```sh
+  pnpm dev:user alice viewer      # viewer として
+  pnpm dev:user bob operator      # operator として
+  pnpm dev:user carol             # ロールなし (API はすべて 403)
+  ```
+
+- M2M クライアントとして API を叩くこともできる。
+
+  ```sh
+  token=$(curl -s localhost:4174/token -d grant_type=client_credentials -d client_id=local-m2m \
+    -d scope="job-scheduler/read job-scheduler/execute" | jq -r .access_token)
+  curl -s localhost:5173/api/v1/me -H "authorization: Bearer $token"
+  ```
+
+- DB には `psql postgres://job_scheduler:job_scheduler@localhost:54329/job_scheduler` で入れる。
+- デプロイ済み環境の API と Cognito を使う場合は `API_ORIGIN=https://<console domain> pnpm --filter @job-scheduler/web dev` とする。その環境の Cognito で `http://localhost:5173` がコールバックとして許可されている必要がある (dev の tfvars では許可済み)。
+
 ### テスト
 
-| 種類      | コマンド          | 内容                                                                                                                                                         |
-| --------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| ユニット  | `pnpm test`       | 各パッケージの `test/` に置く。Vitest でカバレッジを取り、閾値 (lines / functions / statements 90%、branches 85%) を下回ると失敗する                         |
-| e2e       | `pnpm test:e2e`   | `e2e/`。ビルドしたうえで、次の 3 つを実行する。Docker と Playwright の Chromium (`pnpm --filter @job-scheduler/e2e exec playwright install chromium`) が必要 |
-| Terraform | `pnpm test:infra` | `infra/modules/*/tests/`。`terraform test` をモック provider で実行するので、AWS の認証情報は不要                                                            |
+| 種類           | コマンド                                   | 内容                                                                                                                                                         |
+| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ユニット       | `pnpm test`                                | 各パッケージの `test/` に置く。Vitest でカバレッジを取り、閾値 (lines / functions / statements 90%、branches 85%) を下回ると失敗する                         |
+| e2e            | `pnpm test:e2e`                            | `e2e/`。ビルドしたうえで、次の 3 つを実行する。Docker と Playwright の Chromium (`pnpm --filter @job-scheduler/e2e exec playwright install chromium`) が必要 |
+| e2e (開発環境) | `pnpm --filter @job-scheduler/e2e e2e:dev` | 同じブラウザ e2e を `pnpm dev` の環境に対して実行する。起動中ならそれを使い、なければ起動する                                                                |
+| Terraform      | `pnpm test:infra`                          | `infra/modules/*/tests/`。`terraform test` をモック provider で実行するので、AWS の認証情報は不要                                                            |
 
 e2e の内訳:
-- **browser** (Playwright): `e2e/support/stack.ts` でローカルに次の 2 つを立て、ブラウザからログイン、ディープリンク、権限エラー、ログアウト、M2M 認可を通しで確認する。
+- **browser** (Playwright): `e2e/support/stack.ts` でローカルに次の 2 つを立て、ブラウザからログイン、ディープリンク、権限エラー、セッション失効時の再ログイン、ログアウト、M2M 認可を通しで確認する。
   - Cognito の代わりのモック OIDC プロバイダー
   - CloudFront の代わりのサーバー (`/api/*` を Hono アプリに、それ以外をビルド済みのコンソールに振り分ける)
 - **integration / migrations**: Lambda に同梱されるマイグレーションを、Docker の PostgreSQL 16 (Aurora と同じメジャーバージョン) に適用し、制約を確認する。
@@ -51,11 +91,7 @@ e2e の内訳:
 pnpm --filter @job-scheduler/core db:generate --name <change>
 ```
 
-コンソールをローカルで動かすときは、デプロイ済み環境の API に proxy する。`apps/web/public/config.json` には `config.example.json` を元に、その環境の値を入れておく。
-
-```sh
-API_ORIGIN=https://<console domain> pnpm --filter @job-scheduler/web dev
-```
+ローカルの DB だけに当てる場合は `pnpm db:migrate` を使う (`DATABASE_URL` が必要)。
 
 ## 環境の立ち上げ (AWS アカウントごとに 1 回)
 

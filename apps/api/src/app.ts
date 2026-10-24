@@ -3,6 +3,8 @@ import type { Permission } from "@job-scheduler/core";
 import { HTTPException } from "hono/http-exception";
 import { type AccessTokenVerifier, type AuthEnv, authenticate, requirePermission } from "./auth.ts";
 
+export type { AccessTokenVerifier };
+
 export interface AppDeps {
   verifier: AccessTokenVerifier;
 }

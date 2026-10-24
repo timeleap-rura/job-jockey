@@ -4,23 +4,24 @@
 
 ## 1. 決定事項
 
-| 項目                        | 決定                                                                                                                      |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| リージョン                  | ap-northeast-1                                                                                                            |
-| ネットワーク                | CloudFront (WAF で社内 IP / VPN egress IP に制限) → `/*` は S3、`/api/*` は VPC Origin 経由で Internal ALB → API Lambda   |
-| IdP                         | Google Workspace を Cognito User Pool に SAML フェデレーション                                                            |
-| API のプログラム利用        | あり。Cognito の client credentials (M2M)                                                                                 |
-| CI                          | GitHub Actions。API を叩くジョブは WireGuard で社内 VPN に参加し、VPN の egress IP から CloudFront にアクセスする         |
-| ジョブ登録                  | 各チームがデプロイした Lambda / ECS Task Definition の ARN を、このリポジトリの設定ファイルに登録する                     |
-| コンソール / API からの変更 | 永続的な変更は不可 (読み取り専用)。手動実行時のワンショットの上書き (input など) だけ許可し、その上書きは定義に保存しない |
-| アカウント                  | ジョブは同一 AWS アカウント内。環境ごと (dev / stg / prd) に AWS アカウントを分ける                                       |
-| 規模                        | まずは最小構成                                                                                                            |
-| 同時実行制御                | ジョブごとに設定                                                                                                          |
-| 依存関係                    | パイプライン (DAG) で定義する。fan-out と fan-in に対応                                                                   |
-| 通知                        | Slack Incoming Webhook。宛先はジョブ / パイプラインごとに指定                                                             |
-| ログ                        | コンソールと API からジョブのログを参照できる                                                                             |
-| IaC                         | Terraform                                                                                                                 |
-| API                         | TypeScript + Hono                                                                                                         |
+| 項目                        | 決定                                                                                                                                |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| リージョン                  | ap-northeast-1                                                                                                                      |
+| ネットワーク                | CloudFront (WAF で社内 IP / VPN egress IP に制限) → `/*` は S3、`/api/*` は VPC Origin 経由で Internal ALB → API Lambda             |
+| IdP                         | Google Workspace を Cognito User Pool に SAML フェデレーション                                                                      |
+| API のプログラム利用        | あり。Cognito の client credentials (M2M)                                                                                           |
+| CI                          | GitHub Actions。API を叩くジョブは WireGuard で社内 VPN に参加し、VPN の egress IP から CloudFront にアクセスする                   |
+| ジョブ登録                  | 各チームがデプロイした Lambda / ECS Task Definition の ARN を、このリポジトリの設定ファイルに登録する                               |
+| コンソール / API からの変更 | 永続的な変更は不可 (読み取り専用)。手動実行時のワンショットの上書き (input など) だけ許可し、その上書きは定義に保存しない           |
+| アカウント                  | ジョブは同一 AWS アカウント内。環境ごと (dev / stg / prd) に AWS アカウントを分ける                                                 |
+| 規模                        | まずは最小構成                                                                                                                      |
+| 同時実行制御                | ジョブごとに設定                                                                                                                    |
+| 依存関係                    | パイプライン (DAG) で定義する。fan-out と fan-in に対応                                                                             |
+| 通知                        | Slack Incoming Webhook。宛先はジョブ / パイプラインごとに指定                                                                       |
+| ログ                        | コンソールと API からジョブのログを参照できる                                                                                       |
+| IaC                         | Terraform                                                                                                                           |
+| API                         | TypeScript + Hono                                                                                                                   |
+| ローカルでの AWS の再現     | ハイブリッド。AWS の呼び出しはポート (インターフェース) の背後に隠し、ローカルでは AWS 実装を MiniStack (MIT) に向けて動かす (§2.9) |
 
 ## 2. アーキテクチャ
 
@@ -178,6 +179,66 @@ spec:
 - Aurora Serverless v2 PostgreSQL。dev は min 0 ACU (auto-pause)、prd は min 0.5 ACU 以上。
 - アクセスは RDS Data API + Drizzle ORM (`drizzle-orm/aws-data-api/pg`)。コネクション管理が不要になる。auto-pause から復帰するときのエラーはリトライで吸収する。
 - マイグレーションは Data API 経由で実行する。CI から `migrate` Lambda を Invoke する。
+
+### 2.9 ローカル開発環境
+
+AWS アカウントなしで開発できることを必須とする。`pnpm dev` で次をまとめて起動する。
+
+| 役割       | ローカル                                                                                           | AWS                                 |
+| ---------- | -------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| コンソール | Vite (HMR)                                                                                         | S3 + CloudFront                     |
+| API        | `packages/local-stack` (Node.js、`--watch` で自動再起動)                                           | Internal ALB → Lambda               |
+| 認証       | モック OIDC。Cognito のアクセストークンと同じ形の claim を発行し、ユーザーとロールを切り替えられる | Cognito + Google SAML               |
+| DB         | Docker Compose の PostgreSQL 16 (node-postgres)                                                    | Aurora Serverless v2 (RDS Data API) |
+- DB ドライバーは `DATABASE_URL` の有無で切り替える (`packages/core/src/db/client.ts`)。アプリのコードは共通の `Db` 型だけに依存させる。
+- e2e (`e2e/`) も同じ local-stack を使う。CI では、ブラウザ e2e を開発環境 (`pnpm dev`) に対しても実行し、開発環境が壊れていないことを担保する。
+
+#### AWS サービスの再現 (マイルストーン2以降): ハイブリッド戦略
+
+EventBridge Scheduler / Step Functions / CloudWatch Logs / SQS / Secrets Manager / Lambda / ECS への依存は、次の 2 層で扱う。
+1. **ポート (抽象化)**: ドメインロジック (`packages/core`) は AWS SDK に直接依存せず、ポートとなるインターフェースだけに依存する。
+   - `ScheduleRegistry`: スケジュールの作成・更新・削除・一覧 (EventBridge Scheduler)
+   - `WorkflowEngine`: 実行の開始・停止・状態取得 (Step Functions)
+   - `LogStore`: ジョブのログの取得 (CloudWatch Logs)
+   - `EventQueue`: 通知イベントの送信 (SQS)
+   - `SecretStore`: Webhook URL などの取得 (Secrets Manager)
+   - `ResourceInspector`: 設定ファイルの ARN の存在とタグの確認 (Lambda / ECS)
+2. **アダプター**: ポートごとに AWS SDK を使う実装を 1 つだけ持つ (`aws` アダプター)。ローカルでも同じ実装を使い、`AWS_ENDPOINT_URL` で [MiniStack](https://github.com/ministackorg/ministack) に向ける。ローカル専用の実装は持たない。
+
+これにより:
+- **ユニットテスト** はポートのインメモリ実装 (`packages/core` の testing 用エクスポート) で書く。AWS SDK のモックは使わない。
+- **アダプターのテスト** は testcontainers で MiniStack を立てて、実際の API を叩く (e2e の integration)。
+- **ローカル開発** (`pnpm dev`) では、MiniStack 上の Scheduler が実際に Step Functions を起動し、ジョブ (Lambda) が動くところまで通しで確認できる。MiniStack 上のリソース (ステートマシン、Scheduler グループ、キューなど) は、本番と同じ Terraform モジュールを MiniStack に apply して作る。ステートマシンの定義がずれないようにするため。
+- **クラウドの移行** が必要になった場合は、アダプターを差し替えればよい。
+
+エミュレーターを使わないもの:
+- 認証: 引き続きモック OIDC を使う (Google SAML はどのエミュレーターでも再現できないため)。
+- DB: 引き続き PostgreSQL を使う (Data API の再現は不要)。
+
+エミュレーターの選定: LocalStack は 2026.03 以降 auth token が必須になり、無料プランは非商用に限られるため採用しない。無料の代替のうち MiniStack を採用する (MIT、利用者が最も多い、Node.js の Lambda を Docker なしで実行できる)。
+
+MiniStack 1.5.32 で確認した結果 (2026-10-24):
+
+| 項目                                                                                             | 結果                                 |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| Scheduler の `rate` / `at()` が発火して Step Functions を起動する (入力も渡る、実行後に自動削除) | 動く                                 |
+| Scheduler の cron + タイムゾーン、無効化、一覧、削除                                             | 動く                                 |
+| Step Functions → `lambda:invoke` (Node.js 24 の実コード)                                         | 動く                                 |
+| 実行の停止 (ABORTED)、Task の `TimeoutSeconds`、Catch                                            | 動く                                 |
+| Execution Status Change イベントが EventBridge のルール経由で届く                                | 動く (RUNNING / SUCCEEDED / ABORTED) |
+| Lambda のログが CloudWatch Logs に出る、SQS、Secrets Manager                                     | 動く                                 |
+| Terraform (AWS provider 6.x) で apply でき、再 plan で差分が出ない                               | 動く                                 |
+| `ecs:runTask.sync`                                                                               | 未検証 (下記)                        |
+
+AWS との差と、その対処:
+1. **Lambda のエラー名**: 関数が投げたエラーは、名前によらず `Runtime.HandlerError` になる (AWS では関数が付けた名前になる)。job-runner の Retry / Catch はエラー名に依存させず、`States.ALL` / `States.Timeout` / `States.TaskFailed` だけを使う。
+2. **ステートマシン全体の `TimeoutSeconds` が効かない**: ジョブのタイムアウトは `Run` ステートの `TimeoutSeconds` で実現する (こちらは効く)。全体のタイムアウトは安全網としてだけ使い、ローカルでは再現しない前提にする。
+3. **`lambda:invoke` の出力に `SdkResponseMetadata.RequestId` がない**: ログ取得は RequestId での絞り込みを基本にし、RequestId がない場合は実行の開始〜終了時刻での絞り込みにフォールバックする。
+4. **Lambda のログ形式**: JSON 形式を指定してもプレーンテキストで出る。ログの読み取りは両方の形式に対応させる。
+5. **ECS**: MiniStack は Docker ソケット経由で本物のコンテナを起動するが、ソケットをマウントするとエミュレーターにホストの Docker の操作権限を渡すことになる。そのため既定ではマウントせず、ローカルでは ECS ジョブは実行しない。ECS の経路は、ユニットテスト (ポートのインメモリ実装) と、デプロイ後の実環境での確認でカバーする。
+6. **Map ステート** (未検証): 外部の比較記事で、並列実行が不安定と報告されている。パイプラインの状態は DB で持つので Map は使わない。
+
+上記以外の差や Scheduler のリトライ・`FlexibleTimeWindow` などは、デプロイ後に実環境で確認する。
 
 ## 3. データモデル
 

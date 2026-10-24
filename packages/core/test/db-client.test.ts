@@ -69,7 +69,13 @@ describe("dbConfigFromEnv", () => {
   it("reads the Data API settings", () => {
     expect(
       dbConfigFromEnv({ DB_CLUSTER_ARN: "cluster", DB_SECRET_ARN: "secret", DB_NAME: "db" }),
-    ).toEqual({ resourceArn: "cluster", secretArn: "secret", database: "db" });
+    ).toEqual({ driver: "data-api", resourceArn: "cluster", secretArn: "secret", database: "db" });
+  });
+
+  it("prefers a direct PostgreSQL connection when DATABASE_URL is set", () => {
+    expect(
+      dbConfigFromEnv({ DATABASE_URL: "postgres://localhost/db", DB_CLUSTER_ARN: "x" }),
+    ).toEqual({ driver: "postgres", url: "postgres://localhost/db" });
   });
 
   it("fails fast when a setting is missing", () => {
@@ -78,9 +84,21 @@ describe("dbConfigFromEnv", () => {
 });
 
 describe("createDb", () => {
-  it("builds a Drizzle instance bound to the cluster", () => {
-    const db = createDb({ resourceArn: "cluster", secretArn: "secret", database: "db" });
+  it("builds a Data API instance bound to the cluster", () => {
+    const rdsData = vi.fn(() => createRdsDataClient());
+    const db = createDb(
+      { driver: "data-api", resourceArn: "cluster", secretArn: "secret", database: "db" },
+      rdsData,
+    );
     expect(db.query.jobs).toBeDefined();
+    expect(rdsData).toHaveBeenCalledOnce();
+  });
+
+  it("builds a node-postgres instance without connecting", () => {
+    const rdsData = vi.fn(() => createRdsDataClient());
+    const db = createDb({ driver: "postgres", url: "postgres://localhost:1/db" }, rdsData);
+    expect(db.query.jobs).toBeDefined();
+    expect(rdsData).not.toHaveBeenCalled();
   });
 
   it("waits with real timers by default", async () => {
