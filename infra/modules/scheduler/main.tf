@@ -22,7 +22,10 @@ locals {
   pipeline_starter_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:${var.name}-pipeline-starter"
 }
 
-# Dedicated to schedules managed from config/: the sync deletes anything else in this group.
+# Dedicated to schedules managed from config/ (docs/design.md §4). config-apply and the reconciler
+# delete every schedule in this group that the database does not have, so do not add schedules to it
+# from Terraform (aws_scheduler_schedule) or by hand: they are deleted within 10 minutes. Schedules
+# that are not jobs belong in a group of their own.
 resource "aws_scheduler_schedule_group" "this" {
   name = var.name
 }

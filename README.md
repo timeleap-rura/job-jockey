@@ -151,7 +151,7 @@ pnpm --filter @job-jockey/core db:generate --name <change>
 2. GitHub の environment (`dev` / `stg` / `prd`) を作り、変数 `AWS_DEPLOY_ROLE_ARN` と `TFSTATE_BUCKET` に bootstrap の output を設定する。`stg` と `prd` には required reviewers を付ける。
    - リポジトリの変数 `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` に、output `config_plan_role_arn` を設定する。PR に `jobctl diff` をコメントするのに使う。設定されていない環境は飛ばされる。
 3. `infra/envs/<env>/terraform.tfvars` と `config/envs/<env>.yaml` の TODO を埋める (アカウント ID、許可する IP、ドメイン、グループ名、アラームの宛先など)。
-4. デプロイする。`dev` は main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。
+4. デプロイする。`dev` は main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。前回のデプロイから `config/` しか変わっていなければ、設定の反映だけが行われる。
 5. Google Workspace で SAML アプリを作る。
    - ACS URL と Entity ID には `terraform output saml_sp_settings` の値を入れる。
    - 属性マッピングで、`email` (Primary email) と、グループメンバーシップ (`groups`) を送るようにする。

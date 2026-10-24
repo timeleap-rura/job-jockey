@@ -355,10 +355,12 @@ spec:
 
 - PR: CI が `jobctl validate` (全環境の静的な検証) を実行する。`config/` を変える PR では、`jobctl diff --env dev|stg|prd` の結果を環境ごとに PR にコメントする (`.github/workflows/config.yml`)。
 - main へのマージ: dev に自動で apply する。stg / prd は GitHub Environments の承認を経て apply する (`deploy` ワークフロー)。
+  - その環境の最後に成功したデプロイから `config/` しか変わっていなければ、Terraform・マイグレーション・コンソールは飛ばし、`jobctl apply` だけを行う。ほかにも変わっていれば、従来どおり全体をデプロイして最後に設定を反映する (マイグレーションの後に反映するため)。入力 `full` で全体のデプロイを強制できる。
 - `jobctl` は `config/` の YAML を読んで Lambda に送るだけで、検証と反映はサーバー側で行う。クライアントを信用しないため。
 - **検証**: 静的な検証 (スキーマ、名前とファイル名の一致、変数の置換、参照、DAG の循環) と、AWS 側の確認 (ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり `job-jockey:managed=true` タグを持つこと、ECS クラスターと通知先シークレットがあること)。どちらも plan の時点で行うので、PR で分かる。
 - **apply**: `config-apply` Lambda が、advisory lock を取った 1 トランザクションの中で、現在の状態の読み込み → 差分計算 → DB 更新を行う。変更があれば `config_revisions` に git SHA と差分を、`audit_logs` に実行者を記録する。
 - **Scheduler への反映**: DB のコミット後に、DB の状態に Scheduler を合わせる (作成・更新・削除)。DB が正であり、Scheduler の更新に失敗しても DB は戻さない。失敗は apply の結果として返し、次の apply か reconciler (10 分ごと) が直す。変更がない apply でも同期は行う。
+- **Scheduler グループはこのシステム専用**: Terraform が作るのはグループ (`infra/modules/scheduler`) だけで、中のスケジュールは config-apply と reconciler だけが管理する。同期は DB にないスケジュールをグループから削除するので、Terraform (`aws_scheduler_schedule`) や手でこのグループにスケジュールを足すと、10 分以内に消える。ジョブ以外のスケジュールは別のグループに置く。
 - 設定ファイルから消えたリソースは削除扱い (Scheduler も削除、DB は論理削除。通知先は参照されないので物理削除)。
 - Scheduler のスケジュール名は `<job|pipeline>.<名前>.<スケジュール名>`。64 文字を超える場合は切り詰めてハッシュを付ける。スケジュールの入力は id だけで、定義やスケジュールの `input` は実行時に DB から読む。
 - **権限の分離**: 同じコードを 2 つの Lambda としてデプロイする。`config-apply` (deploy ワークフローだけが呼べる) と、`config-plan` (`CONFIG_APPLY_MODE=plan` で apply を拒否し、Scheduler への書き込み権限も持たない)。PR のワークフローが引き受けられるロールは `config-plan` しか呼べないので、PR から設定を反映することはできない。

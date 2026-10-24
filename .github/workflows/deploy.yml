@@ -7,7 +7,12 @@ name: deploy
 #   AWS_DEPLOY_ROLE_ARN  output deploy_role_arn of infra/bootstrap
 #   TFSTATE_BUCKET       output tfstate_bucket of infra/bootstrap
 #
-# A push to main that only changes config/ also deploys, which applies the config to dev.
+# Only config/ applied: when nothing outside config/ changed since the last successful deploy of
+# the environment, Terraform, migrations and the console are skipped and only `jobctl apply` runs.
+# Without such a deploy (the first one, or one before run-name was set), everything is deployed.
+# The input `full` forces a full deploy.
+
+run-name: deploy ${{ inputs.env || 'dev' }}
 
 on:
   push:
@@ -18,8 +23,13 @@ on:
         description: Target environment
         type: choice
         options: [dev, stg, prd]
+      full:
+        description: Deploy everything even if only config/ changed
+        type: boolean
+        default: false
 
 permissions:
+  actions: read
   contents: read
   id-token: write
 
@@ -36,20 +46,38 @@ jobs:
       TF_IN_AUTOMATION: "1"
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: jdx/mise-action@v3
 
+      - name: decide what to deploy
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Not piped, so that a failure of the script fails the step.
+          scope="$(scripts/deploy-scope.sh "${{ inputs.env || 'dev' }}" "${{ inputs.full || false }}")"
+          echo "$scope" | tee -a "$GITHUB_OUTPUT"
+          if [ "$scope" = "infra=false" ]; then
+            echo "Only config/ changed since the last successful deploy; applying the config only." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+      - if: steps.scope.outputs.infra == 'true'
+        run: pnpm build
 
       - uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ap-northeast-1
 
-      - name: terraform apply
-        run: |
-          terraform -chdir="$TF_DIR" init -input=false -backend-config="bucket=${{ vars.TFSTATE_BUCKET }}"
-          terraform -chdir="$TF_DIR" apply -input=false -auto-approve
+      # Initialised even for a config-only deploy, to read the outputs.
+      - name: terraform init
+        run: terraform -chdir="$TF_DIR" init -input=false -backend-config="bucket=${{ vars.TFSTATE_BUCKET }}"
+
+      - if: steps.scope.outputs.infra == 'true'
+        name: terraform apply
+        run: terraform -chdir="$TF_DIR" apply -input=false -auto-approve
 
       - name: read outputs
         id: tf
@@ -58,7 +86,8 @@ jobs:
             echo "$key=$(terraform -chdir="$TF_DIR" output -raw "$key")" >> "$GITHUB_OUTPUT"
           done
 
-      - name: migrate database
+      - if: steps.scope.outputs.infra == 'true'
+        name: migrate database
         run: |
           aws lambda invoke --function-name "${{ steps.tf.outputs.migrate_function_name }}" \
             --cli-read-timeout 310 /tmp/migrate.json > /tmp/invoke.json
@@ -73,7 +102,8 @@ jobs:
             --git-sha "$GITHUB_SHA" --actor "github:$GITHUB_ACTOR" --format markdown | tee config-apply.md
           cat config-apply.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: upload console
+      - if: steps.scope.outputs.infra == 'true'
+        name: upload console
         run: |
           bucket="${{ steps.tf.outputs.console_bucket }}"
           # config.json is owned by Terraform.

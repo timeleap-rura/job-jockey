@@ -25,6 +25,10 @@ PR では CI が `jobctl diff` を環境ごとに実行し、差分を PR にコ
 - ECS のクラスターがあること
 - 通知先のシークレットがあること
 
+マージ後の `deploy` ワークフローは、`config/` しか変わっていなければ設定の反映だけを行う (Terraform は動かない)。
+
+スケジュールは、Terraform が作る EventBridge Scheduler のグループ (このシステム専用) に入る。このグループに Terraform や手でスケジュールを足すと、DB にないものとして消される。
+
 ローカルでは `pnpm dev:jobctl diff --config-dir config` のように、MiniStack に対して試せる (README の「ローカル開発環境」を参照)。
 
 ## Job

@@ -1,6 +1,7 @@
 // Makes EventBridge Scheduler match the schedules in the database. The database is the source of
 // truth: config apply writes it first and then syncs, and the reconciler runs the same sync
-// periodically to repair failed syncs and manual changes.
+// periodically to repair failed syncs and manual changes. It deletes every schedule in the group that
+// the database does not have, so the group is dedicated to this system (infra/modules/scheduler).
 import type { ScheduleRegistry, ScheduleSpec } from "../ports/index.ts";
 import { canonicalJson } from "./plan.ts";
 import type { ActiveSchedule } from "./repository.ts";
