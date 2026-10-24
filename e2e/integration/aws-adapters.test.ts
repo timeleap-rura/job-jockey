@@ -201,10 +201,39 @@ describe("AwsResourceInspector", () => {
     });
     expect(await inspector.getContainerLogConfig(arn, "sidecar")).toBeNull();
     expect(await inspector.getContainerLogConfig(arn, "missing")).toBeNull();
+    expect(await inspector.getTaskRoles(arn)).toEqual({
+      taskRoleArn: null,
+      executionRoleArn: null,
+    });
     // Running tasks needs Docker in MiniStack (docs/design.md §2.9), so there are none to find.
     expect(
       await inspector.listTasksStartedBy(cluster.cluster?.clusterArn as string, "execution-1"),
     ).toEqual([]);
+  });
+
+  it("returns the roles a task definition passes to its tasks, or null", async () => {
+    const ecs = new ECSClient(config);
+    const taskRoleArn = `arn:aws:iam::${ACCOUNT_ID}:role/job-jockey/etl-task`;
+    const td = await ecs.send(
+      new RegisterTaskDefinitionCommand({
+        family: "with-roles",
+        requiresCompatibilities: ["FARGATE"],
+        networkMode: "awsvpc",
+        cpu: "256",
+        memory: "512",
+        taskRoleArn,
+        executionRoleArn: "etl-exec",
+        containerDefinitions: [{ name: "main", image: "busybox", essential: true }],
+      }),
+    );
+    const inspector = new AwsResourceInspector(new LambdaClient(config), ecs);
+    expect(await inspector.getTaskRoles(td.taskDefinition?.taskDefinitionArn as string)).toEqual({
+      taskRoleArn,
+      executionRoleArn: "etl-exec",
+    });
+    expect(
+      await inspector.getTaskRoles(`arn:aws:ecs:${REGION}:${ACCOUNT_ID}:task-definition/missing:1`),
+    ).toBeNull();
   });
 });
 

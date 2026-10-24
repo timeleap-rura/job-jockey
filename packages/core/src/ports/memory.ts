@@ -49,10 +49,20 @@ export class MemoryResourceInspector implements ResourceInspector {
   readonly logConfigs = new Map<string, { logGroup: string; streamPrefix: string }>();
   // "<cluster ARN>#<startedBy>" -> task ARNs.
   readonly tasks = new Map<string, string[]>();
+  // Task definition ARN -> roles. Task definitions added without roles pass none.
+  readonly taskRoles = new Map<
+    string,
+    { taskRoleArn: string | null; executionRoleArn: string | null }
+  >();
 
   add(arn: string, tags: Record<string, string> = {}) {
     this.resources.set(arn, tags);
     return this;
+  }
+
+  async getTaskRoles(taskDefinitionArn: string) {
+    if (!this.resources.has(taskDefinitionArn)) return null;
+    return this.taskRoles.get(taskDefinitionArn) ?? { taskRoleArn: null, executionRoleArn: null };
   }
 
   async getTags(arn: string) {

@@ -44,6 +44,23 @@ export class AwsResourceInspector implements ResourceInspector {
     return { logGroup, streamPrefix };
   }
 
+  async getTaskRoles(taskDefinitionArn: string) {
+    try {
+      const td = await this.ecs.send(
+        new DescribeTaskDefinitionCommand({ taskDefinition: taskDefinitionArn }),
+      );
+      if (td.taskDefinition?.status !== "ACTIVE") return null;
+      // AWS leaves out roles that are not set; MiniStack returns "".
+      return {
+        taskRoleArn: td.taskDefinition.taskRoleArn || null,
+        executionRoleArn: td.taskDefinition.executionRoleArn || null,
+      };
+    } catch (e) {
+      if (e instanceof Error && e.name === "ClientException") return null;
+      throw e;
+    }
+  }
+
   async listTasksStartedBy(clusterArn: string, startedBy: string) {
     const arns: string[] = [];
     for (const desiredStatus of [DesiredStatus.RUNNING, DesiredStatus.STOPPED]) {

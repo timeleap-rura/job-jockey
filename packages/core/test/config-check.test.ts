@@ -1,5 +1,10 @@
-import { expect, test } from "vitest";
-import { checkResources, MANAGED_TAG } from "../src/config/check.ts";
+import { describe, expect, test } from "vitest";
+import {
+  checkResources,
+  JOB_ROLE_PATH,
+  MANAGED_TAG,
+  SYSTEM_ROLE_PATH,
+} from "../src/config/check.ts";
 import type { DesiredJob, DesiredState } from "../src/config/model.ts";
 import { MemoryResourceInspector, MemorySecretStore } from "../src/ports/memory.ts";
 import { ACCOUNT, functionArn, REGION } from "./support/config.ts";
@@ -98,12 +103,99 @@ test("reports missing, unmanaged and foreign targets and missing secrets", async
   ]);
 });
 
+describe("roles of ECS task definitions", () => {
+  const role = (path: string, account = ACCOUNT) => `arn:aws:iam::${account}:role${path}`;
+  const check = async (taskRoleArn: string | null, executionRoleArn: string | null = null) => {
+    const inspector = new MemoryResourceInspector().add(taskDefinition, managed).add(cluster);
+    inspector.taskRoles.set(taskDefinition, { taskRoleArn, executionRoleArn });
+    return checkResources(state([ecsJob("etl")]), deps(inspector));
+  };
+  const error = (message: string) => [
+    {
+      file: "jobs/etl.yaml",
+      path: "spec.target.taskDefinitionArn",
+      message: `${taskDefinition}: ${message}`,
+    },
+  ];
+
+  test("accepts roles under /job-jockey/, at any depth, and task definitions without roles", async () => {
+    expect(
+      await check(role("/job-jockey/etl-task"), role("/job-jockey/teams/data/etl-exec")),
+    ).toEqual([]);
+    expect(await check(null, null)).toEqual([]);
+  });
+
+  test("rejects roles outside /job-jockey/", async () => {
+    expect(await check(role("/etl-task"))).toEqual(
+      error(`task role ${role("/etl-task")} must be under the IAM path ${JOB_ROLE_PATH}`),
+    );
+    // A path that only starts with the same letters.
+    expect(await check(role("/job-jockey-other/etl"))).toEqual(
+      error(
+        `task role ${role("/job-jockey-other/etl")} must be under the IAM path ${JOB_ROLE_PATH}`,
+      ),
+    );
+    // A role named "job-jockey" at the root has the path "/".
+    expect(await check(role("/job-jockey"))).toEqual(
+      error(`task role ${role("/job-jockey")} must be under the IAM path ${JOB_ROLE_PATH}`),
+    );
+    // Task definitions may give a role name, which is a role at the root.
+    expect(await check("etl-task")).toEqual(
+      error(`task role etl-task must be under the IAM path ${JOB_ROLE_PATH}`),
+    );
+  });
+
+  test("rejects this system's own roles", async () => {
+    const system = role("/job-jockey/system/job-jockey-dev-job-runner");
+    expect(await check(null, system)).toEqual(
+      error(
+        `execution role ${system} is one of job-jockey's own roles (${SYSTEM_ROLE_PATH}) and cannot be used by jobs`,
+      ),
+    );
+  });
+
+  test("rejects roles of other accounts and ARNs that are not roles", async () => {
+    const foreign = role("/job-jockey/etl", "999999999999");
+    const user = `arn:aws:iam::${ACCOUNT}:user/job-jockey/etl`;
+    expect(await check(foreign, user)).toEqual(
+      error(
+        `task role ${foreign} must be a role of account ${ACCOUNT}; execution role ${user} must be a role of account ${ACCOUNT}`,
+      ),
+    );
+  });
+
+  test("reports a task definition that disappears between the checks", async () => {
+    const inspector = new MemoryResourceInspector().add(taskDefinition, managed).add(cluster);
+    inspector.getTaskRoles = async () => null;
+    expect(await checkResources(state([ecsJob("etl")]), deps(inspector))).toEqual([
+      {
+        file: "jobs/etl.yaml",
+        path: "spec.target.taskDefinitionArn",
+        message: `${taskDefinition} does not exist`,
+      },
+    ]);
+  });
+
+  test("does not look at the roles of task definitions that fail the other checks", async () => {
+    const inspector = new MemoryResourceInspector().add(taskDefinition).add(cluster);
+    inspector.taskRoles.set(taskDefinition, { taskRoleArn: role("/etl"), executionRoleArn: null });
+    expect(await checkResources(state([ecsJob("etl")]), deps(inspector))).toEqual([
+      {
+        file: "jobs/etl.yaml",
+        path: "spec.target.taskDefinitionArn",
+        message: `${taskDefinition} must have the tag ${MANAGED_TAG}=true`,
+      },
+    ]);
+  });
+});
+
 test("limits concurrent lookups", async () => {
   let active = 0;
   let peak = 0;
   const inspector = {
     ...new MemoryResourceInspector(),
     getContainerLogConfig: async () => null,
+    getTaskRoles: async () => ({ taskRoleArn: null, executionRoleArn: null }),
     listTasksStartedBy: async () => [],
     async getTags() {
       active++;

@@ -22,6 +22,7 @@ pnpm jobctl validate                  # 構文と参照の検証 (AWS には触�
 
 PR では CI が `jobctl diff` を環境ごとに実行し、差分を PR にコメントする。`diff` は AWS 側の確認もする:
 - ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり、タグ `job-jockey:managed=true` が付いていること
+- ECS のタスクロール・実行ロールが、同じアカウントの IAM パス `/job-jockey/` の下にあること (`/job-jockey/system/` は不可)
 - ECS のクラスターがあること
 - 通知先のシークレットがあること
 

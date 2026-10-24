@@ -40,6 +40,11 @@ export interface ResourceInspector {
     taskDefinitionArn: string,
     containerName: string,
   ): Promise<{ logGroup: string; streamPrefix: string } | null>;
+  // The roles an ECS task definition passes to its tasks, as registered (an ARN or a role name), or
+  // null if the task definition does not exist.
+  getTaskRoles(
+    taskDefinitionArn: string,
+  ): Promise<{ taskRoleArn: string | null; executionRoleArn: string | null } | null>;
   // ARNs of the ECS tasks started with the given `startedBy` (running or recently stopped).
   listTasksStartedBy(clusterArn: string, startedBy: string): Promise<string[]>;
 }
