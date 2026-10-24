@@ -27,6 +27,8 @@ export async function startMiniStack(network?: StartedNetwork): Promise<{
 }> {
   let image = new GenericContainer(MINISTACK_IMAGE)
     .withExposedPorts(4566)
+    // As in compose.yaml: Lambdas inside MiniStack (the notifier) reach servers on the host.
+    .withExtraHosts([{ host: "host.docker.internal", ipAddress: "host-gateway" }])
     .withWaitStrategy(Wait.forHttp("/_ministack/health", 4566));
   if (network) image = image.withNetwork(network);
   const container = await image.start();

@@ -1,5 +1,6 @@
 // In-memory implementations of the ports for unit tests.
 import type {
+  EventQueue,
   LogEvent,
   LogQuery,
   LogStore,
@@ -161,14 +162,35 @@ export class MemoryLogStore implements LogStore {
 }
 
 export class MemorySecretStore implements SecretStore {
-  readonly names = new Set<string>();
+  readonly values = new Map<string, string>();
 
-  add(name: string) {
-    this.names.add(name);
+  add(name: string, value = `https://hooks.example.com/${name}`) {
+    this.values.set(name, value);
     return this;
   }
 
   async exists(name: string) {
-    return this.names.has(name);
+    return this.values.has(name);
+  }
+
+  async get(name: string) {
+    const value = this.values.get(name);
+    if (value === undefined) throw new Error(`secret ${name} does not exist`);
+    return value;
+  }
+}
+
+export class MemoryEventQueue implements EventQueue {
+  readonly sent: unknown[] = [];
+  // Makes the next send fail, to test error handling.
+  failNextSend: Error | null = null;
+
+  async send(messages: unknown[]) {
+    if (this.failNextSend) {
+      const e = this.failNextSend;
+      this.failNextSend = null;
+      throw e;
+    }
+    this.sent.push(...structuredClone(messages));
   }
 }

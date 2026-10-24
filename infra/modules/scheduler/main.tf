@@ -119,3 +119,7 @@ output "inspect_policy_json" {
     ]
   })
 }
+
+output "dead_letter_queue_name" {
+  value = aws_sqs_queue.dead_letter.name
+}

@@ -4,12 +4,26 @@ import { Hono } from "hono";
 import { type LocalUser, SPA_CLIENT_ID } from "./constants.ts";
 import type { MockIdp } from "./idp.ts";
 
+// Slack messages the notifier posted to the local destination (infra/envs/local points its webhook
+// secret at /__dev/slack), newest last.
+const MAX_SLACK_MESSAGES = 100;
+
 // What CloudFront and S3 serve in AWS, minus the console's static files: /api/* goes to the API
-// app and /config.json points the console at the mock IdP. /__dev/user switches who signs in.
-// `executions` connects the API to the local database and MiniStack (see localAwsEnv).
+// app and /config.json points the console at the mock IdP. /__dev/user switches who signs in, and
+// /__dev/slack stands in for Slack's Incoming Webhooks. `executions` connects the API to the local
+// database and MiniStack (see localAwsEnv).
 export const createLocalRoutes = (idp: MockIdp, executions: () => ExecutionServiceDeps) => {
   const api = createApp({ verifier: idp.verifier, executions });
+  const slack: unknown[] = [];
   return new Hono()
+    .post("/__dev/slack", async (c) => {
+      const message = await c.req.json<{ text?: string }>();
+      slack.push(message);
+      slack.splice(0, Math.max(0, slack.length - MAX_SLACK_MESSAGES));
+      console.log(`Slack    ${message.text ?? JSON.stringify(message)}`);
+      return c.text("ok");
+    })
+    .get("/__dev/slack", (c) => c.json(slack))
     .get("/__dev/user", (c) => c.json(idp.currentUser()))
     .put("/__dev/user", async (c) => {
       await idp.setCurrentUser(await c.req.json<LocalUser>());

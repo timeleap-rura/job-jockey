@@ -208,12 +208,42 @@ spec:
     );
   });
 
+  test("defaults maxWaitSeconds for queue, and allows it only there", () => {
+    const concurrencyOf = (spec: string) => {
+      const result = loadConfig(
+        { ...baseFiles(), "jobs/ingest.yaml": jobFile("ingest", spec) },
+        "dev",
+      );
+      return result.state?.jobs.find((j) => j.name === "ingest")?.concurrency;
+    };
+    expect(concurrencyOf("concurrency: { policy: queue, max: 2 }")).toEqual({
+      policy: "queue",
+      max: 2,
+      maxWaitSeconds: 3600,
+    });
+    expect(concurrencyOf("concurrency: { policy: queue, maxWaitSeconds: 600 }")).toEqual({
+      policy: "queue",
+      max: 1,
+      maxWaitSeconds: 600,
+    });
+    const errors = errorsOf({
+      ...baseFiles(),
+      "jobs/ingest.yaml": jobFile("ingest", "concurrency: { policy: skip, maxWaitSeconds: 600 }"),
+    });
+    expect(errors).toContainEqual(
+      expect.objectContaining({
+        path: "spec.concurrency.maxWaitSeconds",
+        message: "maxWaitSeconds only applies to policy: queue",
+      }),
+    );
+  });
+
   test("rejects unknown keys, wrong kinds and bad values with paths", () => {
     const errors = errorsOf({
       ...baseFiles(),
       "jobs/a.yaml": jobFile("a", "timeoutSecond: 10"),
       "jobs/b.yaml": jobFile("b").replace("kind: Job", "kind: Pipeline"),
-      "jobs/c.yaml": jobFile("c", "timeoutSeconds: 0\nconcurrency: { policy: queue }"),
+      "jobs/c.yaml": jobFile("c", "timeoutSeconds: 0\nconcurrency: { policy: fifo }"),
       "jobs/d.yaml": jobFile("d").replace(/functionArn: .*/, "functionArn: not-an-arn"),
       "jobs/e.yaml": jobFile("e").replace("ownerTeam: platform", "ownerTeam: platform\n  extra: 1"),
     });

@@ -91,15 +91,19 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 
 ```yaml
 concurrency:
-  policy: allow | skip | queue # 初期実装は allow / skip。queue は後続
+  policy: allow | skip | queue
   max: 1
+  maxWaitSeconds: 3600 # queue だけ。既定 3600
 ```
 
 - `Prepare` で `SELECT ... FOR UPDATE` (ジョブ行ロック) を取り、実行中 (`RUNNING`) の件数を数える。同時に始まった実行どうしも互いを数えられる。
 - `allow`: 常に実行する (`max` は見ない)。
 - `skip`: 実行中が `max` 件以上なら、実行を `SKIPPED` として記録し、正常終了する。
-- `queue` (後続): Wait + ポーリングのループで、最大待機時間を超えたら `SKIPPED`。
+- `queue`: 空きがなければ、execution を `PENDING` のまま `queued_at` を記録し、`Queued` (Wait、20 秒) を経て `Prepare` に戻る。`Prepare` は毎回 `$$.Execution.Input` を読むので、何度戻っても同じ入力で判定できる。
+  - 空きは、待っている時間が長いものから順に渡す (自分より前の `queued_at` を持つ待ちの数 + 実行中の数 < `max` のときだけ実行する)。
+  - `maxWaitSeconds` を過ぎても空かなければ `SKIPPED` (`QueueTimeout`)。待っている間はジョブの `timeoutSeconds` に数えない。
 - パイプラインにも同じ設定を持たせる (パイプライン run 単位。pipeline-starter / API が `pipelines` 行をロックして、実行中の run を数える)。ノードの実行には、それぞれのジョブの設定も効く (ジョブの `skip` で飛ばされたノードは `SKIPPED`)。
+  - パイプラインの `queue`: 空きがなければ run を `PENDING` (`started_at` なし) で記録する。run が終わる (成功・失敗・停止・タイムアウト) たびに、同じ `pipelines` 行のロックの下で、古いものから空きの数だけ `RUNNING` にしてノードを起動する。`maxWaitSeconds` を過ぎた run は `SKIPPED` にする。取りこぼしは reconciler が拾う。待っている run は停止できる。
 
 ### 2.5 パイプライン (依存関係, fan-out / fan-in)
 
@@ -164,7 +168,7 @@ spec:
 - run のステータス: 全ノードが終わった時点で、失敗したノードが 1 つでもあれば `FAILED` (`error.cause` に失敗したノード)、なければ `SUCCEEDED`。`one_failed` のノードで後始末をしても、run は `FAILED` になる。停止は `ABORTED`、タイムアウトは `TIMED_OUT`、同時実行ポリシーで飛ばされたら `SKIPPED`。
 - ノードの入力: ジョブの `input` → ノードの `input` → run の入力 (スケジュールの `input`、手動実行の `override.input`) の順に浅くマージする。run の入力は全ノードに渡る。日付などはジョブ側で `context.scheduledAt` (run の予定時刻) から求める (テンプレート展開はしない)。
 - apply 時に、循環の検出、存在しないジョブやノードの参照、未知の `triggerRule` を検証する。
-- 後続の候補: 失敗したノードからの再実行 (`retry from failed`)。
+- **失敗したノードからの再実行** (`POST /pipeline-runs/{id}/retry`): 失敗・タイムアウト・停止した run を元に、新しい run を作る (`retry_of` に元の run)。定義と入力は元の run のスナップショットを使い、元の run で `SUCCEEDED` だったノードは、その execution を引き継いで `SUCCEEDED` にする。それ以外のノード (`SKIPPED` を含む) は判定し直す。同時実行ポリシーは通常の run と同じく効く。ジョブ自体の定義は実行時の最新を使うので、ジョブを直してから再実行できる。
 
 ### 2.6 ログ
 
@@ -176,8 +180,16 @@ spec:
 
 - Incoming Webhook の URL は 1 チャンネルに紐づく。設定ファイルでは、宛先を名前付きの `NotificationDestination` として定義し、ジョブ / パイプラインからは名前で参照する。
 - Webhook の URL はリポジトリに置かない。Secrets Manager (`job-scheduler/slack/<destination>`) に格納し、設定ファイルにはシークレット名だけを書く。値の投入は手動か別途の運用手順で行う。
-- 通知イベントは `failure` / `success` / `timeout` / `skipped` / `long_running`。
-- orchestrator → SQS → notifier Lambda → Slack。リトライと DLQ は SQS で持つ。notifier は VPC 外で動かす (NAT 不要)。
+- 通知イベントは `failure` (`FAILED`) / `success` (`SUCCEEDED`) / `timeout` (`TIMED_OUT`) / `skipped` (`SKIPPED`) / `long_running`。`ABORTED` (人が止めた、または run の停止・タイムアウトに巻き込まれた) は通知しない。
+  - ジョブの通知設定は、そのジョブの execution すべて (パイプラインのノードを含む) に効く。パイプラインの設定は run の結果に効く。
+  - `long_running` は宛先ごとに `longRunningAfterSeconds` を持ち、実行中の execution / run が `started_at` からその時間を過ぎたら 1 回送る。判定は reconciler (10 分ごと) なので、その分遅れる。
+- 経路: 生産者 → SQS → notifier Lambda → Slack。リトライと DLQ は SQS で持つ (5 回で DLQ。notifier は失敗したメッセージだけを返す `ReportBatchItemFailures`)。notifier は VPC 外で動かす。
+- **生産者**: 個々のイベントではなく、DB を掃除する (`packages/core/src/notifications`)。終了した (`finished_at` がある) のに `notified_at` が空の execution / run を、条件付き UPDATE で `notified_at` を立てて確保してから、メッセージを SQS に送る。送れなければ確保を戻す。
+  - orchestrator がイベントのたびに、reconciler が 10 分ごとに掃除する。これで、job-runner・停止・reconciler・queue のタイムアウトなど、どの経路で終わっても同じコードで 1 回だけ通知される (API だけで終わったもの、たとえば手動の停止で飛ばされた queue の run は、次の掃除まで遅れる)。
+  - `long_running` は `long_running_notified` (送ったしきい値の配列) を同じく条件付きで更新して確保する。
+  - 通知の仕組みを入れる前に終わっていた行は、マイグレーションで通知済みにする (デプロイ直後に過去分を送らない)。
+- メッセージ: `:x: Job *daily-report* FAILED after 3m` のような 1 行目、エラーの要約 (引用)、コンソールへのリンク (`CONSOLE_URL`)。
+- ローカル: `local-stack` が `/__dev/slack` で Webhook の代わりに受けてログに出す。MiniStack の中の notifier は `host.docker.internal` 経由で届く (compose.yaml の `extra_hosts`)。
 
 ```yaml
 apiVersion: job-scheduler/v1
@@ -209,7 +221,7 @@ AWS アカウントなしで開発できることを必須とする。`pnpm dev`
 | AWS        | Docker Compose の MiniStack。`infra/envs/local` を Terraform で apply する (下記)                  | 各サービス                          |
 | 設定       | `packages/local-stack/config` のサンプル設定を `jobctl --local` で反映する                         | `config/` を config-apply で反映    |
 - DB ドライバーは `DATABASE_URL` の有無で切り替える (`packages/core/src/db/client.ts`)。アプリのコードは共通の `Db` 型だけに依存させる。
-- `infra/envs/local` は、本番と同じ `scheduler` モジュール (Scheduler グループ、ロール、DLQ) と `runner` モジュール (job-runner ステートマシン、`runner-steps`・`orchestrator`・`pipeline-starter` の Lambda、イベントルール) に、サンプルのジョブ用 Lambda とシークレットを加えたもの。Lambda のバンドルは `pnpm dev` が先にビルドする。config-apply などの Lambda はデプロイせず、`jobctl --local` が同じコード (`packages/core` の config サービス) をプロセス内で動かす。
+- `infra/envs/local` は、本番と同じ `scheduler` モジュール (Scheduler グループ、ロール、DLQ) と `runner` モジュール (job-runner ステートマシン、`runner-steps`・`orchestrator`・`pipeline-starter` の Lambda、イベントルール)、`notifications` モジュール (キュー、DLQ、notifier) に、サンプルのジョブ用 Lambda とシークレットを加えたもの。Lambda のバンドルは `pnpm dev` が先にビルドする。config-apply などの Lambda はデプロイせず、`jobctl --local` が同じコード (`packages/core` の config サービス) をプロセス内で動かす。
 - ローカルの API (local-stack) は、AWS アダプターを MiniStack に向けて手動実行・停止・ログ取得を行う。サンプル設定のジョブ `extract` は 5 分ごとにスケジュールで実行される。パイプライン `sample-etl` (2 つの `extract` が `load` に fan-in) は手動実行できる。
 - e2e (`e2e/`) も同じ local-stack を使う。CI では、ブラウザ e2e を開発環境 (`pnpm dev`) に対しても実行し、開発環境が壊れていないことを担保する。
 
@@ -250,6 +262,8 @@ MiniStack 1.5.32 で確認した結果 (2026-10-24):
 | Terraform (AWS provider 6.x) で apply でき、再 plan で差分が出ない                               | 動く                                 |
 | MiniStack 上の Lambda から Docker Compose の PostgreSQL に接続する                               | 動く                                 |
 | ステータス変更イベント → EventBridge ルール → Lambda (orchestrator)                              | 動く (FAILED も届く)                 |
+| SQS → Lambda (イベントソースマッピング、notifier)                                                | 動く                                 |
+| MiniStack 上の Lambda から、ホストのサーバーへ (`host.docker.internal`、`extra_hosts` が必要)    | 動く                                 |
 | MiniStack 上の Lambda (orchestrator) から Step Functions を起動する (パイプラインの下流ノード)   | 動く                                 |
 | Scheduler の `rate` が Lambda (pipeline-starter) を起動する                                      | 動く                                 |
 | `ecs:runTask.sync`                                                                               | 未検証 (下記)                        |
@@ -269,19 +283,33 @@ MiniStack 上の Lambda (`runner-steps`、`orchestrator`、`pipeline-starter`) �
 
 上記以外の差や Scheduler のリトライ・`FlexibleTimeWindow` などは、デプロイ後に実環境で確認する。
 
+### 2.10 監視
+
+ジョブの失敗は Slack 通知でジョブの持ち主に届く。CloudWatch のアラームは、このシステム自身の不調を運用者に知らせる (`infra/modules/observability`、SNS トピック → `alarm_emails` のメール)。
+
+| アラーム                 | 条件                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `<role>-errors`          | システムの Lambda (API、config-apply、reconciler、runner-steps、orchestrator、pipeline-starter、notifier) のエラーが 5 分で 1 件以上 |
+| `reconciler-not-running` | reconciler が 3 周期 (30 分) 呼ばれていない (データがないことも異常とみなす)                                                         |
+| `<role>-dead-letters`    | 通知・Scheduler の DLQ にメッセージがある                                                                                            |
+| `api-5xx`                | ALB のターゲットの 5xx が 5 分で 5 件以上 (API は想定外のエラーを 500 で返すので Lambda のエラーにならない)                          |
+| `db-capacity`            | Aurora の `ACUUtilization` が 15 分 90% 超                                                                                           |
+
+ダッシュボード (環境名と同じ名前) には、ジョブの実行数 (job-runner の Started / Succeeded / Failed / TimedOut / Aborted)、Lambda のエラーと p95 時間、API のリクエスト・5xx・p95 応答時間、DLQ、Aurora の容量を並べる。
+
 ## 3. データモデル
 
-| テーブル                    | 主なカラム                                                                                                                                                                                                                                                                                                                                                                     |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `jobs`                      | id, name (unique), description, runner (`lambda`/`ecs`), target jsonb, default_input jsonb, timeout_sec, retry jsonb, concurrency jsonb, notifications jsonb, log_config jsonb, owner_team, config_revision, deleted_at                                                                                                                                                        |
-| `pipelines`                 | id, name (unique), description, nodes jsonb, concurrency jsonb, timeout_sec, notifications jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                                                                                      |
-| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, expression, timezone, enabled, input jsonb, start_at, end_at, scheduler_name                                                                                                                                                                                                                                              |
-| `notification_destinations` | id, name (unique), type (`slack_webhook`), secret_name, channel_label                                                                                                                                                                                                                                                                                                          |
-| `executions`                | id, job_id, schedule_id, trigger (`scheduled`/`manual`/`pipeline`), triggered_by, pipeline_run_id, node_id, override jsonb, sfn_execution_arn, status (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`TIMED_OUT`/`ABORTED`/`SKIPPED`), scheduled_at, started_at, finished_at, error jsonb, output jsonb, attempts jsonb (試行ごとの結果と RequestId / task ARN), job_snapshot jsonb |
-| `pipeline_runs`             | id, pipeline_id, schedule_id, trigger, triggered_by, override jsonb, status, pipeline_snapshot jsonb, error jsonb (飛ばした・止めた・タイムアウトした・失敗したノード), scheduled_at, started_at, finished_at。`(schedule_id, scheduled_at)` は一意                                                                                                                            |
-| `pipeline_run_nodes`        | pipeline_run_id, node_id, status (+ `UPSTREAM_FAILED`), execution_id                                                                                                                                                                                                                                                                                                           |
-| `config_revisions`          | id, git_sha, applied_by, applied_at, diff jsonb                                                                                                                                                                                                                                                                                                                                |
-| `audit_logs`                | id, actor, actor_type (`user`/`client`/`ci`), action, resource_type, resource_id, detail jsonb, at                                                                                                                                                                                                                                                                             |
+| テーブル                    | 主なカラム                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `jobs`                      | id, name (unique), description, runner (`lambda`/`ecs`), target jsonb, default_input jsonb, timeout_sec, retry jsonb, concurrency jsonb, notifications jsonb, log_config jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                                                             |
+| `pipelines`                 | id, name (unique), description, nodes jsonb, concurrency jsonb, timeout_sec, notifications jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                                                                                                                                           |
+| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, expression, timezone, enabled, input jsonb, start_at, end_at, scheduler_name                                                                                                                                                                                                                                                                                                   |
+| `notification_destinations` | id, name (unique), type (`slack_webhook`), secret_name, channel_label                                                                                                                                                                                                                                                                                                                                                               |
+| `executions`                | id, job_id, schedule_id, trigger (`scheduled`/`manual`/`pipeline`), triggered_by, pipeline_run_id, node_id, override jsonb, sfn_execution_arn, status (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`TIMED_OUT`/`ABORTED`/`SKIPPED`), scheduled_at, started_at, finished_at, error jsonb, output jsonb, attempts jsonb (試行ごとの結果と RequestId / task ARN), job_snapshot jsonb, queued_at, notified_at, long_running_notified jsonb |
+| `pipeline_runs`             | id, pipeline_id, schedule_id, trigger, triggered_by, override jsonb, status (`PENDING` は queue で待っている), pipeline_snapshot jsonb, retry_of, error jsonb (飛ばした・止めた・タイムアウトした・失敗したノード), scheduled_at, started_at, finished_at, notified_at, long_running_notified jsonb。`(schedule_id, scheduled_at)` は一意                                                                                           |
+| `pipeline_run_nodes`        | pipeline_run_id, node_id, status (+ `UPSTREAM_FAILED`), execution_id                                                                                                                                                                                                                                                                                                                                                                |
+| `config_revisions`          | id, git_sha, applied_by, applied_at, diff jsonb                                                                                                                                                                                                                                                                                                                                                                                     |
+| `audit_logs`                | id, actor, actor_type (`user`/`client`/`ci`), action, resource_type, resource_id, detail jsonb, at                                                                                                                                                                                                                                                                                                                                  |
 
 削除されたジョブ / パイプラインは `deleted_at` を立てる論理削除にする。実行履歴から参照され続けるため。
 
@@ -346,14 +374,16 @@ spec:
 
 コンソールの画面 (`apps/web`):
 
-| パス                                       | 内容                                                                                       |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `/jobs`, `/jobs/{name}`                    | 一覧。詳細は定義、スケジュール、手動実行フォーム、最近の実行                               |
-| `/pipelines`, `/pipelines/{name}`          | 一覧。詳細はノードのグラフと表、定義、スケジュール、手動実行フォーム、最近の run           |
-| `/executions?job=&status=&cursor=`         | 実行履歴 (絞り込みとページはアドレスに持つ)                                                |
-| `/executions/{id}`                         | 概要、試行、入力 (上書き) と出力、エラー、ログ (実行中は追従)、停止                        |
-| `/pipeline-runs?pipeline=&status=&cursor=` | run の履歴                                                                                 |
-| `/pipeline-runs/{id}`                      | ノードの状態を色分けしたグラフ (ノードから execution へ移動できる)、ノードの表、概要、停止 |
+| パス                                       | 内容                                                                                                                   |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `/jobs`, `/jobs/{name}`                    | 一覧。詳細は定義、スケジュール、手動実行フォーム、最近の実行                                                           |
+| `/pipelines`, `/pipelines/{name}`          | 一覧。詳細はノードのグラフと表、定義、スケジュール、手動実行フォーム、最近の run                                       |
+| `/executions?job=&status=&cursor=`         | 実行履歴 (絞り込みとページはアドレスに持つ)                                                                            |
+| `/executions/{id}`                         | 概要、試行、入力 (上書き) と出力、エラー、ログ (実行中は追従)、停止                                                    |
+| `/pipeline-runs?pipeline=&status=&cursor=` | run の履歴                                                                                                             |
+| `/pipeline-runs/{id}`                      | ノードの状態を色分けしたグラフ (ノードから execution へ移動できる)、ノードの表、概要、停止、失敗したノードからの再実行 |
+| `/audit?action=&cursor=`                   | 監査ログ (手動実行・停止・再実行・設定の反映)。対象の execution / run / 設定の変更へのリンク                           |
+| `/config-revisions/{id}`                   | 設定の反映 1 回分の変更 (git SHA、変更したリソースとフィールド)                                                        |
 - 実行中の execution / run は 3 秒ごと、一覧は 10 秒ごとに読み直す。
 - 手動実行・停止のボタンは、`/me` の権限に `execute` があるときだけ出す (API 側でも拒否される)。停止は確認ダイアログを挟む。
 - 手動実行フォームは、開くたびに Idempotency-Key を 1 つ作る。二重送信や、応答が届かなかったときの再送で、run が 2 つできない。
@@ -376,7 +406,9 @@ GET    /api/v1/executions/{id}/logs?nextToken=
 GET    /api/v1/pipeline-runs?pipeline=&status=&cursor=
 GET    /api/v1/pipeline-runs/{id}            (ノードごとの状態を含む)
 POST   /api/v1/pipeline-runs/{id}/stop
-GET    /api/v1/config/revisions
+POST   /api/v1/pipeline-runs/{id}/retry      (失敗したノードからの再実行。Idempotency-Key ヘッダ対応)
+GET    /api/v1/audit-logs?action=&actor=&resourceId=&cursor=
+GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 ```
 
 - `@hono/zod-openapi` でスキーマを定義し、OpenAPI を生成する。SPA からは Hono RPC クライアント (`hc`) で型安全に呼ぶ。
@@ -392,14 +424,14 @@ GET    /api/v1/config/revisions
 apps/
   web/              React + Vite + TanStack Query/Router
   api/              Hono (ALB → Lambda)
-  workers/          config-apply, migrate, reconciler, runner-steps (job-runner の Prepare / FinishAttempt), orchestrator, pipeline-starter, (後続: notifier)
+  workers/          config-apply, migrate, reconciler, runner-steps (job-runner の Prepare / FinishAttempt), orchestrator, pipeline-starter, notifier
   jobctl/           設定ファイルの validate / diff / apply CLI
 packages/
-  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止, triggerRule), ポートと AWS アダプター
+  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), 通知, 監査ログ, ポートと AWS アダプター
   local-stack/      ローカル開発: モック IdP, API サーバー, サンプル設定
 config/             ジョブ / パイプライン / 通知先の定義
 infra/
-  modules/          network, auth, database, api, frontend, scheduler, config_sync, runner, (後続: observability)
+  modules/          network, auth, database, api, frontend, scheduler, config_sync, runner, notifications, observability
   envs/{dev,stg,prd}/   アカウントごとの root module (S3 backend + use_lockfile)
   envs/local/       MiniStack 用の root module (ローカル開発、e2e)
   bootstrap/        tfstate バケット, GitHub Actions 用 OIDC ロール (deploy 用と config-plan 用)

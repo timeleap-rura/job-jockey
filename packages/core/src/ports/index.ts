@@ -96,4 +96,11 @@ export interface LogStore {
 // Secrets Manager. Values are only read by the notifier; config apply only checks existence.
 export interface SecretStore {
   exists(name: string): Promise<boolean>;
+  // The secret's string value (the notifier reads webhook URLs).
+  get(name: string): Promise<string>;
+}
+
+// SQS: messages for the notifier (docs/design.md §2.7).
+export interface EventQueue {
+  send(messages: unknown[]): Promise<void>;
 }

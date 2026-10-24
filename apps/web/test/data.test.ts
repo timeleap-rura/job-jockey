@@ -42,6 +42,8 @@ describe("createConsoleApi", () => {
     expect(last().path).toBe("/api/v1/executions/e1");
     await api.getPipelineRun("r1");
     expect(last().path).toBe("/api/v1/pipeline-runs/r1");
+    await api.getConfigRevision("c1");
+    expect(last().path).toBe("/api/v1/config/revisions/c1");
   });
 
   it("sends only the filters that are set", async () => {
@@ -50,6 +52,8 @@ describe("createConsoleApi", () => {
     expect(last().path).toBe("/api/v1/executions?job=extract&status=FAILED&limit=20");
     await api.listPipelineRuns({});
     expect(last().path).toBe("/api/v1/pipeline-runs");
+    await api.listAuditLogs({ action: "config.apply" });
+    expect(last().path).toBe("/api/v1/audit-logs?action=config.apply");
     await api.getLogs("e1", { since: 5 });
     expect(last().path).toBe("/api/v1/executions/e1/logs?since=5");
   });
@@ -67,6 +71,9 @@ describe("createConsoleApi", () => {
     expect([last().method, last().path]).toEqual(["POST", "/api/v1/executions/e1/stop"]);
     await api.stopPipelineRun("r1");
     expect(last().path).toBe("/api/v1/pipeline-runs/r1/stop");
+    await api.retryPipelineRun("r1", "k3");
+    expect([last().method, last().path]).toEqual(["POST", "/api/v1/pipeline-runs/r1/retry"]);
+    expect(last().req.headers.get("idempotency-key")).toBe("k3");
   });
 
   it("throws ApiError with the status and the API's message", async () => {

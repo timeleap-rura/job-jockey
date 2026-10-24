@@ -115,6 +115,7 @@ describe("pipeline runs", () => {
       triggeredBy: "scheduler",
       schedule: "nightly",
       status: "RUNNING",
+      retryOf: null,
       override: null,
       input: { full: true },
       timeoutSeconds: 3600,

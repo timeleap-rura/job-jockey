@@ -36,6 +36,9 @@ mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = { account_id = "000000000000" }
   }
+  mock_resource "aws_sns_topic" {
+    defaults = { arn = "arn:aws:sns:ap-northeast-1:000000000000:mock" }
+  }
   mock_resource "aws_sqs_queue" {
     defaults = { arn = "arn:aws:sqs:ap-northeast-1:000000000000:mock" }
   }
@@ -131,6 +134,12 @@ override_data {
   values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
 }
 
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.notifications.module.notifier.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
 variables {
   env                   = "test"
   vpc_cidr_block        = "10.40.0.0/16"
@@ -220,5 +229,41 @@ run "custom_domain_is_used_as_console_origin" {
   assert {
     condition     = output.console_url == "https://jobs.example.com"
     error_message = "The custom domain must be the console origin."
+  }
+}
+
+run "notifications_reach_slack_through_the_queue" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in [module.runner.orchestrator_environment, module.config_sync.reconciler_environment] :
+      env.NOTIFICATION_QUEUE_URL == module.notifications.environment.NOTIFICATION_QUEUE_URL && env.CONSOLE_URL == output.console_url
+    ])
+    error_message = "The orchestrator and the reconciler must queue notifications linking to this console."
+  }
+
+  assert {
+    condition = alltrue([
+      for jsons in [module.runner.orchestrator_policy_jsons, module.config_sync.reconciler_policy_jsons] :
+      contains(jsons, module.notifications.send_policy_json)
+    ])
+    error_message = "The orchestrator and the reconciler must be allowed to queue notifications."
+  }
+}
+
+run "the_system_is_alarmed" {
+  command = apply
+
+  assert {
+    condition = toset(keys(module.observability.alarmed_functions)) == toset([
+      "api", "config_apply", "reconciler", "notifier", "runner_steps", "orchestrator", "pipeline_starter",
+    ])
+    error_message = "Every Lambda of the system must have an error alarm."
+  }
+
+  assert {
+    condition     = toset(values(module.observability.alarmed_dead_letter_queues)) == toset([module.notifications.dead_letter_queue_name, module.scheduler.dead_letter_queue_name])
+    error_message = "Both dead-letter queues must have alarms."
   }
 }

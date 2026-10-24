@@ -45,6 +45,17 @@ variable "executions_policy_json" {
   type        = string
 }
 
+variable "notification_environment" {
+  description = "Lets the reconciler queue notifications (the notifications module's environment)."
+  type        = map(string)
+  default     = {}
+}
+
+variable "notification_policy_jsons" {
+  type    = list(string)
+  default = []
+}
+
 variable "reconcile_schedule" {
   type    = string
   default = "rate(10 minutes)"
@@ -77,8 +88,8 @@ module "reconciler" {
   source       = "../lambda_function"
   name         = "${var.name}-reconciler"
   source_dir   = var.reconciler_source_dir
-  environment  = local.environment
-  policy_jsons = [var.data_api_policy_json, var.sync_policy_json, var.executions_policy_json]
+  environment  = merge(local.environment, var.notification_environment)
+  policy_jsons = concat([var.data_api_policy_json, var.sync_policy_json, var.executions_policy_json], var.notification_policy_jsons)
   timeout      = 300
 }
 
@@ -111,4 +122,12 @@ output "config_plan_function_name" {
 
 output "reconciler_policy_jsons" {
   value = module.reconciler.policy_jsons
+}
+
+output "reconciler_environment" {
+  value = module.reconciler.environment
+}
+
+output "reconciler_function_name" {
+  value = module.reconciler.function_name
 }

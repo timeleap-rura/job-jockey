@@ -1,6 +1,6 @@
 // Read models for the API: pipelines and pipeline runs.
 import { and, asc, desc, eq, isNull, type SQL, sql } from "drizzle-orm";
-import type { PipelineNode } from "../config/model.ts";
+import type { Concurrency, Notification, PipelineNode } from "../config/model.ts";
 import type { Db } from "../db/client.ts";
 import { executions, pipelineRunNodes, pipelineRuns, pipelines, schedules } from "../db/schema.ts";
 import type { ExecutionErrorInfo, ExecutionStatus, RunOverride } from "../executions/model.ts";
@@ -13,8 +13,8 @@ export type PipelineView = {
   ownerTeam: string;
   nodes: PipelineNode[];
   timeoutSeconds: number;
-  concurrency: { policy: "allow" | "skip"; max: number };
-  notifications: { on: string[]; destination: string }[];
+  concurrency: Concurrency;
+  notifications: Notification[];
   manualRun: { overridable: string[] };
   schedules: ScheduleView[];
   updatedAt: string;
@@ -27,6 +27,8 @@ export type PipelineRunSummary = {
   triggeredBy: string;
   schedule: string | null;
   status: ExecutionStatus;
+  // The run this one retries.
+  retryOf: string | null;
   override: RunOverride | null;
   input: Record<string, unknown>;
   timeoutSeconds: number;
@@ -113,6 +115,7 @@ const runSummary = ({ run, pipelineName, scheduleName }: RunJoinRow): PipelineRu
     triggeredBy: run.triggeredBy,
     schedule: scheduleName,
     status: run.status,
+    retryOf: run.retryOf,
     override: run.override as RunOverride | null,
     input: snapshot.input,
     timeoutSeconds: snapshot.timeoutSeconds,

@@ -5,9 +5,10 @@
 // Each step changes the database in one transaction under a lock on the run row, so that nodes
 // finishing at the same time do not start a downstream node twice. Workflows are started after the
 // commit; a node whose workflow did not start stays PENDING and is started by the next advance.
-import { and, count, eq, inArray, isNull, type SQL } from "drizzle-orm";
-import type { PipelineNode } from "../config/model.ts";
+import { and, asc, count, eq, inArray, isNull, type SQL } from "drizzle-orm";
+import type { Concurrency, PipelineNode } from "../config/model.ts";
 import type { Tx } from "../config/repository.ts";
+import { DEFAULT_MAX_WAIT_SECONDS } from "../config/schema.ts";
 import type { Db } from "../db/client.ts";
 import { executions, jobs, pipelineRunNodes, pipelineRuns, pipelines } from "../db/schema.ts";
 import { stopWorkflow } from "../executions/manual.ts";
@@ -35,6 +36,9 @@ export type NewRun = {
   // A schedule's input (scheduled runs).
   scheduleInput: Record<string, unknown>;
   override: RunOverride | null;
+  // A retry of a finished run: its definition as that run used it, and the nodes that succeeded
+  // there (node id → execution id), which are not run again.
+  retry?: { of: string; snapshot: PipelineSnapshot; succeeded: Map<string, string> };
 };
 
 // Locked while counting running runs, so that runs of the same pipeline starting at once see each
@@ -46,41 +50,24 @@ export async function lockPipeline(tx: Tx, where: SQL): Promise<PipelineRow> {
   return pipeline;
 }
 
-// Records a run of `pipeline` (locked by the caller) with all of its nodes PENDING, or SKIPPED by
-// the concurrency policy. A repeated delivery of the same schedule returns the first run.
+// Records a run of `pipeline` (locked by the caller) with all of its nodes PENDING (queued, or
+// SKIPPED, by the concurrency policy). A repeated delivery of the same schedule returns the first
+// run.
 export async function createRun(
   tx: Tx,
   pipeline: PipelineRow,
   run: NewRun,
   now: Date,
 ): Promise<{ id: string; created: boolean }> {
-  const nodes = pipeline.nodes as PipelineNode[];
-  const names = [...new Set(nodes.map((n) => n.job))];
-  const jobRows = await tx
-    .select({ id: jobs.id, name: jobs.name })
-    .from(jobs)
-    .where(and(inArray(jobs.name, names), isNull(jobs.deletedAt)));
-  const jobIds = new Map(jobRows.map((j) => [j.name, j.id]));
-  const missing = names.filter((n) => !jobIds.has(n));
-  if (missing.length > 0) {
-    throw new Error(
-      `pipeline "${pipeline.name}" uses jobs that do not exist: ${missing.join(", ")}`,
-    );
-  }
-  const snapshot: PipelineSnapshot = {
-    pipelineName: pipeline.name,
-    input: { ...run.scheduleInput, ...(run.override?.input ?? {}) },
-    timeoutSeconds: run.override?.timeoutSeconds ?? pipeline.timeoutSec,
-    nodes: nodes.map((n) => ({ ...n, jobId: jobIds.get(n.job) as string })),
-  };
-
-  const concurrency = pipeline.concurrency as { policy: "allow" | "skip"; max: number };
-  const [running] = await tx
-    .select({ n: count() })
-    .from(pipelineRuns)
-    .where(and(eq(pipelineRuns.pipelineId, pipeline.id), eq(pipelineRuns.status, "RUNNING")));
-  const runningCount = running?.n ?? 0;
+  const snapshot = run.retry?.snapshot ?? (await snapshotOf(tx, pipeline, run));
+  const nodes = snapshot.nodes;
+  const concurrency = pipeline.concurrency as Concurrency;
+  const runningCount = await countRuns(tx, pipeline.id, "RUNNING");
   const skip = concurrency.policy === "skip" && runningCount >= concurrency.max;
+  // Queued runs (PENDING) start in arrival order as running ones finish (promoteQueuedRuns).
+  const queue =
+    concurrency.policy === "queue" &&
+    runningCount + (await countRuns(tx, pipeline.id, "PENDING")) >= concurrency.max;
 
   const [inserted] = await tx
     .insert(pipelineRuns)
@@ -90,7 +77,8 @@ export async function createRun(
       trigger: run.trigger,
       triggeredBy: run.triggeredBy,
       override: run.override && Object.keys(run.override).length > 0 ? run.override : null,
-      status: skip ? "SKIPPED" : "RUNNING",
+      retryOf: run.retry?.of ?? null,
+      status: skip ? "SKIPPED" : queue ? "PENDING" : "RUNNING",
       pipelineSnapshot: snapshot,
       error: skip
         ? {
@@ -99,7 +87,7 @@ export async function createRun(
           }
         : null,
       scheduledAt: run.scheduledAt,
-      startedAt: now,
+      startedAt: queue ? null : now,
       finishedAt: skip ? now : null,
     })
     .onConflictDoNothing()
@@ -117,14 +105,52 @@ export async function createRun(
     return { id: (existing as { id: string }).id, created: false };
   }
   await tx.insert(pipelineRunNodes).values(
-    nodes.map((n) => ({
-      pipelineRunId: inserted.id,
-      nodeId: n.id,
-      status: skip ? ("SKIPPED" as const) : ("PENDING" as const),
-    })),
+    nodes.map((n) => {
+      const carried = run.retry?.succeeded.get(n.id);
+      if (skip) return { pipelineRunId: inserted.id, nodeId: n.id, status: "SKIPPED" as const };
+      return carried
+        ? {
+            pipelineRunId: inserted.id,
+            nodeId: n.id,
+            status: "SUCCEEDED" as const,
+            executionId: carried,
+          }
+        : { pipelineRunId: inserted.id, nodeId: n.id, status: "PENDING" as const };
+    }),
   );
   return { id: inserted.id, created: true };
 }
+
+// The current definition, with its jobs resolved to ids.
+async function snapshotOf(tx: Tx, pipeline: PipelineRow, run: NewRun): Promise<PipelineSnapshot> {
+  const nodes = pipeline.nodes as PipelineNode[];
+  const names = [...new Set(nodes.map((n) => n.job))];
+  const jobRows = await tx
+    .select({ id: jobs.id, name: jobs.name })
+    .from(jobs)
+    .where(and(inArray(jobs.name, names), isNull(jobs.deletedAt)));
+  const jobIds = new Map(jobRows.map((j) => [j.name, j.id]));
+  const missing = names.filter((n) => !jobIds.has(n));
+  if (missing.length > 0) {
+    throw new Error(
+      `pipeline "${pipeline.name}" uses jobs that do not exist: ${missing.join(", ")}`,
+    );
+  }
+  return {
+    pipelineName: pipeline.name,
+    input: { ...run.scheduleInput, ...(run.override?.input ?? {}) },
+    timeoutSeconds: run.override?.timeoutSeconds ?? pipeline.timeoutSec,
+    nodes: nodes.map((n) => ({ ...n, jobId: jobIds.get(n.job) as string })),
+  };
+}
+
+const countRuns = async (tx: Tx, pipelineId: string, status: "RUNNING" | "PENDING") => {
+  const [row] = await tx
+    .select({ n: count() })
+    .from(pipelineRuns)
+    .where(and(eq(pipelineRuns.pipelineId, pipelineId), eq(pipelineRuns.status, status)));
+  return row?.n ?? 0;
+};
 
 export type AdvanceResult = {
   status: ExecutionStatus;
@@ -281,7 +307,87 @@ export async function advanceAndStart(
 ): Promise<AdvanceResult> {
   const result = await advanceRun(deps.db, runId, now);
   await startNodes(deps, result.toStart);
+  // A finished run frees a slot for queued runs of the pipeline.
+  if (result.status !== "RUNNING" && result.status !== "PENDING") {
+    await promoteAndStart(deps, await pipelineOf(deps.db, runId), now);
+  }
   return result;
+}
+
+const pipelineOf = async (db: Db, runId: string) => {
+  const [row] = await db
+    .select({ pipelineId: pipelineRuns.pipelineId })
+    .from(pipelineRuns)
+    .where(eq(pipelineRuns.id, runId));
+  return (row as { pipelineId: string }).pipelineId;
+};
+
+export type Promoted = { started: string[]; skipped: string[] };
+
+// Starts queued runs of the pipeline (concurrency policy: queue) while it has free slots, oldest
+// first, and skips those that waited longer than maxWaitSeconds (or whose pipeline was deleted).
+export async function promoteQueuedRuns(
+  db: Db,
+  pipelineId: string,
+  now = new Date(),
+): Promise<Promoted> {
+  return db.transaction(async (tx) => {
+    // The same lock as createRun takes while counting.
+    const [pipeline] = await tx
+      .select()
+      .from(pipelines)
+      .where(eq(pipelines.id, pipelineId))
+      .for("update");
+    const queued = await tx
+      .select({ id: pipelineRuns.id, createdAt: pipelineRuns.createdAt })
+      .from(pipelineRuns)
+      .where(and(eq(pipelineRuns.pipelineId, pipelineId), eq(pipelineRuns.status, "PENDING")))
+      .orderBy(asc(pipelineRuns.createdAt), asc(pipelineRuns.id));
+    const promoted: Promoted = { started: [], skipped: [] };
+    if (!pipeline || queued.length === 0) return promoted;
+    const concurrency = pipeline.concurrency as Concurrency;
+    const maxWaitSeconds = concurrency.maxWaitSeconds ?? DEFAULT_MAX_WAIT_SECONDS;
+    let running = await countRuns(tx, pipelineId, "RUNNING");
+    for (const run of queued) {
+      const waitedTooLong = now.getTime() - run.createdAt.getTime() >= maxWaitSeconds * 1000;
+      if (pipeline.deletedAt || waitedTooLong) {
+        const error = pipeline.deletedAt
+          ? { error: "Pipeline.Deleted", cause: `pipeline "${pipeline.name}" has been deleted` }
+          : {
+              error: "QueueTimeout",
+              cause: `waited ${maxWaitSeconds}s for a slot; ${running} run(s) of "${pipeline.name}" running (max ${concurrency.max})`,
+            };
+        await tx
+          .update(pipelineRuns)
+          .set({ status: "SKIPPED", error, finishedAt: now, updatedAt: now })
+          .where(eq(pipelineRuns.id, run.id));
+        await tx
+          .update(pipelineRunNodes)
+          .set({ status: "SKIPPED", updatedAt: now })
+          .where(eq(pipelineRunNodes.pipelineRunId, run.id));
+        promoted.skipped.push(run.id);
+      } else if (running < concurrency.max || concurrency.policy !== "queue") {
+        await tx
+          .update(pipelineRuns)
+          .set({ status: "RUNNING", startedAt: now, updatedAt: now })
+          .where(eq(pipelineRuns.id, run.id));
+        running++;
+        promoted.started.push(run.id);
+      }
+    }
+    return promoted;
+  });
+}
+
+// Promotes queued runs and starts the nodes of those that start.
+export async function promoteAndStart(
+  deps: PipelineDeps,
+  pipelineId: string,
+  now = new Date(),
+): Promise<Promoted> {
+  const promoted = await promoteQueuedRuns(deps.db, pipelineId, now);
+  for (const runId of promoted.started) await advanceAndStart(deps, runId, now);
+  return promoted;
 }
 
 // Advances the run that `executionId` is a node of, if any (after the execution finished).
@@ -297,8 +403,8 @@ export async function advanceAfterExecution(
   return { pipelineRunId: row.pipelineRunId, ...(await advanceAndStart(deps, row.pipelineRunId)) };
 }
 
-// Ends a running run as ABORTED (stopped) or TIMED_OUT: pending nodes will not run, and the
-// workflows of running nodes are stopped. Returns false if the run had already finished.
+// Ends a running (or queued) run as ABORTED (stopped) or TIMED_OUT: pending nodes will not run, and
+// the workflows of running nodes are stopped. Returns false if the run had already finished.
 export async function endRun(
   deps: PipelineDeps,
   runId: string,
@@ -312,7 +418,7 @@ export async function endRun(
       .from(pipelineRuns)
       .where(eq(pipelineRuns.id, runId))
       .for("update");
-    if (run?.status !== "RUNNING") return null;
+    if (run?.status !== "RUNNING" && run?.status !== "PENDING") return null;
     await finish(tx, run, status, error, now);
     await tx
       .update(pipelineRunNodes)
@@ -334,7 +440,9 @@ export async function endRun(
   for (const { id } of running) {
     await stopWorkflow(deps, id, error.cause ?? error.error, now);
   }
-  // Records the nodes' final statuses (the run itself stays as ended above).
+  // Records the nodes' final statuses (the run itself stays as ended above), and gives the freed
+  // slot to a queued run.
   await advanceRun(deps.db, runId, now);
+  await promoteAndStart(deps, await pipelineOf(deps.db, runId), now);
   return true;
 }

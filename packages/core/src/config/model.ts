@@ -2,8 +2,18 @@
 // with the database and applied.
 import type { EcsTarget, LambdaTarget } from "./schema.ts";
 
-export type Notification = { on: string[]; destination: string };
-export type Concurrency = { policy: "allow" | "skip"; max: number };
+export type NotificationEvent = "failure" | "success" | "timeout" | "skipped" | "long_running";
+export type Notification = {
+  on: NotificationEvent[];
+  destination: string;
+  longRunningAfterSeconds?: number;
+};
+// maxWaitSeconds is set for (and only for) policy: queue.
+export type Concurrency = {
+  policy: "allow" | "skip" | "queue";
+  max: number;
+  maxWaitSeconds?: number;
+};
 export type ManualRun = { overridable: ("input" | "timeoutSeconds")[] };
 
 export type DesiredSchedule = {

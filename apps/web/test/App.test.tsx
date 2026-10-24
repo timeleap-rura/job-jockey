@@ -20,6 +20,7 @@ describe("App", () => {
       "Pipelines",
       "Executions",
       "Pipeline runs",
+      "Audit log",
     ]);
   });
 

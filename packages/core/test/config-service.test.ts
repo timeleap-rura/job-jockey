@@ -83,7 +83,7 @@ describe("planConfig", () => {
     expect(invalid).toMatchObject({ ok: false, plan: null });
     expect(invalid.errors[0]).toMatchObject({ file: "jobs/x.yaml" });
 
-    deps.secrets.names.clear();
+    deps.secrets.values.clear();
     const unchecked = await planConfig(deps, baseFiles());
     expect(unchecked).toMatchObject({ ok: false, plan: null });
     expect(unchecked.errors).toEqual([

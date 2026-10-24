@@ -75,3 +75,25 @@ export function formatDuration(
 }
 
 export const formatJson = (value: unknown) => JSON.stringify(value, null, 2);
+
+// "failure, timeout → alerts" per notification; long_running with its threshold.
+export const describeNotifications = (
+  notifications: { on: string[]; destination: string; longRunningAfterSeconds?: number }[],
+) =>
+  notifications.length === 0
+    ? "none"
+    : notifications
+        .map(
+          (n) =>
+            `${n.on
+              .map((e) =>
+                e === "long_running" ? `long_running (after ${n.longRunningAfterSeconds}s)` : e,
+              )
+              .join(", ")} → ${n.destination}`,
+        )
+        .join("; ");
+
+export const describeConcurrency = (c: { policy: string; max: number; maxWaitSeconds?: number }) =>
+  c.policy === "queue"
+    ? `queue (max ${c.max}, waits up to ${c.maxWaitSeconds}s)`
+    : `${c.policy} (max ${c.max})`;

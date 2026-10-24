@@ -172,4 +172,46 @@ describe("pipeline runs", () => {
     expect(again.status).toBe(409);
     expect((await post(`/pipeline-runs/${crypto.randomUUID()}/stop`, "operator")).status).toBe(404);
   });
+
+  it("retries a failed run from its failed nodes, for operators", async () => {
+    const started = (await (await post("/pipelines/etl/runs", "operator")).json()) as Run;
+    expect((await post(`/pipeline-runs/${started.id}/retry`, "operator")).status).toBe(409);
+    await post(`/pipeline-runs/${started.id}/stop`, "operator");
+    expect((await post(`/pipeline-runs/${started.id}/retry`, "viewer")).status).toBe(403);
+    const headers = { "idempotency-key": "r1" };
+    const res = await post(`/pipeline-runs/${started.id}/retry`, "operator", undefined, headers);
+    expect(res.status).toBe(202);
+    const retried = (await res.json()) as Run & { retryOf: string };
+    expect(retried).toMatchObject({ retryOf: started.id, status: "RUNNING" });
+    const again = await post(`/pipeline-runs/${started.id}/retry`, "operator", undefined, headers);
+    expect(((await again.json()) as Run).id).toBe(retried.id);
+    expect((await post(`/pipeline-runs/${crypto.randomUUID()}/retry`, "operator")).status).toBe(
+      404,
+    );
+  });
+});
+
+describe("audit", () => {
+  it("lists audit logs and config revisions to readers", async () => {
+    await post("/pipelines/etl/runs", "operator");
+    const logs = (await (await get("/audit-logs?action=pipeline_run.start")).json()) as {
+      items: { actor: string }[];
+    };
+    expect(logs.items.map((e) => e.actor)).toEqual(["user:google_alice"]);
+    expect((await get("/audit-logs?cursor=nope")).status).toBe(400);
+
+    const [revision] = await db
+      .insert(schema.configRevisions)
+      .values({ gitSha: "abc", appliedBy: "deploy", diff: { changes: [] } })
+      .returning();
+    const revisions = (await (await get("/config/revisions")).json()) as {
+      items: { gitSha: string }[];
+    };
+    expect(revisions.items.map((r) => r.gitSha)).toEqual(["abc"]);
+    expect(
+      ((await (await get(`/config/revisions/${revision?.id}`)).json()) as { gitSha: string })
+        .gitSha,
+    ).toBe("abc");
+    expect((await get(`/config/revisions/${crypto.randomUUID()}`)).status).toBe(404);
+  });
 });

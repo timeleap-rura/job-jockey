@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { MemoryLogStore, MemoryWorkflowEngine } from "../src/ports/memory.ts";
+import {
+  MemoryEventQueue,
+  MemoryLogStore,
+  MemorySecretStore,
+  MemoryWorkflowEngine,
+} from "../src/ports/memory.ts";
 
 describe("MemoryWorkflowEngine", () => {
   test("behaves like Step Functions for names, stops and missing executions", async () => {
@@ -53,4 +58,13 @@ test("MemoryLogStore filters by time, stream and quoted terms, and pages", async
   });
   expect(filtered.events.map((e) => e.message)).toEqual(["c r1"]);
   expect((await store.filter({ logGroup: "none", startTime: 0, limit: 1 })).events).toEqual([]);
+});
+
+test("MemorySecretStore and MemoryEventQueue", async () => {
+  const secrets = new MemorySecretStore().add("a", "https://hook");
+  expect(await secrets.get("a")).toBe("https://hook");
+  await expect(secrets.get("b")).rejects.toThrow("secret b does not exist");
+  const queue = new MemoryEventQueue();
+  await queue.send([{ n: 1 }]);
+  expect(queue.sent).toEqual([{ n: 1 }]);
 });

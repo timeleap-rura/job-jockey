@@ -1,7 +1,9 @@
 // The Prepare step of the job-runner state machine: resolves the job, applies the concurrency
 // policy and records the execution (docs/design.md §2.3, §2.4).
-import { and, count, eq, ne } from "drizzle-orm";
+import { and, count, eq, isNotNull, ne, sql } from "drizzle-orm";
+import type { Concurrency } from "../config/model.ts";
 import type { Tx } from "../config/repository.ts";
+import { DEFAULT_MAX_WAIT_SECONDS } from "../config/schema.ts";
 import type { Db } from "../db/client.ts";
 import { executions, jobs, pipelineRuns, schedules } from "../db/schema.ts";
 import type { PipelineSnapshot } from "../pipelines/model.ts";
@@ -120,7 +122,7 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
 
   return db.transaction(async (tx) => {
     // Step Functions retries this step on errors, so an execution that was already prepared is
-    // returned as it is.
+    // returned as it is. A queued one (still PENDING) comes back here after each wait.
     const [prepared] = await tx
       .select()
       .from(executions)
@@ -130,13 +132,14 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
     }
 
     let claimed: ExecutionRow | undefined;
-    if (input.trigger !== "scheduled") {
+    const claimId = prepared?.id ?? (input.trigger !== "scheduled" ? input.executionId : undefined);
+    if (claimId) {
       [claimed] = await tx
         .select()
         .from(executions)
-        .where(eq(executions.id, input.executionId))
+        .where(eq(executions.id, claimId))
         .for("update");
-      if (!claimed) throw new Error(`execution ${input.executionId} does not exist`);
+      if (!claimed) throw new Error(`execution ${claimId} does not exist`);
       // Stopped before it started, for example.
       if (claimed.status !== "PENDING") return runStateFor(claimed, nextAttempt(claimed));
     }
@@ -156,33 +159,24 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
     }
     const snapshot = buildSnapshot(job, scheduleInput, (claimed?.override as RunOverride) ?? null);
 
-    const concurrency = job.concurrency as { policy: "allow" | "skip"; max: number };
-    const [running] = await tx
-      .select({ n: count() })
-      .from(executions)
-      .where(
-        and(
-          eq(executions.jobId, job.id),
-          eq(executions.status, "RUNNING"),
-          ...(claimed ? [ne(executions.id, claimed.id)] : []),
-        ),
-      );
-    const runningCount = running?.n ?? 0;
-    const skip = concurrency.policy === "skip" && runningCount >= concurrency.max;
-
+    const concurrency = job.concurrency as Concurrency;
     const now = new Date();
+    const decision = await decide(tx, job, concurrency, claimed, now);
+
     const values = {
       sfnExecutionArn: event.executionArn,
-      status: skip ? ("SKIPPED" as const) : ("RUNNING" as const),
+      status:
+        decision.action === "run"
+          ? ("RUNNING" as const)
+          : decision.action === "skip"
+            ? ("SKIPPED" as const)
+            : ("PENDING" as const),
       jobSnapshot: snapshot,
-      startedAt: now,
-      finishedAt: skip ? now : null,
-      error: skip
-        ? {
-            error: "ConcurrencyLimit",
-            cause: `${runningCount} execution(s) of "${job.name}" running (max ${concurrency.max})`,
-          }
-        : null,
+      queuedAt:
+        decision.action === "wait" ? (claimed?.queuedAt ?? now) : (claimed?.queuedAt ?? null),
+      startedAt: decision.action === "wait" ? null : now,
+      finishedAt: decision.action === "skip" ? now : null,
+      error: decision.action === "skip" ? decision.error : null,
       updatedAt: now,
     };
     const [row] = claimed
@@ -202,8 +196,84 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
               parseDate(event.executionStartedAt),
           })
           .returning();
+    if (decision.action === "wait") {
+      return {
+        executionId: (row as ExecutionRow).id,
+        action: "wait",
+        waitSeconds: QUEUE_POLL_SECONDS,
+      };
+    }
     return runStateFor(row as ExecutionRow, 1);
   });
+}
+
+// How often a queued execution checks for a slot (a Wait state, then Prepare again).
+export const QUEUE_POLL_SECONDS = 20;
+
+type Decision =
+  | { action: "run" }
+  | { action: "wait" }
+  | { action: "skip"; error: { error: string; cause: string } };
+
+// Applies the job's concurrency policy (docs/design.md §2.4) to `claimed` (or a new scheduled run),
+// with the job row locked.
+async function decide(
+  tx: Tx,
+  job: JobRow,
+  concurrency: Concurrency,
+  claimed: ExecutionRow | undefined,
+  now: Date,
+): Promise<Decision> {
+  if (concurrency.policy === "allow") return { action: "run" };
+  const [running] = await tx
+    .select({ n: count() })
+    .from(executions)
+    .where(
+      and(
+        eq(executions.jobId, job.id),
+        eq(executions.status, "RUNNING"),
+        ...(claimed ? [ne(executions.id, claimed.id)] : []),
+      ),
+    );
+  const runningCount = running?.n ?? 0;
+  const limit = `${runningCount} execution(s) of "${job.name}" running (max ${concurrency.max})`;
+  if (concurrency.policy === "skip") {
+    return runningCount >= concurrency.max
+      ? { action: "skip", error: { error: "ConcurrencyLimit", cause: limit } }
+      : { action: "run" };
+  }
+
+  // queue: slots go to the executions that have waited longest.
+  const [ahead] = await tx
+    .select({ n: count() })
+    .from(executions)
+    .where(
+      and(
+        eq(executions.jobId, job.id),
+        eq(executions.status, "PENDING"),
+        isNotNull(executions.queuedAt),
+        ...(claimed
+          ? [
+              ne(executions.id, claimed.id),
+              ...(claimed.queuedAt
+                ? [
+                    sql`(${executions.queuedAt}, ${executions.id}) < (${claimed.queuedAt.toISOString()}::timestamptz, ${claimed.id}::uuid)`,
+                  ]
+                : []),
+            ]
+          : []),
+      ),
+    );
+  if (runningCount + (ahead?.n ?? 0) < concurrency.max) return { action: "run" };
+  const queuedSince = claimed?.queuedAt ?? now;
+  const maxWaitSeconds = concurrency.maxWaitSeconds ?? DEFAULT_MAX_WAIT_SECONDS;
+  if (now.getTime() - queuedSince.getTime() >= maxWaitSeconds * 1000) {
+    return {
+      action: "skip",
+      error: { error: "QueueTimeout", cause: `waited ${maxWaitSeconds}s for a slot; ${limit}` },
+    };
+  }
+  return { action: "wait" };
 }
 
 // Taken while counting running executions, so that runs of the same job starting at once see each

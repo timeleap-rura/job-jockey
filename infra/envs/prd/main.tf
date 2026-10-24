@@ -72,6 +72,11 @@ variable "database" {
   })
 }
 
+variable "alarm_emails" {
+  type    = list(string)
+  default = []
+}
+
 locals {
   default_tags = { Project = "job-scheduler", Env = var.env, ManagedBy = "terraform" }
 }
@@ -112,6 +117,7 @@ module "stack" {
   role_group_mapping    = var.role_group_mapping
   m2m_clients           = var.m2m_clients
   database              = var.database
+  alarm_emails          = var.alarm_emails
 }
 
 output "console_url" {

@@ -1,5 +1,6 @@
 import {
   DescribeSecretCommand,
+  GetSecretValueCommand,
   ResourceNotFoundException,
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager";
@@ -21,5 +22,11 @@ export class AwsSecretStore implements SecretStore {
       if (e instanceof ResourceNotFoundException) return false;
       throw e;
     }
+  }
+
+  async get(name: string) {
+    const out = await this.client.send(new GetSecretValueCommand({ SecretId: name }));
+    if (out.SecretString === undefined) throw new Error(`secret ${name} has no string value`);
+    return out.SecretString;
   }
 }

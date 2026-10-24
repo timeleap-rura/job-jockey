@@ -187,6 +187,14 @@ export function ExecutionPage() {
                       ] as [string, ReactNode][])
                     : []),
                   ["Scheduled at", formatTime(e.scheduledAt)],
+                  ...(e.queuedAt
+                    ? ([
+                        [
+                          e.status === "PENDING" ? "Waiting for a slot since" : "Queued at",
+                          formatTime(e.queuedAt),
+                        ],
+                      ] as [string, ReactNode][])
+                    : []),
                   ["Started", formatTime(e.startedAt)],
                   ["Finished", formatTime(e.finishedAt)],
                   ["Duration", formatDuration(e.startedAt, e.finishedAt)],

@@ -20,7 +20,9 @@ import {
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager";
 import { CreateStateMachineCommand, SFNClient } from "@aws-sdk/client-sfn";
+import { CreateQueueCommand, ReceiveMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 import {
+  AwsEventQueue,
   AwsLogStore,
   AwsResourceInspector,
   AwsScheduleRegistry,
@@ -310,5 +312,27 @@ describe("AwsSecretStore", () => {
     expect(await store.exists("job-scheduler/slack/alerts")).toBe(true);
     expect(await store.exists("job-scheduler/slack/missing")).toBe(false);
     expect(await store.exists("job-scheduler/slack/deleted")).toBe(false);
+    expect(await store.get("job-scheduler/slack/alerts")).toBe("x");
+    await expect(store.get("job-scheduler/slack/missing")).rejects.toThrow();
+  });
+});
+
+describe("AwsEventQueue", () => {
+  it("sends messages in batches of ten", async () => {
+    const sqs = new SQSClient(config);
+    const { QueueUrl } = await sqs.send(new CreateQueueCommand({ QueueName: "events" }));
+    const queue = new AwsEventQueue(QueueUrl as string, sqs);
+    await queue.send(Array.from({ length: 12 }, (_, n) => ({ n })));
+    const received: unknown[] = [];
+    for (let i = 0; i < 10 && received.length < 12; i++) {
+      const out = await sqs.send(
+        new ReceiveMessageCommand({ QueueUrl, MaxNumberOfMessages: 10, WaitTimeSeconds: 1 }),
+      );
+      received.push(...(out.Messages ?? []).map((m) => JSON.parse(m.Body as string)));
+    }
+    expect(received.map((m) => (m as { n: number }).n).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 12 }, (_, n) => n),
+    );
+    await expect(new AwsEventQueue(`${QueueUrl}-missing`, sqs).send([{ n: 1 }])).rejects.toThrow();
   });
 });

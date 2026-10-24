@@ -1,6 +1,7 @@
 // Pipeline runs: the history, and one run drawn as its graph with the status of each node.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useMemo } from "react";
 import {
   ErrorInfo,
   Json,
@@ -68,6 +69,9 @@ export function PipelineRunsPage() {
   );
 }
 
+// Runs that failed, timed out or were stopped can be retried from their failed nodes.
+const RETRYABLE: string[] = ["FAILED", "TIMED_OUT", "ABORTED"];
+
 export function PipelineRunPage() {
   const { id } = useParams({ from: "/pipeline-runs/$id" });
   const { api } = useConsole();
@@ -82,6 +86,17 @@ export function PipelineRunPage() {
   const stop = useMutation({
     mutationFn: () => api.stopPipelineRun(id),
     onSuccess: (stopped) => queryClient.setQueryData(["pipeline-run", id], stopped),
+  });
+  const navigate = useNavigate();
+  // One Idempotency-Key per run shown, so a double click starts one retry.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new key for each run
+  const retryKey = useMemo(() => crypto.randomUUID(), [id]);
+  const retry = useMutation({
+    mutationFn: () => api.retryPipelineRun(id, retryKey),
+    onSuccess: (started) => {
+      void queryClient.invalidateQueries({ queryKey: ["pipeline-runs"] });
+      void navigate({ to: "/pipeline-runs/$id", params: { id: started.id } });
+    },
   });
 
   return (
@@ -114,10 +129,32 @@ export function PipelineRunPage() {
                   Stop
                 </button>
               )}
+              {canExecute && RETRYABLE.includes(r.status) && (
+                <button
+                  type="button"
+                  disabled={retry.isPending}
+                  onClick={() => retry.mutate()}
+                  title="A new run of the nodes that did not succeed"
+                >
+                  Retry failed nodes
+                </button>
+              )}
             </div>
-            {stop.error && (
-              <p role="alert" className="error">
-                {stop.error.message}
+            {[stop.error, retry.error].map(
+              (error) =>
+                error && (
+                  <p key={error.message} role="alert" className="error">
+                    {error.message}
+                  </p>
+                ),
+            )}
+            {r.retryOf && (
+              <p>
+                Retries{" "}
+                <Link to="/pipeline-runs/$id" params={{ id: r.retryOf }}>
+                  <code>{r.retryOf.slice(0, 8)}</code>
+                </Link>
+                ; nodes that succeeded there were not run again.
               </p>
             )}
             <ErrorInfo error={r.error} />

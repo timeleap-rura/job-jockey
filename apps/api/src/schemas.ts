@@ -51,8 +51,18 @@ export const JobSchema = z
       intervalSeconds: z.number().int(),
       backoffRate: z.number(),
     }),
-    concurrency: z.object({ policy: z.enum(["allow", "skip"]), max: z.number().int() }),
-    notifications: z.array(z.object({ on: z.array(z.string()), destination: z.string() })),
+    concurrency: z.object({
+      policy: z.enum(["allow", "skip", "queue"]),
+      max: z.number().int(),
+      maxWaitSeconds: z.number().int().optional(),
+    }),
+    notifications: z.array(
+      z.object({
+        on: z.array(z.string()),
+        destination: z.string(),
+        longRunningAfterSeconds: z.number().int().optional(),
+      }),
+    ),
     manualRun: z.object({ overridable: z.array(z.string()) }),
     logGroup: z.string().nullable(),
     schedules: z.array(ScheduleSchema),
@@ -99,6 +109,7 @@ export const ExecutionSchema = z
       }),
     ),
     scheduledAt: z.string().nullable(),
+    queuedAt: z.string().nullable(),
     startedAt: z.string().nullable(),
     finishedAt: z.string().nullable(),
     createdAt: z.string(),
@@ -152,8 +163,18 @@ export const PipelineSchema = z
     ownerTeam: z.string(),
     nodes: z.array(NodeSchema),
     timeoutSeconds: z.number().int(),
-    concurrency: z.object({ policy: z.enum(["allow", "skip"]), max: z.number().int() }),
-    notifications: z.array(z.object({ on: z.array(z.string()), destination: z.string() })),
+    concurrency: z.object({
+      policy: z.enum(["allow", "skip", "queue"]),
+      max: z.number().int(),
+      maxWaitSeconds: z.number().int().optional(),
+    }),
+    notifications: z.array(
+      z.object({
+        on: z.array(z.string()),
+        destination: z.string(),
+        longRunningAfterSeconds: z.number().int().optional(),
+      }),
+    ),
     manualRun: z.object({ overridable: z.array(z.string()) }),
     schedules: z.array(ScheduleSchema),
     updatedAt: z.string(),
@@ -169,6 +190,7 @@ const pipelineRunFields = {
   triggeredBy: z.string(),
   schedule: z.string().nullable(),
   status: z.enum(EXECUTION_STATUSES),
+  retryOf: z.string().nullable().openapi({ description: "The run this one retries." }),
   override: jsonObject.nullable(),
   input: jsonObject.openapi({ description: "Merged over each node's input (shallow)." }),
   timeoutSeconds: z.number().int(),
@@ -216,3 +238,42 @@ export const PipelineRunRequestSchema = z
       }),
   })
   .openapi("PipelineRunRequest");
+
+export const AuditLogPageSchema = z
+  .object({
+    items: z.array(
+      z.object({
+        id: z.string(),
+        at: z.string(),
+        actor: z.string().openapi({ example: "user:google_alice" }),
+        actorType: z.enum(["user", "client", "ci", "system"]),
+        action: z.string().openapi({ example: "execution.start" }),
+        resourceType: z.string(),
+        resourceId: z.string().nullable(),
+        detail: z.unknown(),
+      }),
+    ),
+    nextCursor: z.string().nullable(),
+  })
+  .openapi("AuditLogPage");
+
+export const ConfigRevisionSchema = z
+  .object({
+    id: z.string(),
+    gitSha: z.string(),
+    appliedBy: z.string(),
+    appliedAt: z.string(),
+    changes: z.array(
+      z.object({
+        kind: z.enum(["destination", "job", "pipeline", "schedule"]),
+        name: z.string(),
+        action: z.enum(["create", "update", "delete"]),
+        fields: z.array(z.object({ field: z.string(), before: z.unknown(), after: z.unknown() })),
+      }),
+    ),
+  })
+  .openapi("ConfigRevision");
+
+export const ConfigRevisionPageSchema = z
+  .object({ items: z.array(ConfigRevisionSchema), nextCursor: z.string().nullable() })
+  .openapi("ConfigRevisionPage");

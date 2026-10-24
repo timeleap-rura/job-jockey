@@ -3,6 +3,8 @@
 // In AWS the driver is the RDS Data API, which has no local equivalent; locally (and here) it is
 // node-postgres, but the SQL and the journal are the same files.
 import { readFileSync } from "node:fs";
+import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runMigrations } from "@job-scheduler/core/db";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
@@ -120,6 +122,49 @@ describe("database migrations", () => {
     await query(insert, [job.id, new Date()]);
     await query(insert, [job.id, null]);
     await expectViolation(insert, [job.id, null], "23505");
+  });
+
+  it("do not notify runs that finished before notifications existed", async () => {
+    // A database migrated up to just before notifications, with a finished execution in it.
+    await query("create database before_notifications");
+    const url = container.getConnectionUri().replace(/\/[^/]+$/, "/before_notifications");
+    const partial = await mkdtemp(join(tmpdir(), "migrations-"));
+    await cp(migrationsFolder, partial, { recursive: true });
+    const journalPath = join(partial, "meta/_journal.json");
+    const journal = JSON.parse(await readFile(journalPath, "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const index = journal.entries.findIndex((e) => e.tag.endsWith("_notifications"));
+    expect(index).toBeGreaterThan(0);
+    await writeFile(
+      journalPath,
+      JSON.stringify({ ...journal, entries: journal.entries.slice(0, index) }),
+    );
+    await runMigrations({ driver: "postgres", url }, partial);
+    const before = new pg.Pool({ connectionString: url });
+    try {
+      const [job] = (
+        await before.query(
+          `insert into jobs (name, owner_team, runner, target, timeout_sec, concurrency)
+           values ('old', 't', 'lambda', '{}', 60, '{}') returning id`,
+        )
+      ).rows as [{ id: string }];
+      await before.query(
+        `insert into executions (job_id, trigger, triggered_by, status, finished_at)
+         values ($1, 'manual', 'alice', 'FAILED', now()), ($1, 'manual', 'alice', 'RUNNING', null)`,
+        [job.id],
+      );
+      await runMigrations({ driver: "postgres", url }, migrationsFolder);
+      const rows = (
+        await before.query("select status, notified_at from executions order by status::text")
+      ).rows as { status: string; notified_at: Date | null }[];
+      expect(rows.map((r) => [r.status, r.notified_at instanceof Date])).toEqual([
+        ["FAILED", true],
+        ["RUNNING", false],
+      ]);
+    } finally {
+      await before.end();
+    }
   });
 
   it("scope idempotency keys per principal", async () => {

@@ -11,6 +11,7 @@ import {
   useConsole,
 } from "../components.tsx";
 import type { RunOverride } from "../data.ts";
+import { describeConcurrency, describeNotifications } from "../format.ts";
 import { PipelineGraph } from "../PipelineGraph.tsx";
 import { RunForm } from "../RunForm.tsx";
 import { LIST_REFRESH_MS } from "./jobs.tsx";
@@ -129,7 +130,8 @@ export function PipelinePage() {
                 items={[
                   ["Owner", p.ownerTeam],
                   ["Timeout", `${p.timeoutSeconds}s for the whole run`],
-                  ["Concurrency", `${p.concurrency.policy} (max ${p.concurrency.max})`],
+                  ["Concurrency", describeConcurrency(p.concurrency)],
+                  ["Notifications", describeNotifications(p.notifications)],
                   [
                     "Manual overrides",
                     p.manualRun.overridable.length > 0

@@ -73,17 +73,40 @@ export const NOTIFICATION_EVENTS = [
   "long_running",
 ] as const;
 
-const notificationSchema = z.strictObject({
-  on: z.array(z.enum(NOTIFICATION_EVENTS)).min(1),
-  destination: nameSchema,
-});
+// long_running fires once per run, when it has run for longRunningAfterSeconds.
+const notificationSchema = z
+  .strictObject({
+    on: z.array(z.enum(NOTIFICATION_EVENTS)).min(1),
+    destination: nameSchema,
+    longRunningAfterSeconds: z.int().min(60).optional(),
+  })
+  .refine((n) => n.on.includes("long_running") === (n.longRunningAfterSeconds !== undefined), {
+    message: "longRunningAfterSeconds is required with long_running, and only applies to it",
+    path: ["longRunningAfterSeconds"],
+  });
 
-// `queue` is planned (docs/design.md §2.4) but not implemented yet.
+export const DEFAULT_MAX_WAIT_SECONDS = 3600;
+
+// docs/design.md §2.4. maxWaitSeconds: how long a queued run waits for a slot before it is skipped.
 const concurrencySchema = z
   .strictObject({
-    policy: z.enum(["allow", "skip"]).default("allow"),
+    policy: z.enum(["allow", "skip", "queue"]).default("allow"),
     max: z.int().min(1).default(1),
+    maxWaitSeconds: z
+      .int()
+      .min(60)
+      .max(7 * 24 * 60 * 60)
+      .optional(),
   })
+  .refine((c) => c.policy === "queue" || c.maxWaitSeconds === undefined, {
+    message: "maxWaitSeconds only applies to policy: queue",
+    path: ["maxWaitSeconds"],
+  })
+  .transform((c) =>
+    c.policy === "queue"
+      ? { ...c, maxWaitSeconds: c.maxWaitSeconds ?? DEFAULT_MAX_WAIT_SECONDS }
+      : { policy: c.policy, max: c.max },
+  )
   .default({ policy: "allow", max: 1 });
 
 const MAX_TIMEOUT_SECONDS = 365 * 24 * 60 * 60; // Standard workflows run for up to a year.

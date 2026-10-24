@@ -12,6 +12,7 @@ import {
   useConsole,
 } from "../components.tsx";
 import type { RunOverride } from "../data.ts";
+import { describeConcurrency, describeNotifications } from "../format.ts";
 import { RunForm } from "../RunForm.tsx";
 
 export const LIST_REFRESH_MS = 10_000;
@@ -106,7 +107,8 @@ export function JobPage() {
                       ? "none"
                       : `up to ${j.retry.maxAttempts} times, ${j.retry.intervalSeconds}s × ${j.retry.backoffRate}^n`,
                   ],
-                  ["Concurrency", `${j.concurrency.policy} (max ${j.concurrency.max})`],
+                  ["Concurrency", describeConcurrency(j.concurrency)],
+                  ["Notifications", describeNotifications(j.notifications)],
                   ["Log group", j.logGroup ?? "from the task definition"],
                   [
                     "Manual overrides",

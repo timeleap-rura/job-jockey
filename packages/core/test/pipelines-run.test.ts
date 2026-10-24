@@ -9,6 +9,8 @@ import {
   advanceAndStart,
   advanceRun,
   endRun,
+  promoteAndStart,
+  promoteQueuedRuns,
   startNodes,
 } from "../src/pipelines/run.ts";
 import { MemoryWorkflowEngine } from "../src/ports/memory.ts";
@@ -432,5 +434,108 @@ describe("ending a run", () => {
       cause: "Pipeline.Timeout",
     });
     expect((await run(id))?.status).toBe("TIMED_OUT");
+  });
+});
+
+describe("queued runs (concurrency policy: queue)", () => {
+  const queueSetup = (maxWaitSeconds = 3600) =>
+    setup({ concurrency: { policy: "queue", max: 1, maxWaitSeconds } });
+
+  test("wait while the pipeline runs max runs, and start in order as runs finish", async () => {
+    const ids = await queueSetup();
+    const first = await startScheduledRun(deps(), scheduled(ids, "2026-10-24T02:00:00Z"));
+    const second = await startScheduledRun(deps(), scheduled(ids, "2026-10-25T02:00:00Z"));
+    const third = await startScheduledRun(deps(), scheduled(ids, "2026-10-26T02:00:00Z"));
+    expect([first.status, second.status, third.status]).toEqual(["RUNNING", "PENDING", "PENDING"]);
+    expect(await run(second.pipelineRunId)).toMatchObject({ startedAt: null, error: null });
+    expect(Object.values(await nodeStatuses(db, second.pipelineRunId))).toEqual([
+      "PENDING",
+      "PENDING",
+      "PENDING",
+      "PENDING",
+    ]);
+    expect(engine.executions.size).toBe(2);
+
+    // The first run ends: the second starts its roots, the third keeps waiting.
+    for (const node of ["ingest-pos", "ingest-ec"]) {
+      await finishNode(db, first.pipelineRunId, node, "FAILED");
+    }
+    await advanceAndStart(deps(), first.pipelineRunId);
+    await finishNode(db, first.pipelineRunId, "alert", "SUCCEEDED");
+    expect((await advanceAndStart(deps(), first.pipelineRunId)).status).toBe("FAILED");
+    expect(await run(second.pipelineRunId)).toMatchObject({
+      status: "RUNNING",
+      startedAt: expect.any(Date),
+    });
+    expect((await nodeStatuses(db, second.pipelineRunId))["ingest-pos"]).toBe("RUNNING");
+    expect((await run(third.pipelineRunId))?.status).toBe("PENDING");
+
+    // Stopping the second gives the slot to the third.
+    await endRun(deps(), second.pipelineRunId, "ABORTED", {
+      error: "Pipeline.Stopped",
+      cause: "x",
+    });
+    expect((await run(third.pipelineRunId))?.status).toBe("RUNNING");
+  });
+
+  test("can be stopped while queued", async () => {
+    const ids = await queueSetup();
+    await startScheduledRun(deps(), scheduled(ids, "2026-10-24T02:00:00Z"));
+    const queued = await startScheduledRun(deps(), scheduled(ids, "2026-10-25T02:00:00Z"));
+    const error = { error: "Pipeline.Stopped", cause: "stopped by user:alice" };
+    expect(await endRun(deps(), queued.pipelineRunId, "ABORTED", error)).toBe(true);
+    expect(await run(queued.pipelineRunId)).toMatchObject({ status: "ABORTED", error });
+    expect(Object.values(await nodeStatuses(db, queued.pipelineRunId))).toEqual([
+      "ABORTED",
+      "ABORTED",
+      "ABORTED",
+      "ABORTED",
+    ]);
+  });
+
+  test("are skipped after maxWaitSeconds, or when the pipeline was deleted", async () => {
+    const ids = await queueSetup(60);
+    await startScheduledRun(deps(), scheduled(ids, "2026-10-24T02:00:00Z"));
+    const queued = await startScheduledRun(deps(), scheduled(ids, "2026-10-25T02:00:00Z"));
+    const fresh = await startScheduledRun(deps(), scheduled(ids, "2026-10-26T02:00:00Z"));
+    await db
+      .update(pipelineRuns)
+      .set({ createdAt: new Date(Date.now() - 61_000) })
+      .where(eq(pipelineRuns.id, queued.pipelineRunId));
+    expect(await promoteQueuedRuns(db, ids.pipeline.id)).toEqual({
+      started: [],
+      skipped: [queued.pipelineRunId],
+    });
+    expect(await run(queued.pipelineRunId)).toMatchObject({
+      status: "SKIPPED",
+      error: {
+        error: "QueueTimeout",
+        cause: 'waited 60s for a slot; 1 run(s) of "nightly" running (max 1)',
+      },
+      finishedAt: expect.any(Date),
+    });
+    expect(Object.values(await nodeStatuses(db, queued.pipelineRunId))).toContain("SKIPPED");
+
+    await db.update(pipelines).set({ deletedAt: new Date() });
+    expect(await promoteQueuedRuns(db, ids.pipeline.id)).toEqual({
+      started: [],
+      skipped: [fresh.pipelineRunId],
+    });
+    expect((await run(fresh.pipelineRunId))?.error).toEqual({
+      error: "Pipeline.Deleted",
+      cause: 'pipeline "nightly" has been deleted',
+    });
+    expect(await promoteQueuedRuns(db, crypto.randomUUID())).toEqual({ started: [], skipped: [] });
+  });
+
+  test("start when the pipeline no longer queues", async () => {
+    const ids = await queueSetup();
+    await startScheduledRun(deps(), scheduled(ids, "2026-10-24T02:00:00Z"));
+    const queued = await startScheduledRun(deps(), scheduled(ids, "2026-10-25T02:00:00Z"));
+    await db.update(pipelines).set({ concurrency: { policy: "allow", max: 1 } });
+    expect((await promoteAndStart(deps(), ids.pipeline.id)).started).toEqual([
+      queued.pipelineRunId,
+    ]);
+    expect((await nodeStatuses(db, queued.pipelineRunId))["ingest-pos"]).toBe("RUNNING");
   });
 });

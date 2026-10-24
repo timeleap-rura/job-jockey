@@ -120,6 +120,7 @@ describe("executions", () => {
       output: { ok: true },
       attempts: [],
       scheduledAt: "2026-10-24T01:00:00.000Z",
+      queuedAt: null,
       startedAt: "2026-10-24T01:00:01.000Z",
       finishedAt: "2026-10-24T01:00:02.000Z",
       createdAt: scheduled.createdAt.toISOString(),

@@ -137,3 +137,7 @@ data "aws_iam_policy_document" "data_api" {
     resources = [aws_rds_cluster.this.master_user_secret[0].secret_arn]
   }
 }
+
+output "cluster_identifier" {
+  value = aws_rds_cluster.this.cluster_identifier
+}

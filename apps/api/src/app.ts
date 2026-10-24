@@ -1,5 +1,6 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Permission } from "@job-scheduler/core";
+import { getConfigRevision, listAuditLogs, listConfigRevisions } from "@job-scheduler/core/audit";
 import {
   type Actor,
   type ExecutionServiceDeps,
@@ -18,6 +19,7 @@ import {
   getPipelineRun,
   listPipelineRuns,
   listPipelines,
+  retryPipelineRun,
   startManualPipelineRun,
   stopPipelineRun,
 } from "@job-scheduler/core/pipelines";
@@ -31,6 +33,9 @@ import {
   requirePermission,
 } from "./auth.ts";
 import {
+  AuditLogPageSchema,
+  ConfigRevisionPageSchema,
+  ConfigRevisionSchema,
   ErrorSchema,
   EXECUTION_STATUSES,
   ExecutionPageSchema,
@@ -297,6 +302,63 @@ export const createApp = ({ verifier, executions }: AppDeps) => {
     },
   });
 
+  const retryPipelineRunRoute = createRoute({
+    method: "post",
+    path: "/pipeline-runs/{id}/retry",
+    ...secured("execute"),
+    description:
+      "Runs a failed, timed out or stopped run again as a new run, except the nodes that succeeded.",
+    request: { params: idParam, headers: idempotencyHeaders },
+    responses: {
+      202: json(PipelineRunSchema, "The new run"),
+      ...errorResponses,
+      409: json(ErrorSchema, "The run cannot be retried (still running, or succeeded)"),
+    },
+  });
+
+  const pageQuery = {
+    cursor: z.uuid().optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+  };
+
+  const listAuditLogsRoute = createRoute({
+    method: "get",
+    path: "/audit-logs",
+    ...secured("read"),
+    description: "Manual runs, stops, retries and config applies, newest first.",
+    request: {
+      query: z.object({
+        action: z.string().optional(),
+        actor: z.string().optional(),
+        resourceId: z.string().optional(),
+        ...pageQuery,
+      }),
+    },
+    responses: { 200: json(AuditLogPageSchema, "Audit log entries"), ...errorResponses },
+  });
+
+  const listConfigRevisionsRoute = createRoute({
+    method: "get",
+    path: "/config/revisions",
+    ...secured("read"),
+    request: { query: z.object(pageQuery) },
+    responses: {
+      200: json(ConfigRevisionPageSchema, "Applied config revisions, newest first"),
+      ...errorResponses,
+    },
+  });
+
+  const getConfigRevisionRoute = createRoute({
+    method: "get",
+    path: "/config/revisions/{id}",
+    ...secured("read"),
+    request: { params: idParam },
+    responses: {
+      200: json(ConfigRevisionSchema, "What one config apply changed"),
+      ...errorResponses,
+    },
+  });
+
   const app = new OpenAPIHono<AuthEnv>({
     // Validation errors in the same shape as every other error.
     defaultHook: (result, c) => {
@@ -409,6 +471,27 @@ export const createApp = ({ verifier, executions }: AppDeps) => {
     .openapi(stopPipelineRunRoute, async (c) => {
       const { id } = c.req.valid("param");
       return c.json(await stopPipelineRun(executions(), id, actorOf(principal(c))), 202);
+    })
+    .openapi(listAuditLogsRoute, async (c) =>
+      c.json(await listAuditLogs(executions().db, c.req.valid("query")), 200),
+    )
+    .openapi(listConfigRevisionsRoute, async (c) =>
+      c.json(await listConfigRevisions(executions().db, c.req.valid("query")), 200),
+    )
+    .openapi(getConfigRevisionRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      const revision = await getConfigRevision(executions().db, id);
+      if (!revision) throw notFound(`config revision ${id}`);
+      return c.json(revision, 200);
+    })
+    .openapi(retryPipelineRunRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      const run = await retryPipelineRun(executions(), {
+        runId: id,
+        actor: actorOf(principal(c)),
+        idempotencyKey: c.req.valid("header")["idempotency-key"],
+      });
+      return c.json(run, 202);
     });
 
   return routes;

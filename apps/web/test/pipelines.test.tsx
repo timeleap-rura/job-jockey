@@ -196,4 +196,41 @@ describe("pipeline runs", () => {
     expect(screen.getByText("10m")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
+
+  it("retries a failed run and opens the new run, which links back", async () => {
+    const api = fakeApi();
+    api.getPipelineRun.mockImplementation(async (id) =>
+      id === "22222222-2222-4222-8222-222222222222"
+        ? pipelineRun({ id, status: "FAILED" })
+        : pipelineRun({ id, retryOf: "22222222-2222-4222-8222-222222222222" }),
+    );
+    const { history } = renderConsole("/pipeline-runs/22222222-2222-4222-8222-222222222222", api);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry failed nodes" }));
+    await waitFor(() =>
+      expect(history.location.pathname).toBe("/pipeline-runs/99999999-9999-4999-8999-999999999999"),
+    );
+    expect(api.retryPipelineRun).toHaveBeenCalledWith(
+      "22222222-2222-4222-8222-222222222222",
+      expect.stringMatching(/^[0-9a-f-]{36}$/),
+    );
+    expect(await screen.findByText(/nodes that succeeded there were not run again/)).toBeDefined();
+    expect(screen.getByRole("link", { name: "22222222" })).toBeDefined();
+    // Running runs cannot be retried.
+    expect(screen.queryByRole("button", { name: "Retry failed nodes" })).toBeNull();
+  });
+
+  it("shows why a retry failed, and offers no retry to viewers", async () => {
+    const api = fakeApi();
+    api.getPipelineRun.mockResolvedValue(pipelineRun({ status: "TIMED_OUT" }));
+    api.retryPipelineRun.mockRejectedValue(new ApiError(409, 'pipeline "etl" has been deleted'));
+    renderConsole("/pipeline-runs/22222222-2222-4222-8222-222222222222", api);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry failed nodes" }));
+    expect((await screen.findByRole("alert")).textContent).toBe('pipeline "etl" has been deleted');
+    cleanup();
+    const viewerApi = fakeApi(viewer);
+    viewerApi.getPipelineRun.mockResolvedValue(pipelineRun({ status: "ABORTED" }));
+    renderConsole("/pipeline-runs/22222222-2222-4222-8222-222222222222", viewerApi);
+    expect(await screen.findByText("ABORTED")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Retry failed nodes" })).toBeNull();
+  });
 });

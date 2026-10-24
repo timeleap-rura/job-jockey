@@ -74,4 +74,23 @@ test.describe("console screens", () => {
     await page.goto("/pipelines/sample-etl");
     await expect(page.getByText(/Running needs the operator role/)).toBeVisible();
   });
+
+  test("the audit log shows who ran what, linking to it", async ({ page }) => {
+    await signInAs(page, operator);
+    await page.goto("/jobs/load");
+    await page.getByRole("button", { name: "Run now" }).click();
+    await expect(page).toHaveURL(/\/executions\/[0-9a-f-]{36}$/);
+    const executionUrl = page.url();
+
+    await page
+      .getByRole("navigation", { name: "main" })
+      .getByRole("link", { name: "Audit log" })
+      .click();
+    await page.getByLabel("Action").selectOption("execution.start");
+    await expect(page).toHaveURL(/\/audit\?action=execution\.start$/);
+    const row = page.getByRole("row").filter({ hasText: '"job":"load"' }).first();
+    await expect(row).toContainText("user:google_alice");
+    await row.getByRole("link").click();
+    await expect(page).toHaveURL(executionUrl);
+  });
 });

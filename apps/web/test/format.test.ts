@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { layoutDag } from "../src/dag.ts";
-import { formatDuration, formatLogTime, formatTime, isActive, statusTone } from "../src/format.ts";
+import {
+  describeConcurrency,
+  describeNotifications,
+  formatDuration,
+  formatLogTime,
+  formatTime,
+  isActive,
+  statusTone,
+} from "../src/format.ts";
 
 describe("format", () => {
   it("formats durations, running ones up to now", () => {
@@ -69,5 +77,21 @@ describe("layoutDag", () => {
     expect(layout.placed.map((p) => p.id)).toEqual(["a", "b"]);
     expect(layout.edges).toHaveLength(2);
     expect(layoutDag([])).toEqual({ placed: [], edges: [], columns: 0, rows: 0 });
+  });
+});
+
+describe("definitions", () => {
+  it("describes notifications and concurrency", () => {
+    expect(describeNotifications([])).toBe("none");
+    expect(
+      describeNotifications([
+        { on: ["failure", "timeout"], destination: "alerts" },
+        { on: ["long_running"], destination: "team", longRunningAfterSeconds: 600 },
+      ]),
+    ).toBe("failure, timeout → alerts; long_running (after 600s) → team");
+    expect(describeConcurrency({ policy: "skip", max: 2 })).toBe("skip (max 2)");
+    expect(describeConcurrency({ policy: "queue", max: 1, maxWaitSeconds: 3600 })).toBe(
+      "queue (max 1, waits up to 3600s)",
+    );
   });
 });

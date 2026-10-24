@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  AwsEventQueue,
   AwsLogStore,
   AwsResourceInspector,
   AwsScheduleRegistry,
@@ -8,6 +9,8 @@ import {
   awsClientConfig,
   configServiceFromEnv,
   executionServiceFromEnv,
+  notificationDepsFromEnv,
+  secretStoreFromEnv,
 } from "../src/adapters/aws/index.ts";
 
 const env = {
@@ -82,4 +85,19 @@ test("client settings come from the given environment, not process.env", () => {
   ).toEqual({ accessKeyId: "id", secretAccessKey: "secret", sessionToken: "token" });
   // A key id alone is not usable.
   expect(awsClientConfig({ AWS_ACCESS_KEY_ID: "id" })).toEqual({ region: undefined });
+});
+
+test("wires notifications to the queue when one is configured", () => {
+  const db = {} as never;
+  expect(notificationDepsFromEnv(env, db)).toBeNull();
+  const deps = notificationDepsFromEnv(
+    { ...env, NOTIFICATION_QUEUE_URL: "https://sqs/q", CONSOLE_URL: "https://jobs" },
+    db,
+  );
+  expect(deps?.queue).toBeInstanceOf(AwsEventQueue);
+  expect(deps).toMatchObject({ db, consoleUrl: "https://jobs" });
+  expect(() => notificationDepsFromEnv({ ...env, NOTIFICATION_QUEUE_URL: "q" }, db)).toThrow(
+    "CONSOLE_URL is not set",
+  );
+  expect(secretStoreFromEnv(env)).toBeInstanceOf(AwsSecretStore);
 });

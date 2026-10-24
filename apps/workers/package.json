@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "pnpm run build:pre-token-generation && pnpm run build:migrate && pnpm run build:config-apply && pnpm run build:reconciler && pnpm run build:runner-steps && pnpm run build:orchestrator && pnpm run build:pipeline-starter",
+    "build": "pnpm run build:pre-token-generation && pnpm run build:migrate && pnpm run build:config-apply && pnpm run build:reconciler && pnpm run build:runner-steps && pnpm run build:orchestrator && pnpm run build:pipeline-starter && pnpm run build:notifier",
     "build:pre-token-generation": "node ../../scripts/bundle-lambda.mjs src/pre-token-generation.ts dist/pre-token-generation",
     "build:migrate": "node ../../scripts/bundle-lambda.mjs src/migrate.ts dist/migrate --copy ../../packages/core/migrations:migrations",
     "build:config-apply": "node ../../scripts/bundle-lambda.mjs src/config-apply.ts dist/config-apply",
@@ -11,6 +11,7 @@
     "build:runner-steps": "node ../../scripts/bundle-lambda.mjs src/runner-steps.ts dist/runner-steps",
     "build:orchestrator": "node ../../scripts/bundle-lambda.mjs src/orchestrator.ts dist/orchestrator",
     "build:pipeline-starter": "node ../../scripts/bundle-lambda.mjs src/pipeline-starter.ts dist/pipeline-starter",
+    "build:notifier": "node ../../scripts/bundle-lambda.mjs src/notifier.ts dist/notifier",
     "typecheck": "tsc -p .",
     "test": "vitest run --coverage"
   },

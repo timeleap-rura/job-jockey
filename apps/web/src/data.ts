@@ -15,6 +15,8 @@ export type ExecutionPage = InferResponseType<V1["executions"]["$get"], 200>;
 export type PipelineRun = InferResponseType<V1["pipeline-runs"][":id"]["$get"], 200>;
 export type PipelineRunPage = InferResponseType<V1["pipeline-runs"]["$get"], 200>;
 export type LogPage = InferResponseType<V1["executions"][":id"]["logs"]["$get"], 200>;
+export type AuditLogPage = InferResponseType<V1["audit-logs"]["$get"], 200>;
+export type ConfigRevision = InferResponseType<V1["config"]["revisions"][":id"]["$get"], 200>;
 export type Status = Execution["status"];
 export type NodeStatus = PipelineRun["nodes"][number]["status"];
 
@@ -42,6 +44,9 @@ export interface ConsoleApi {
   runPipeline(name: string, override: RunOverride, idempotencyKey: string): Promise<PipelineRun>;
   stopExecution(id: string): Promise<Execution>;
   stopPipelineRun(id: string): Promise<PipelineRun>;
+  retryPipelineRun(id: string, idempotencyKey: string): Promise<PipelineRun>;
+  listAuditLogs(filter: { action?: string; cursor?: string }): Promise<AuditLogPage>;
+  getConfigRevision(id: string): Promise<ConfigRevision>;
 }
 
 // Throws ApiError with the API's message ({ error: { message } }) for unsuccessful responses.
@@ -122,6 +127,22 @@ export const createConsoleApi = (api: Api): ConsoleApi => {
       read(
         `POST /executions/${id}/stop`,
         await v1.executions[":id"].stop.$post({ param: { id } }),
+        202,
+      ),
+    listAuditLogs: async (filter) =>
+      read(
+        "GET /audit-logs",
+        await v1["audit-logs"].$get({ query: query(filter) as Record<string, string> }),
+      ),
+    getConfigRevision: async (id) =>
+      read(`GET /config/revisions/${id}`, await v1.config.revisions[":id"].$get({ param: { id } })),
+    retryPipelineRun: async (id, idempotencyKey) =>
+      read(
+        `POST /pipeline-runs/${id}/retry`,
+        await v1["pipeline-runs"][":id"].retry.$post({
+          param: { id },
+          header: { "idempotency-key": idempotencyKey },
+        }),
         202,
       ),
     stopPipelineRun: async (id) =>

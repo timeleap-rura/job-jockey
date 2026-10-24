@@ -29,6 +29,27 @@
       "when": 1792822013058,
       "tag": "0003_pipeline_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1792825790096,
+      "tag": "0004_queue",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1792826124521,
+      "tag": "0005_pipeline_retry",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1792826513909,
+      "tag": "0006_notifications",
+      "breakpoints": true
     }
   ]
 }

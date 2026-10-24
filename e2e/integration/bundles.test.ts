@@ -89,7 +89,7 @@ describe("migrate bundle", () => {
 
 // Run against a real database and MiniStack in job-runner.test.ts and pipelines.test.ts; here only
 // that they load and validate their events before connecting to anything.
-describe("runner-steps, orchestrator and pipeline-starter bundles", () => {
+describe("runner-steps, orchestrator, pipeline-starter and notifier bundles", () => {
   it("reject events they do not know", async () => {
     const steps = await load(bundles.runnerSteps);
     await expect(steps({ step: "unknown" })).rejects.toThrow("invalid event");
@@ -99,5 +99,10 @@ describe("runner-steps, orchestrator and pipeline-starter bundles", () => {
     );
     const starter = await load(bundles.pipelineStarter);
     await expect(starter({ trigger: "manual" })).rejects.toThrow("invalid event");
+    // A message it cannot read is reported back to SQS, before any secret is read.
+    const notifier = await load(bundles.notifier);
+    expect(await notifier({ Records: [{ messageId: "m1", body: "not json" }] })).toEqual({
+      batchItemFailures: [{ itemIdentifier: "m1" }],
+    });
   });
 });

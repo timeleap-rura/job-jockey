@@ -33,7 +33,7 @@ type Run = {
 type Execution = { id: string; status: string; output: unknown; input: unknown };
 
 const ACCOUNT = "000000000000";
-const job = (name: string) => `apiVersion: job-scheduler/v1
+const job = (name: string, input = `{ job: ${name} }`) => `apiVersion: job-scheduler/v1
 kind: Job
 metadata:
   name: ${name}
@@ -42,7 +42,7 @@ spec:
   runner: lambda
   target:
     functionArn: arn:aws:lambda:ap-northeast-1:\${AWS_ACCOUNT_ID}:function:sample-job
-  input: { job: ${name} }
+  input: ${input}
 `;
 const pipeline = (name: string, spec: string) => `apiVersion: job-scheduler/v1
 kind: Pipeline
@@ -65,6 +65,18 @@ spec:
   "jobs/extract.yaml": job("extract"),
   "jobs/load.yaml": job("load"),
   "jobs/alert.yaml": job("alert"),
+  // Fails until its definition is fixed (see the retry test).
+  "jobs/flaky.yaml": job("flaky", "{ job: flaky, fail: true }"),
+  "pipelines/retryable.yaml": pipeline(
+    "retryable",
+    `  nodes:
+    - id: extract
+      job: extract
+    - id: load
+      job: flaky
+      dependsOn: [extract]
+`,
+  ),
   // Two extracts fan in to load; alert runs only when load fails.
   "pipelines/etl.yaml": pipeline(
     "etl",
@@ -364,4 +376,25 @@ it("the reconciler times out runs that ran too long, stopping their nodes", asyn
   });
   expect(statuses(done)).toMatchObject({ "extract-orders": "ABORTED", load: "ABORTED" });
   expect(await workflowStatus(orders.executionId as string)).toBe("ABORTED");
+});
+
+it("retries a failed run from its failed nodes, keeping what succeeded", async () => {
+  const failed = await finished((await runPipeline("retryable")).id);
+  expect(statuses(failed)).toEqual({ extract: "SUCCEEDED", load: "FAILED" });
+
+  // The job is fixed in the config; the retry runs only the node that failed.
+  await applyLocalConfig(environment.env, {
+    ...files,
+    "jobs/flaky.yaml": job("flaky", "{ job: flaky }"),
+  });
+  const res = await api("POST", `/pipeline-runs/${failed.id}/retry`);
+  expect(res.status).toBe(202);
+  const retried = res.body as Run & { retryOf: string };
+  expect(retried.retryOf).toBe(failed.id);
+  const done = await finished(retried.id);
+  expect(done.status).toBe("SUCCEEDED");
+  const byId = (run: Run) => Object.fromEntries(run.nodes.map((n) => [n.id, n.executionId]));
+  expect(byId(done).extract).toBe(byId(failed).extract);
+  expect(byId(done).load).not.toBe(byId(failed).load);
+  expect((await api("POST", `/pipeline-runs/${done.id}/retry`)).status).toBe(409);
 });

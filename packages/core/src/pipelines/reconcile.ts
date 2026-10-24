@@ -1,10 +1,11 @@
 // Run by the reconciler after reconcileExecutions: ends pipeline runs that ran past their timeout,
-// and advances runs that nothing advanced for a while (a lost status change event, node executions
-// finished by reconcileExecutions, or nodes whose workflow failed to start).
+// advances runs that nothing advanced for a while (a lost status change event, node executions
+// finished by reconcileExecutions, or nodes whose workflow failed to start), and starts or skips
+// queued runs.
 import { and, asc, eq, lt, sql } from "drizzle-orm";
 import { pipelineRuns } from "../db/schema.ts";
 import type { PipelineSnapshot } from "./model.ts";
-import { advanceAndStart, endRun, type PipelineDeps } from "./run.ts";
+import { advanceAndStart, endRun, type PipelineDeps, promoteAndStart } from "./run.ts";
 
 export type ReconcilePipelineRunsResult = {
   finished: { pipelineRunId: string; status: string }[];
@@ -71,6 +72,25 @@ export async function reconcilePipelineRuns(
       const { status } = await advanceAndStart(deps, run.id, now);
       return status === "RUNNING" ? null : status;
     });
+  }
+  // Queued runs: start them if a slot is free (the run that freed it may not have got to it), and
+  // skip those that waited too long.
+  const queuedPipelines = await deps.db
+    .selectDistinct({ pipelineId: pipelineRuns.pipelineId })
+    .from(pipelineRuns)
+    .where(eq(pipelineRuns.status, "PENDING"))
+    .limit(limit);
+  for (const { pipelineId } of queuedPipelines) {
+    try {
+      const promoted = await promoteAndStart(deps, pipelineId, now);
+      for (const id of promoted.skipped)
+        result.finished.push({ pipelineRunId: id, status: "SKIPPED" });
+    } catch (e) {
+      result.failed.push({
+        pipelineRunId: `pipeline ${pipelineId}`,
+        message: e instanceof Error ? e.message : String(e),
+      });
+    }
   }
   return result;
 }

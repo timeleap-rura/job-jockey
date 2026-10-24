@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Db } from "../src/db/client.ts";
-import { executions, pipelineRuns } from "../src/db/schema.ts";
+import { executions, pipelineRuns, pipelines, schedules } from "../src/db/schema.ts";
 import { reconcileExecutions } from "../src/executions/reconcile.ts";
 import { startScheduledRun } from "../src/pipelines/operations.ts";
 import { reconcilePipelineRuns } from "../src/pipelines/reconcile.ts";
@@ -144,5 +144,53 @@ test("reports runs it could not handle", async () => {
   engine.describe = () => Promise.reject("throttled");
   expect((await reconcilePipelineRuns({ db, engine }, { now: minutes(6) })).failed).toEqual([
     { pipelineRunId: id, message: `could not start 1 node(s): ${extract?.id}: throttled` },
+  ]);
+});
+
+test("starts queued runs whose slot freed up, and skips those that waited too long", async () => {
+  const first = await startRun();
+  await db.update(pipelines).set({ concurrency: { policy: "queue", max: 1, maxWaitSeconds: 600 } });
+  const [pipeline] = await db.select().from(pipelines);
+  const schedule = (await db.select().from(schedules))[0];
+  const queue = (at: Date) =>
+    startScheduledRun(
+      { db, engine },
+      {
+        trigger: "scheduled",
+        pipelineId: pipeline?.id as string,
+        scheduleId: schedule?.id as string,
+        scheduledAt: at.toISOString(),
+      },
+      at,
+    );
+  const late = await queue(minutes(1));
+  const later = await queue(minutes(2));
+  expect([late.status, later.status]).toEqual(["PENDING", "PENDING"]);
+  // The first run ended without the advance that would have promoted a queued run.
+  await db.update(pipelineRuns).set({ status: "SUCCEEDED" }).where(eq(pipelineRuns.id, first));
+  await db
+    .update(pipelineRuns)
+    .set({ createdAt: minutes(-20) })
+    .where(eq(pipelineRuns.id, later.pipelineRunId));
+
+  const result = await reconcilePipelineRuns({ db, engine }, { now: minutes(3) });
+  expect(result).toEqual({
+    finished: [{ pipelineRunId: later.pipelineRunId, status: "SKIPPED" }],
+    failed: [],
+  });
+  expect((await run(late.pipelineRunId))?.status).toBe("RUNNING");
+  expect((await nodeStatuses(db, late.pipelineRunId)).extract).toBe("RUNNING");
+});
+
+test("reports pipelines whose queued runs could not be handled", async () => {
+  const first = await startRun();
+  await db.update(pipelines).set({ concurrency: { policy: "queue", max: 1 } });
+  await db.update(pipelineRuns).set({ status: "PENDING" }).where(eq(pipelineRuns.id, first));
+  const [pipeline] = await db.select().from(pipelines);
+  engine.describe = () => Promise.reject(new Error("throttled"));
+  await db.update(executions).set({ sfnExecutionArn: null, status: "PENDING" });
+  const result = await reconcilePipelineRuns({ db, engine }, { now: minutes(1) });
+  expect(result.failed).toEqual([
+    { pipelineRunId: `pipeline ${pipeline?.id}`, message: expect.stringContaining("throttled") },
   ]);
 });

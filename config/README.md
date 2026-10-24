@@ -43,7 +43,7 @@ spec:
   input: { reportType: daily } # ジョブに渡す入力 (既定: {})
   timeoutSeconds: 600 # 既定: 3600
   retry: { maxAttempts: 2, intervalSeconds: 30, backoffRate: 2 } # 既定: リトライしない
-  concurrency: { policy: skip, max: 1 } # allow (既定) / skip
+  concurrency: { policy: skip, max: 1 } # allow (既定) / skip / queue
   schedules:
     - name: weekday-morning
       cron: "0 9 ? * MON-FRI *" # EventBridge Scheduler の cron (6 フィールド)
@@ -54,6 +54,9 @@ spec:
   notifications:
     - on: [failure, timeout] # failure / success / timeout / skipped / long_running
       destination: data-platform-alerts
+    - on: [long_running]
+      destination: data-platform-oncall
+      longRunningAfterSeconds: 1800 # long_running のときは必須
   logs: { logGroup: /custom/log-group } # 任意。既定は /aws/lambda/<関数名>
   manualRun:
     overridable: [input, timeoutSeconds] # 手動実行で、その実行限り上書きを許す項目
@@ -103,7 +106,19 @@ spec:
 - `input` は、ジョブの `input` に、スケジュールの `input`、手動実行の上書きの順に重ねる (トップレベルのキー単位)。
 - `timeoutSeconds` は 1 回の試行ごとの上限。超えると `TIMED_OUT`。
 - `retry`: 失敗 (タイムアウトを含む) すると、最大 `maxAttempts` 回やり直す。n 回目の失敗の後は `intervalSeconds × backoffRate^(n-1)` 秒待つ。
-- `concurrency`: `skip` だと、実行中のものが `max` 件以上あるときは実行せず `SKIPPED` として記録する。`allow` は常に実行する。
+- `concurrency`: `skip` だと、実行中のものが `max` 件以上あるときは実行せず `SKIPPED` として記録する。`allow` は常に実行する。`queue` だと空くまで待ち (`PENDING`、20 秒ごとに確認)、待っているものの古い順に動く。`maxWaitSeconds` (既定 3600、60 以上) を過ぎても空かなければ `SKIPPED`。待っている時間は `timeoutSeconds` に数えない。
+
+  ```yaml
+  concurrency: { policy: queue, max: 1, maxWaitSeconds: 7200 }
+  ```
+
+### 通知
+
+- `notifications` の各項目は、`on` のイベントが起きたら `destination` (NotificationDestination) の Slack チャンネルに送る。
+  - `failure`: `FAILED`、`timeout`: `TIMED_OUT`、`success`: `SUCCEEDED`、`skipped`: `SKIPPED` (同時実行の制限や queue の待ち時間切れ)。止めた実行 (`ABORTED`) は送らない。
+  - `long_running`: 実行が `longRunningAfterSeconds` を過ぎてもまだ動いていたら 1 回送る。判定は 10 分ごとなので、その分遅れる。
+- ジョブの通知はそのジョブのすべての実行 (パイプラインのノードとして動いたものも) に、パイプラインの通知は run の結果に効く。
+- メッセージには結果、エラーの要約、コンソールへのリンクが入る。
 - 起動できるのはタグ `job-scheduler:managed=true` の付いた Lambda / Task Definition だけ。ECS のタスクロール・実行ロールは IAM パス `/job-scheduler/` の下に置く (`/job-scheduler/system/` はこのシステム自身のロール用で、渡せない)。
 
 ## Pipeline
@@ -130,7 +145,7 @@ spec:
       dependsOn: [aggregate]
       triggerRule: one_failed # aggregate が失敗したときだけ動く
   timeoutSeconds: 7200 # run 全体の上限。既定: 86400
-  concurrency: { policy: skip, max: 1 } # run 単位。既定: allow
+  concurrency: { policy: skip, max: 1 } # run 単位。allow (既定) / skip / queue
   manualRun:
     overridable: [input, timeoutSeconds]
   schedules:
@@ -156,6 +171,8 @@ spec:
 - ノードの `input` は、ジョブの `input` → ノードの `input` → run の入力 (スケジュールの `input`、手動実行の上書き) の順に重ねる。run の入力は全ノードに渡る。日付が必要なら、ジョブ側で `context.scheduledAt` (run の予定時刻) から求める。
 - `timeoutSeconds` を過ぎた run は `TIMED_OUT` になり、実行中のノードは止められる。判定は reconciler が 10 分ごとに行うので、最大 10 分ほど遅れる。
 - 停止すると、実行中のノードは止まり (`ABORTED`)、まだ動いていないノードは動かない。
+- `queue` だと、空きがなければ run は `PENDING` で待ち、先の run が終わると古い順に始まる。
+- 失敗・タイムアウト・停止した run は、コンソールか `POST /api/v1/pipeline-runs/{id}/retry` で「失敗したノードから再実行」できる。成功したノードはそのまま引き継ぎ、残りだけを動かす新しい run になる。定義と入力は元の run のものを使うが、ジョブの定義は最新なので、ジョブを直してから再実行できる。
 
 ## NotificationDestination
 

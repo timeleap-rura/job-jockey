@@ -45,7 +45,8 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 | DB         | Docker の PostgreSQL 16 (`:54329`)。起動時にマイグレーションを当てる                                                       | Aurora Serverless v2 (RDS Data API) |
 | AWS        | Docker の [MiniStack](https://github.com/ministackorg/ministack) (`:45660`)。`infra/envs/local` を Terraform で apply する | EventBridge Scheduler など          |
 | 設定       | `packages/local-stack/config` のサンプル設定を反映する                                                                     | `config/`                           |
-- コンソール (`http://localhost:5173`) では、ジョブ・パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run のグラフ、ログを見られる (画面の一覧は docs/design.md §4)。
+- コンソール (`http://localhost:5173`) では、ジョブ・パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run のグラフと再実行、ログ、監査ログを見られる (画面の一覧は docs/design.md §4)。
+- Slack 通知は local-stack が受ける (サンプルのジョブ `extract` は失敗すると `local-alerts` に通知する)。届いたものは local-stack のログ (`Slack ...`) と `curl -s localhost:8787/__dev/slack` で見られる。
 - Vite が `/api`、`/config.json`、`/__dev` を local-stack に proxy するので、CloudFront と同じく同一オリジンで動く。
 - モック IdP の署名鍵と、ログインするユーザーは `packages/local-stack/.state/` に保存される。API が再起動してもログインは切れない。
 - ログインするユーザーとロールは切り替えられる。切り替えた後は、ログアウトすると反映される。
@@ -114,7 +115,8 @@ e2e の内訳:
 - **integration / aws-adapters**: AWS アダプター (ポートの AWS 実装) を MiniStack に対して動かす。ユニットテストではインメモリ実装に置き換えている部分。
 - **integration / config-sync**: PostgreSQL と、`infra/envs/local` を apply した MiniStack に対して、config-apply / config-plan / reconciler のバンドルと `jobctl` CLI を動かす。
 - **integration / job-runner**: 同じ環境で、API から手動実行したジョブが job-runner (MiniStack の中の `runner-steps` バンドル) で動き、結果・リトライ・停止・同時実行の skip・ログが記録されること、スケジュールからの起動、ステータス変更イベント経由の orchestrator、reconciler による補正を確認する。
-- **integration / pipelines**: 同じ環境で、パイプラインの run が fan-out / fan-in の順にノードを動かすこと (下流は MiniStack の中の orchestrator が起動する)、`triggerRule` による失敗の伝播と `one_failed`、停止、スケジュールからの起動 (pipeline-starter)、reconciler によるタイムアウト、同時に前進しても下流を 1 回しか起動しないこと (行ロック) を確認する。
+- **integration / job-runner** (続き): queue ポリシーで待った実行が空きを得て動くこと、失敗と long_running の通知が SQS と MiniStack の中の notifier を経て Slack の代わりの受け口に届くこと。
+- **integration / pipelines**: 同じ環境で、パイプラインの run が fan-out / fan-in の順にノードを動かすこと (下流は MiniStack の中の orchestrator が起動する)、`triggerRule` による失敗の伝播と `one_failed`、停止、スケジュールからの起動 (pipeline-starter)、reconciler によるタイムアウト、同時に前進しても下流を 1 回しか起動しないこと (行ロック)、失敗したノードからの再実行を確認する。
 
 ローカルでは再現できず、カバーしていないもの:
 - RDS Data API ドライバーの挙動
@@ -123,6 +125,8 @@ e2e の内訳:
 - MiniStack と AWS の差 (docs/design.md §2.9 の表)
 - 実際の Cognito / Google SAML
 - CloudFront / WAF / VPC Origin の挙動
+- 実際の Slack への投稿 (local-stack の受け口までは確認する)
+- CloudWatch のアラームとダッシュボード (Terraform のテストで設定だけ確認する)
 
 これらはデプロイ後に、実環境で確認する。
 
@@ -146,7 +150,7 @@ pnpm --filter @job-scheduler/core db:generate --name <change>
 
 2. GitHub の environment (`dev` / `stg` / `prd`) を作り、変数 `AWS_DEPLOY_ROLE_ARN` と `TFSTATE_BUCKET` に bootstrap の output を設定する。`stg` と `prd` には required reviewers を付ける。
    - リポジトリの変数 `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` に、output `config_plan_role_arn` を設定する。PR に `jobctl diff` をコメントするのに使う。設定されていない環境は飛ばされる。
-3. `infra/envs/<env>/terraform.tfvars` と `config/envs/<env>.yaml` の TODO を埋める (アカウント ID、許可する IP、ドメイン、グループ名など)。
+3. `infra/envs/<env>/terraform.tfvars` と `config/envs/<env>.yaml` の TODO を埋める (アカウント ID、許可する IP、ドメイン、グループ名、アラームの宛先など)。
 4. デプロイする。`dev` は main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。
 5. Google Workspace で SAML アプリを作る。
    - ACS URL と Entity ID には `terraform output saml_sp_settings` の値を入れる。

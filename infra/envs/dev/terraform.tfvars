@@ -30,3 +30,6 @@ database = {
   max_capacity        = 2
   deletion_protection = false
 }
+
+# CloudWatch alarms of the system (infra/modules/observability). TODO: the operators.
+alarm_emails = []

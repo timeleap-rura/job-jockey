@@ -63,6 +63,12 @@ variable "database" {
   })
 }
 
+variable "alarm_emails" {
+  description = "Addresses that receive the system's CloudWatch alarms."
+  type        = list(string)
+  default     = []
+}
+
 locals {
   name      = "job-scheduler-${var.env}"
   repo_root = "${path.module}/../../.."
@@ -149,6 +155,13 @@ module "scheduler" {
   name   = local.name
 }
 
+module "notifications" {
+  source              = "../notifications"
+  name                = local.name
+  notifier_source_dir = "${local.repo_root}/apps/workers/dist/notifier"
+  console_url         = module.frontend.origin
+}
+
 module "runner" {
   source                      = "../runner"
   name                        = local.name
@@ -157,6 +170,9 @@ module "runner" {
   pipeline_starter_source_dir = "${local.repo_root}/apps/workers/dist/pipeline-starter"
   environment                 = local.db_environment
   db_policy_jsons             = [module.database.data_api_policy_json]
+
+  notification_environment  = module.notifications.environment
+  notification_policy_jsons = [module.notifications.send_policy_json]
 }
 
 module "config_sync" {
@@ -171,6 +187,30 @@ module "config_sync" {
   inspect_policy_json     = module.scheduler.inspect_policy_json
 
   executions_policy_json = module.runner.execute_policy_json
+
+  notification_environment  = module.notifications.environment
+  notification_policy_jsons = [module.notifications.send_policy_json]
+}
+
+module "observability" {
+  source = "../observability"
+  name   = local.name
+  function_names = merge(module.runner.function_names, {
+    api          = module.api.function_name
+    config_apply = module.config_sync.config_apply_function_name
+    reconciler   = module.config_sync.reconciler_function_name
+    notifier     = module.notifications.notifier_function_name
+  })
+  reconciler_function_name = module.config_sync.reconciler_function_name
+  dead_letter_queues = {
+    notifications = module.notifications.dead_letter_queue_name
+    scheduler     = module.scheduler.dead_letter_queue_name
+  }
+  job_runner_arn          = module.runner.job_runner_arn
+  alb_arn_suffix          = module.api.alb_arn_suffix
+  target_group_arn_suffix = module.api.target_group_arn_suffix
+  db_cluster_identifier   = module.database.cluster_identifier
+  alarm_emails            = var.alarm_emails
 }
 
 # Runtime config for the console. CI must exclude this key when syncing the build to the bucket.
@@ -218,4 +258,8 @@ output "saml_sp_settings" {
 output "m2m_clients" {
   value     = module.auth.m2m_clients
   sensitive = true
+}
+
+output "dashboard_name" {
+  value = module.observability.dashboard_name
 }

@@ -134,6 +134,19 @@ describe("an execution", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("execution is already SUCCEEDED");
   });
 
+  it("says since when a queued execution waits, and when a started one was queued", async () => {
+    const api = fakeApi();
+    api.getExecution.mockResolvedValueOnce(
+      execution({ status: "PENDING", queuedAt: "2026-10-24T00:59:00.000Z", startedAt: null }),
+    );
+    renderConsole(`/executions/${ID}`, api);
+    expect(await screen.findByText("Waiting for a slot since")).toBeDefined();
+    cleanup();
+    api.getExecution.mockResolvedValueOnce(execution({ queuedAt: "2026-10-24T00:59:00.000Z" }));
+    renderConsole(`/executions/${ID}`, api);
+    expect(await screen.findByText("Queued at")).toBeDefined();
+  });
+
   it("does not offer stopping to viewers", async () => {
     const api = fakeApi(viewer);
     api.getExecution.mockResolvedValue(execution({ status: "RUNNING" }));

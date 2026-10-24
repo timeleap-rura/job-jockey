@@ -18,6 +18,12 @@ variable "endpoint" {
   default     = "http://localhost:45660"
 }
 
+variable "slack_webhook_url" {
+  description = "Where the notifier inside MiniStack posts Slack messages."
+  type        = string
+  default     = "http://host.docker.internal:8787/__dev/slack"
+}
+
 variable "database_url" {
   description = "PostgreSQL as the Lambdas inside MiniStack reach it (the compose service name)."
   type        = string
@@ -56,6 +62,13 @@ module "scheduler" {
   name   = local.name
 }
 
+module "notifications" {
+  source              = "../../modules/notifications"
+  name                = local.name
+  notifier_source_dir = "${local.repo_root}/apps/workers/dist/notifier"
+  console_url         = "http://localhost:5173"
+}
+
 module "runner" {
   source                      = "../../modules/runner"
   name                        = local.name
@@ -63,6 +76,9 @@ module "runner" {
   orchestrator_source_dir     = "${local.repo_root}/apps/workers/dist/orchestrator"
   pipeline_starter_source_dir = "${local.repo_root}/apps/workers/dist/pipeline-starter"
   environment                 = { DATABASE_URL = var.database_url }
+
+  notification_environment  = module.notifications.environment
+  notification_policy_jsons = [module.notifications.send_policy_json]
 }
 
 # A job target for packages/local-stack/config.
@@ -97,11 +113,18 @@ resource "aws_secretsmanager_secret" "local_alerts" {
 }
 
 resource "aws_secretsmanager_secret_version" "local_alerts" {
-  secret_id     = aws_secretsmanager_secret.local_alerts.id
-  secret_string = "http://localhost:9/not-a-real-webhook"
+  secret_id = aws_secretsmanager_secret.local_alerts.id
+  # local-stack's stand-in for Slack (packages/local-stack/src/routes.ts), as the notifier inside
+  # MiniStack reaches it (compose.yaml maps host.docker.internal).
+  secret_string = var.slack_webhook_url
 }
 
 # Read by packages/local-stack (jobctl and the API) and the e2e suite.
 output "environment" {
-  value = merge(module.scheduler.environment, module.runner.environment, { AWS_ENDPOINT_URL = var.endpoint })
+  value = merge(
+    module.scheduler.environment,
+    module.runner.environment,
+    module.notifications.environment,
+    { AWS_ENDPOINT_URL = var.endpoint },
+  )
 }

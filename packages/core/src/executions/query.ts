@@ -1,5 +1,6 @@
 // Read models for the API: jobs, schedules (of jobs and pipelines) and executions.
 import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
+import type { Concurrency, Notification } from "../config/model.ts";
 import type { Db } from "../db/client.ts";
 import { executions, jobs, pipelines, schedules } from "../db/schema.ts";
 import type { Attempt, ExecutionErrorInfo, ExecutionStatus, JobSnapshot } from "./model.ts";
@@ -25,8 +26,8 @@ export type JobView = {
   input: Record<string, unknown>;
   timeoutSeconds: number;
   retry: { maxAttempts: number; intervalSeconds: number; backoffRate: number };
-  concurrency: { policy: "allow" | "skip"; max: number };
-  notifications: { on: string[]; destination: string }[];
+  concurrency: Concurrency;
+  notifications: Notification[];
   manualRun: { overridable: string[] };
   logGroup: string | null;
   schedules: ScheduleView[];
@@ -49,6 +50,8 @@ export type ExecutionView = {
   output: unknown;
   attempts: Attempt[];
   scheduledAt: string | null;
+  // Since when it waited for a slot (concurrency policy: queue); still waiting while PENDING.
+  queuedAt: string | null;
   startedAt: string | null;
   finishedAt: string | null;
   createdAt: string;
@@ -192,6 +195,7 @@ const executionView = ({
     output: e.output ?? null,
     attempts: e.attempts as Attempt[],
     scheduledAt: iso(e.scheduledAt),
+    queuedAt: iso(e.queuedAt),
     startedAt: iso(e.startedAt),
     finishedAt: iso(e.finishedAt),
     createdAt: e.createdAt.toISOString(),

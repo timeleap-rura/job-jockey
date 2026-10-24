@@ -6,15 +6,27 @@ const reconcileExecutions = vi.fn();
 const reconcilePipelineRuns = vi.fn();
 const configServiceFromEnv = vi.fn();
 const executionServiceFromEnv = vi.fn();
+const notificationDepsFromEnv = vi.fn();
+const queueFinishedNotifications = vi.fn();
+const queueLongRunningNotifications = vi.fn();
 vi.mock("@job-scheduler/core/config", () => ({ syncFromDatabase }));
 vi.mock("@job-scheduler/core/executions", () => ({ reconcileExecutions }));
 vi.mock("@job-scheduler/core/pipelines", () => ({ reconcilePipelineRuns }));
-vi.mock("@job-scheduler/core/aws", () => ({ configServiceFromEnv, executionServiceFromEnv }));
+vi.mock("@job-scheduler/core/aws", () => ({
+  configServiceFromEnv,
+  executionServiceFromEnv,
+  notificationDepsFromEnv,
+}));
+vi.mock("@job-scheduler/core/notifications", () => ({
+  queueFinishedNotifications,
+  queueLongRunningNotifications,
+}));
 
 const db = { db: true };
 const config = { env: "dev", db };
 const executions = { engine: true, db };
-const deps = { config, executions } as unknown as ReconcilerDeps;
+const notifications = { db, queue: true, consoleUrl: "https://jobs" };
+const deps = { config, executions, notifications: null } as unknown as ReconcilerDeps;
 const synced = { created: ["a"], updated: [], deleted: [], failed: [] };
 const checked = { finished: [{ executionId: "e1", status: "FAILED" }], failed: [] };
 const advanced = { finished: [{ pipelineRunId: "r1", status: "TIMED_OUT" }], failed: [] };
@@ -27,6 +39,9 @@ beforeEach(() => {
   syncFromDatabase.mockResolvedValue(synced);
   reconcileExecutions.mockResolvedValue(checked);
   reconcilePipelineRuns.mockResolvedValue(advanced);
+  notificationDepsFromEnv.mockReturnValue(notifications);
+  queueFinishedNotifications.mockResolvedValue({ claimed: 2, queued: 1 });
+  queueLongRunningNotifications.mockResolvedValue({ claimed: 1, queued: 1 });
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
@@ -36,7 +51,17 @@ test("syncs schedules, finishes stale executions and advances pipeline runs, sha
     schedules: synced,
     executions: checked,
     pipelineRuns: advanced,
+    notifications: {
+      finished: { claimed: 2, queued: 1 },
+      longRunning: { claimed: 1, queued: 1 },
+    },
   });
+  expect(notificationDepsFromEnv).toHaveBeenCalledWith(process.env, db);
+  expect(queueFinishedNotifications).toHaveBeenCalledWith(notifications);
+  // After the runs it may have finished.
+  expect(reconcilePipelineRuns.mock.invocationCallOrder[0]).toBeLessThan(
+    queueFinishedNotifications.mock.invocationCallOrder[0] as number,
+  );
   await handler();
   expect(syncFromDatabase).toHaveBeenCalledWith(config);
   expect(reconcileExecutions).toHaveBeenCalledWith(executions);
@@ -83,4 +108,10 @@ test("fails the invocation when a schedule or an execution could not be handled"
   await expect(createHandler(() => deps)()).rejects.toThrow(
     'failed to check 1 pipeline run(s): [{"pipelineRunId":"r2"',
   );
+});
+
+test("skips notifications when they are not configured", async () => {
+  const { createHandler } = await import("../src/reconciler.ts");
+  expect((await createHandler(() => deps)()).notifications).toBeNull();
+  expect(queueFinishedNotifications).not.toHaveBeenCalled();
 });

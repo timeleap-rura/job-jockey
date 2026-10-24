@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   index,
   integer,
@@ -142,8 +143,13 @@ export const pipelineRuns = pgTable(
     override: jsonb("override"),
     status: executionStatus("status").notNull(),
     pipelineSnapshot: jsonb("pipeline_snapshot").notNull(),
+    // The run this one retries from its failed nodes (POST /pipeline-runs/{id}/retry).
+    retryOf: uuid("retry_of").references((): AnyPgColumn => pipelineRuns.id),
     // Why the run was skipped, stopped or timed out.
     error: jsonb("error"),
+    // As for executions.
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    longRunningNotified: jsonb("long_running_notified").notNull().default([]),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
@@ -154,6 +160,9 @@ export const pipelineRuns = pgTable(
     // Finding running pipeline runs (concurrency policy, timeouts).
     index("pipeline_runs_pipeline_status_idx").on(t.pipelineId, t.status),
     index("pipeline_runs_status_idx").on(t.status),
+    index("pipeline_runs_unnotified_idx")
+      .on(t.finishedAt)
+      .where(sql`${t.notifiedAt} is null and ${t.finishedAt} is not null`),
     // EventBridge Scheduler delivers at least once; a repeated delivery finds the first run.
     uniqueIndex("pipeline_runs_schedule_time_uq")
       .on(t.scheduleId, t.scheduledAt)
@@ -183,6 +192,13 @@ export const executions = pgTable(
     output: jsonb("output"),
     attempts: jsonb("attempts").notNull().default([]),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
+    // Set while the execution waits for a slot (concurrency policy: queue), in arrival order.
+    queuedAt: timestamp("queued_at", { withTimezone: true }),
+    // When the notifications of its final status were queued (docs/design.md §2.7), and the
+    // long_running thresholds (seconds) already notified. Set by whoever claims them first, so each
+    // is sent once.
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    longRunningNotified: jsonb("long_running_notified").notNull().default([]),
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     ...timestamps,
@@ -193,6 +209,10 @@ export const executions = pgTable(
     // Counting the running executions of a job (concurrency policy).
     index("executions_job_status_idx").on(t.jobId, t.status),
     index("executions_pipeline_run_idx").on(t.pipelineRunId),
+    // Finished executions whose notifications are not queued yet.
+    index("executions_unnotified_idx")
+      .on(t.finishedAt)
+      .where(sql`${t.notifiedAt} is null and ${t.finishedAt} is not null`),
   ],
 );
 

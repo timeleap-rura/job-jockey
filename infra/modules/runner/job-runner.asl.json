@@ -1,5 +1,5 @@
 {
-  "Comment": "Runs one job (docs/design.md §2.3). The steps Lambda decides retries after each attempt, since they are configured per job. Only States.ALL is caught: MiniStack names every Lambda error Runtime.HandlerError (§2.9).",
+  "Comment": "Runs one job (docs/design.md §2.3). Prepare always reads the execution's input, so it can run again after Queued. The steps Lambda decides retries after each attempt, since they are configured per job. Only States.ALL is caught: MiniStack names every Lambda error Runtime.HandlerError (§2.9).",
   "StartAt": "Prepare",
   "States": {
     "Prepare": {
@@ -9,7 +9,7 @@
         "FunctionName": "${steps_function_arn}",
         "Payload": {
           "step": "prepare",
-          "input.$": "$",
+          "input.$": "$$.Execution.Input",
           "executionArn.$": "$$.Execution.Id",
           "executionStartedAt.$": "$$.Execution.StartTime"
         }
@@ -29,11 +29,18 @@
       "Type": "Choice",
       "Choices": [
         { "Variable": "$.action", "StringEquals": "skip", "Next": "Skipped" },
+        { "Variable": "$.action", "StringEquals": "wait", "Next": "Queued" },
         { "Variable": "$.runner", "StringEquals": "ecs", "Next": "StartEcs" }
       ],
       "Default": "StartLambda"
     },
     "Skipped": { "Type": "Succeed" },
+    "Queued": {
+      "Comment": "Waits for a slot (concurrency policy: queue), then Prepare decides again.",
+      "Type": "Wait",
+      "SecondsPath": "$.waitSeconds",
+      "Next": "Prepare"
+    },
     "StartLambda": {
       "Type": "Pass",
       "Parameters": { "attemptStartedAt.$": "$$.State.EnteredTime" },

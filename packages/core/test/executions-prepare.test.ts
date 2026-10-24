@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "../src/db/client.ts";
 import { executions, jobs } from "../src/db/schema.ts";
-import { prepareRun } from "../src/executions/prepare.ts";
+import { prepareRun, QUEUE_POLL_SECONDS } from "../src/executions/prepare.ts";
 import { createTestDb } from "../src/testing/db.ts";
 import { functionArn } from "./support/config.ts";
 import {
@@ -225,6 +225,99 @@ describe("concurrency", () => {
     await insertExecution(db, job.id, { status: "RUNNING" });
     const next = await insertExecution(db, job.id);
     expect((await claim(next.id)).action).toBe("run");
+  });
+});
+
+describe("queue", () => {
+  const claim = async (id: string) =>
+    prepareRun(db, { executionArn: sfnArn(id), input: { trigger: "manual", executionId: id } });
+  const row = async (id: string) =>
+    (await db.select().from(executions).where(eq(executions.id, id)))[0];
+  const queueJob = (maxWaitSeconds = 3600) =>
+    insertJob(db, "ingest", { concurrency: { policy: "queue", max: 1, maxWaitSeconds } });
+
+  test("waits for a slot while the job runs max executions, then runs", async () => {
+    const job = await queueJob();
+    const running = await insertExecution(db, job.id, { status: "RUNNING" });
+    const next = await insertExecution(db, job.id);
+    expect(await claim(next.id)).toEqual({
+      executionId: next.id,
+      action: "wait",
+      waitSeconds: QUEUE_POLL_SECONDS,
+    });
+    const waiting = await row(next.id);
+    expect(waiting).toMatchObject({
+      status: "PENDING",
+      sfnExecutionArn: sfnArn(next.id),
+      startedAt: null,
+    });
+    expect(waiting?.queuedAt).toBeInstanceOf(Date);
+
+    // Prepared again after the wait: still no slot, and still queued since the first time.
+    expect((await claim(next.id)).action).toBe("wait");
+    expect((await row(next.id))?.queuedAt).toEqual(waiting?.queuedAt);
+
+    await db.update(executions).set({ status: "SUCCEEDED" }).where(eq(executions.id, running.id));
+    expect((await claim(next.id)).action).toBe("run");
+    expect(await row(next.id)).toMatchObject({
+      status: "RUNNING",
+      queuedAt: waiting?.queuedAt,
+      startedAt: expect.any(Date),
+    });
+  });
+
+  test("gives a free slot to the execution that has waited longest", async () => {
+    const job = await queueJob();
+    const running = await insertExecution(db, job.id, { status: "RUNNING" });
+    const older = await insertExecution(db, job.id);
+    const newer = await insertExecution(db, job.id);
+    await claim(older.id);
+    await claim(newer.id);
+    await db
+      .update(executions)
+      .set({ queuedAt: new Date(Date.now() - 60_000) })
+      .where(eq(executions.id, older.id));
+    await db.update(executions).set({ status: "SUCCEEDED" }).where(eq(executions.id, running.id));
+
+    // The newer one comes back first, but the older one is ahead of it.
+    expect((await claim(newer.id)).action).toBe("wait");
+    expect((await claim(older.id)).action).toBe("run");
+    // A new arrival queues behind both.
+    const arrival = await insertExecution(db, job.id);
+    expect((await claim(arrival.id)).action).toBe("wait");
+  });
+
+  test("skips executions that waited longer than maxWaitSeconds", async () => {
+    const job = await queueJob(60);
+    await insertExecution(db, job.id, { status: "RUNNING" });
+    const next = await insertExecution(db, job.id);
+    await claim(next.id);
+    await db
+      .update(executions)
+      .set({ queuedAt: new Date(Date.now() - 61_000) })
+      .where(eq(executions.id, next.id));
+    expect(await claim(next.id)).toEqual({ executionId: next.id, action: "skip" });
+    expect(await row(next.id)).toMatchObject({
+      status: "SKIPPED",
+      error: {
+        error: "QueueTimeout",
+        cause: 'waited 60s for a slot; 1 execution(s) of "ingest" running (max 1)',
+      },
+      finishedAt: expect.any(Date),
+    });
+  });
+
+  test("queues scheduled runs too, finding them by their workflow when prepared again", async () => {
+    const job = await queueJob();
+    const schedule = await insertSchedule(db, job.id);
+    await insertExecution(db, job.id, { status: "RUNNING" });
+    const input = { trigger: "scheduled", jobId: job.id, scheduleId: schedule.id };
+    const first = await prepareRun(db, { executionArn: sfnArn("s1"), input });
+    expect(first.action).toBe("wait");
+    const again = await prepareRun(db, { executionArn: sfnArn("s1"), input });
+    expect(again).toEqual(first);
+    const rows = await db.select().from(executions).where(eq(executions.scheduleId, schedule.id));
+    expect(rows).toHaveLength(1);
   });
 });
 

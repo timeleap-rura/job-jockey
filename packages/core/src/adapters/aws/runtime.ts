@@ -4,11 +4,14 @@ import { LambdaClient } from "@aws-sdk/client-lambda";
 import { SchedulerClient } from "@aws-sdk/client-scheduler";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { SFNClient } from "@aws-sdk/client-sfn";
+import { SQSClient } from "@aws-sdk/client-sqs";
 import type { ConfigServiceDeps } from "../../config/service.ts";
 import { createDb, type Db, dbConfigFromEnv } from "../../db/client.ts";
 import type { ExecutionServiceDeps } from "../../executions/manual.ts";
+import type { NotificationDeps } from "../../notifications/index.ts";
 import { AwsResourceInspector } from "./inspector.ts";
 import { AwsLogStore } from "./logs.ts";
+import { AwsEventQueue } from "./queue.ts";
 import { AwsScheduleRegistry } from "./scheduler.ts";
 import { AwsSecretStore } from "./secrets.ts";
 import { AwsWorkflowEngine } from "./workflow.ts";
@@ -81,5 +84,20 @@ export function executionServiceFromEnv(
     engine: new AwsWorkflowEngine(requiredFrom(env)("JOB_RUNNER_ARN"), new SFNClient(config)),
     logs: new AwsLogStore(new CloudWatchLogsClient(config)),
     inspector: new AwsResourceInspector(new LambdaClient(config), new ECSClient(config)),
+  };
+}
+
+// The notifier reads webhook URLs from Secrets Manager.
+export const secretStoreFromEnv = (env: NodeJS.ProcessEnv = process.env) =>
+  new AwsSecretStore(new SecretsManagerClient(awsClientConfig(env)));
+
+// Wires notification producers (the orchestrator and the reconciler) to the notification queue.
+// null when NOTIFICATION_QUEUE_URL is not set: notifications are then not sent.
+export function notificationDepsFromEnv(env: NodeJS.ProcessEnv, db: Db): NotificationDeps | null {
+  if (!env.NOTIFICATION_QUEUE_URL) return null;
+  return {
+    db,
+    queue: new AwsEventQueue(env.NOTIFICATION_QUEUE_URL, new SQSClient(awsClientConfig(env))),
+    consoleUrl: requiredFrom(env)("CONSOLE_URL"),
   };
 }

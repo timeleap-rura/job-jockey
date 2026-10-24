@@ -29,6 +29,17 @@ variable "environment" {
   type        = map(string)
 }
 
+variable "notification_environment" {
+  description = "Lets the orchestrator queue notifications (the notifications module's environment)."
+  type        = map(string)
+  default     = {}
+}
+
+variable "notification_policy_jsons" {
+  type    = list(string)
+  default = []
+}
+
 variable "db_policy_jsons" {
   description = "Policies the Lambdas need to reach the database (the Data API policy; none locally)."
   type        = list(string)
@@ -72,8 +83,8 @@ module "orchestrator" {
   source       = "../lambda_function"
   name         = "${var.name}-orchestrator"
   source_dir   = var.orchestrator_source_dir
-  environment  = local.pipeline_environment
-  policy_jsons = concat(var.db_policy_jsons, [local.start_nodes_policy_json])
+  environment  = merge(local.pipeline_environment, var.notification_environment)
+  policy_jsons = concat(var.db_policy_jsons, [local.start_nodes_policy_json], var.notification_policy_jsons)
   timeout      = 60
 }
 
@@ -252,4 +263,16 @@ output "logs_policy_json" {
       { Effect = "Allow", Action = ["ecs:DescribeTaskDefinition", "ecs:ListTasks"], Resource = "*" },
     ]
   })
+}
+
+output "orchestrator_environment" {
+  value = module.orchestrator.environment
+}
+
+output "function_names" {
+  value = {
+    runner_steps     = module.runner_steps.function_name
+    orchestrator     = module.orchestrator.function_name
+    pipeline_starter = module.pipeline_starter.function_name
+  }
 }

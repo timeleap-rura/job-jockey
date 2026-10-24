@@ -1,13 +1,18 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db } from "../src/db/client.ts";
-import { auditLogs, pipelineRuns } from "../src/db/schema.ts";
+import { auditLogs, pipelineRuns, pipelines } from "../src/db/schema.ts";
 import type { Actor } from "../src/executions/manual.ts";
-import { startManualPipelineRun, stopPipelineRun } from "../src/pipelines/operations.ts";
+import {
+  retryPipelineRun,
+  startManualPipelineRun,
+  stopPipelineRun,
+} from "../src/pipelines/operations.ts";
+import { advanceAndStart } from "../src/pipelines/run.ts";
 import { MemoryWorkflowEngine } from "../src/ports/memory.ts";
 import { createTestDb } from "../src/testing/db.ts";
 import { insertJob } from "./support/executions.ts";
-import { insertPipeline, node, nodeExecution } from "./support/pipelines.ts";
+import { finishNode, insertPipeline, node, nodeExecution } from "./support/pipelines.ts";
 
 let db: Db;
 let close: () => Promise<void>;
@@ -133,6 +138,108 @@ describe("stopping pipeline runs", () => {
     );
     await expect(stopPipelineRun(deps(), crypto.randomUUID(), alice)).rejects.toThrow(
       expect.objectContaining({ code: "not_found" }),
+    );
+  });
+});
+
+describe("retrying pipeline runs", () => {
+  // extract succeeds and load fails.
+  const failedRun = async () => {
+    const started = await startManualPipelineRun(
+      deps(),
+      request({ override: { input: { a: 1 } } }),
+    );
+    await finishNode(db, started.id, "extract", "SUCCEEDED");
+    await advanceAndStart(deps(), started.id);
+    await finishNode(db, started.id, "load", "FAILED");
+    expect((await advanceAndStart(deps(), started.id)).status).toBe("FAILED");
+    return started;
+  };
+  const bob: Actor = { type: "user", id: "sub-2", name: "bob" };
+
+  test("runs the nodes that did not succeed, keeping the succeeded ones", async () => {
+    const original = await failedRun();
+    const extract = await nodeExecution(db, original.id, "extract");
+    const retried = await retryPipelineRun(deps(), { runId: original.id, actor: bob });
+    expect(retried).toMatchObject({
+      retryOf: original.id,
+      trigger: "manual",
+      triggeredBy: "user:bob",
+      status: "RUNNING",
+      override: { input: { a: 1 } },
+      input: { a: 1 },
+      nodes: [
+        { id: "extract", status: "SUCCEEDED", executionId: extract?.id },
+        { id: "load", status: "RUNNING", executionId: expect.any(String) },
+      ],
+    });
+    expect(retried.id).not.toBe(original.id);
+    expect(await nodeExecution(db, retried.id, "extract")).toBeUndefined();
+    expect((await nodeExecution(db, retried.id, "load"))?.sfnExecutionArn).toEqual(
+      expect.any(String),
+    );
+    expect(
+      await db.select().from(auditLogs).where(eq(auditLogs.action, "pipeline_run.retry")),
+    ).toEqual([
+      expect.objectContaining({
+        actor: "user:bob",
+        resourceId: retried.id,
+        detail: { retryOf: original.id },
+      }),
+    ]);
+
+    await finishNode(db, retried.id, "load", "SUCCEEDED");
+    expect((await advanceAndStart(deps(), retried.id)).status).toBe("SUCCEEDED");
+  });
+
+  test("uses the definition the original run used", async () => {
+    const original = await failedRun();
+    await db
+      .update(pipelines)
+      .set({ nodes: [node("extract"), node("load", ["extract"]), node("new", ["load"])] });
+    const retried = await retryPipelineRun(deps(), { runId: original.id, actor: bob });
+    expect(retried.nodes.map((n) => n.id)).toEqual(["extract", "load"]);
+  });
+
+  test("returns the first retry for a repeated Idempotency-Key", async () => {
+    const original = await failedRun();
+    const first = await retryPipelineRun(deps(), {
+      runId: original.id,
+      actor: bob,
+      idempotencyKey: "k",
+    });
+    const again = await retryPipelineRun(deps(), {
+      runId: original.id,
+      actor: bob,
+      idempotencyKey: "k",
+    });
+    expect(again.id).toBe(first.id);
+  });
+
+  test("returns the new run when its nodes could not start", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const original = await failedRun();
+    engine.failNextStart = new Error("throttled");
+    const retried = await retryPipelineRun(deps(), { runId: original.id, actor: bob });
+    expect((await nodeExecution(db, retried.id, "load"))?.sfnExecutionArn).toBeNull();
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("throttled"));
+  });
+
+  test("refuses runs that are running or succeeded, unknown runs and deleted pipelines", async () => {
+    const running = await startManualPipelineRun(deps(), request());
+    await expect(retryPipelineRun(deps(), { runId: running.id, actor: bob })).rejects.toThrow(
+      expect.objectContaining({
+        code: "conflict",
+        message: "only failed, timed out or stopped runs can be retried (this one is RUNNING)",
+      }),
+    );
+    await expect(
+      retryPipelineRun(deps(), { runId: crypto.randomUUID(), actor: bob }),
+    ).rejects.toThrow(expect.objectContaining({ code: "not_found" }));
+    const failed = await failedRun();
+    await db.update(pipelines).set({ deletedAt: new Date() });
+    await expect(retryPipelineRun(deps(), { runId: failed.id, actor: bob })).rejects.toThrow(
+      expect.objectContaining({ code: "conflict", message: 'pipeline "etl" has been deleted' }),
     );
   });
 });

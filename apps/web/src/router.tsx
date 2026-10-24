@@ -10,6 +10,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { useConsole } from "./components.tsx";
+import { AuditPage, auditSearch, ConfigRevisionPage } from "./pages/audit.tsx";
 import {
   ExecutionPage,
   ExecutionsPage,
@@ -42,6 +43,9 @@ function Shell() {
           </Link>
           <Link to="/pipeline-runs" activeProps={{ className: "active" }}>
             Pipeline runs
+          </Link>
+          <Link to="/audit" activeProps={{ className: "active" }}>
+            Audit log
           </Link>
         </nav>
         <section className="user" aria-label="signed in user">
@@ -120,6 +124,18 @@ const pipelineRunRoute = createRoute({
   component: PipelineRunPage,
 });
 
+const auditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/audit",
+  validateSearch: auditSearch,
+  component: AuditPage,
+});
+const configRevisionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/config-revisions/$id",
+  component: ConfigRevisionPage,
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   jobsRoute,
@@ -130,6 +146,8 @@ const routeTree = rootRoute.addChildren([
   executionRoute,
   pipelineRunsRoute,
   pipelineRunRoute,
+  auditRoute,
+  configRevisionRoute,
 ]);
 
 export const createConsoleRouter = (history?: RouterHistory) =>

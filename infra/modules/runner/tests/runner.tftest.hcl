@@ -185,3 +185,21 @@ run "pipeline_lambdas_can_only_start_job_runner_executions" {
     error_message = "The pipeline-starter must have the name the scheduler module targets."
   }
 }
+
+run "queued_executions_wait_and_prepare_again" {
+  command = apply
+
+  assert {
+    condition = (
+      contains([for c in jsondecode(output.definition).States.Route.Choices : c.Next if c.Variable == "$.action" && c.StringEquals == "wait"], "Queued") &&
+      jsondecode(output.definition).States.Queued.SecondsPath == "$.waitSeconds" &&
+      jsondecode(output.definition).States.Queued.Next == "Prepare"
+    )
+    error_message = "Executions waiting for a slot must wait and then go through Prepare again."
+  }
+
+  assert {
+    condition     = jsondecode(output.definition).States.Prepare.Parameters.Payload["input.$"] == "$$.Execution.Input"
+    error_message = "Prepare must read the execution's input, which the state no longer holds after Queued."
+  }
+}

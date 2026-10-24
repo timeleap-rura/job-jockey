@@ -69,10 +69,11 @@ export type JobPayload = {
 };
 
 // The state of the job-runner state machine between its states. `action` decides whether the job
-// runs; `outcome` is set after each attempt.
+// runs (or waits `waitSeconds` for a slot and is prepared again); `outcome` is set after each
+// attempt.
 export type RunState = {
   executionId: string;
-  action: "run" | "skip";
+  action: "run" | "skip" | "wait";
   runner?: "lambda" | "ecs";
   timeoutSeconds?: number;
   attempt?: number;

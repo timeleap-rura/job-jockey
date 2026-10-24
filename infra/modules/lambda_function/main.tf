@@ -121,3 +121,7 @@ output "environment" {
 output "policy_jsons" {
   value = aws_iam_role_policy.this[*].policy
 }
+
+output "timeout" {
+  value = aws_lambda_function.this.timeout
+}

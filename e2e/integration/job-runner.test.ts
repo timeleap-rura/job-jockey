@@ -2,8 +2,12 @@
 // starts the job-runner state machine in MiniStack, whose steps (the runner-steps bundle) run the
 // sample job Lambda and record the execution in PostgreSQL; final statuses arrive through
 // EventBridge at the orchestrator bundle, and EventBridge Scheduler starts scheduled runs.
+
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { PutSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { DescribeExecutionCommand, SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
 import { createApp } from "@job-scheduler/api/app";
 import { executionServiceFromEnv } from "@job-scheduler/core/aws";
@@ -23,6 +27,9 @@ import { bundles } from "../support/paths.ts";
 type Execution = {
   id: string;
   status: string;
+  queuedAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
   trigger: string;
   schedule: string | null;
   scheduledAt: string | null;
@@ -64,6 +71,22 @@ spec:
     "  schedules:\n    - name: every-minute\n      rate: 1 minute\n      input: { from: schedule }",
   ),
   "jobs/doomed.yaml": job("doomed", ""),
+  "jobs/queued.yaml": job("queued", "  concurrency: { policy: queue, max: 1 }"),
+  "jobs/noisy.yaml": job(
+    "noisy",
+    `  notifications:
+    - on: [failure, long_running]
+      destination: e2e-alerts
+      longRunningAfterSeconds: 600`,
+  ),
+  // The secret is created by infra/envs/local; its value is pointed at this suite's receiver.
+  "notifications/e2e-alerts.yaml": `apiVersion: job-scheduler/v1
+kind: NotificationDestination
+metadata:
+  name: e2e-alerts
+spec:
+  slack:
+    webhookSecret: job-scheduler/slack/local-alerts`,
 };
 
 let environment: LocalEnvironment;
@@ -317,4 +340,101 @@ it("the reconciler finishes executions whose status change was missed", async ()
     .from(schema.executions)
     .where(and(eq(schema.executions.id, started.id), eq(schema.executions.status, "SUCCEEDED")));
   expect(row?.finishedAt).toBeInstanceOf(Date);
+});
+
+describe("queue", () => {
+  it("runs queued executions once a slot frees up", async () => {
+    const first = await run("queued", { sleepSeconds: 10 });
+    await until(first.id, ["RUNNING"]);
+    const second = await run("queued");
+    const waiting = await waitFor(
+      "the second execution to queue",
+      () => execution(second.id),
+      (e) => e.queuedAt !== null,
+    );
+    expect(waiting.status).toBe("PENDING");
+    // It polls every QUEUE_POLL_SECONDS (Wait, then Prepare again with the execution's input).
+    const done = await waitFor(
+      "the queued execution to run",
+      () => execution(second.id),
+      (e) => e.status === "SUCCEEDED",
+      120_000,
+    );
+    const firstDone = await execution(first.id);
+    expect(firstDone.status).toBe("SUCCEEDED");
+    expect(Date.parse(done.startedAt as string)).toBeGreaterThanOrEqual(
+      Date.parse(firstDone.finishedAt as string),
+    );
+    expect(done.output).toEqual({ ok: true, input: { job: "queued" } });
+  }, 180_000);
+});
+
+describe("notifications", () => {
+  // Stands in for Slack: the notifier inside MiniStack posts to it through host.docker.internal.
+  const received: { text: string }[] = [];
+  let server: Server;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        received.push(JSON.parse(body) as { text: string });
+        res.end("ok");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve));
+    const { port } = server.address() as AddressInfo;
+    await new SecretsManagerClient(clientConfig(environment.endpoint)).send(
+      new PutSecretValueCommand({
+        SecretId: "job-scheduler/slack/local-alerts",
+        SecretString: `http://host.docker.internal:${port}/`,
+      }),
+    );
+  });
+  afterAll(() => {
+    server?.close();
+  });
+
+  const message = (what: string, match: (text: string) => boolean) =>
+    waitFor(
+      what,
+      async () => received.find((m) => match(m.text)),
+      (m) => m !== undefined,
+      90_000,
+    );
+
+  it("posts failures to Slack through the queue and the notifier", async () => {
+    const started = await run("noisy", { fail: true });
+    await until(started.id, ["FAILED"]);
+    const posted = await message("the failure message", (t) => t.includes(started.id));
+    expect(posted?.text).toMatch(/^:x: Job \*noisy\* FAILED after \d+s\n>/);
+    expect(posted?.text).toContain(
+      `<http://localhost:5173/executions/${started.id}|Open in the console>`,
+    );
+  }, 120_000);
+
+  it("posts long running executions from the reconciler", async () => {
+    const started = await run("noisy", { sleepSeconds: 60 });
+    await until(started.id, ["RUNNING"]);
+    await db
+      .update(schema.executions)
+      .set({ startedAt: new Date(Date.now() - 3_600_000) })
+      .where(eq(schema.executions.id, started.id));
+    Object.assign(process.env, environment.env);
+    const { handler } = (await import(
+      pathToFileURL(join(bundles.reconciler, "index.mjs")).href
+    )) as {
+      handler: () => Promise<{ notifications: { longRunning: { queued: number } } }>;
+    };
+    expect((await handler()).notifications.longRunning.queued).toBe(1);
+    const posted = await message(
+      "the long running message",
+      (t) => t.startsWith(":snail:") && t.includes(started.id),
+    );
+    expect(posted?.text).toMatch(/^:snail: Job \*noisy\* has been running for 60m\n/);
+    await api("POST", `/executions/${started.id}/stop`);
+  }, 120_000);
 });

@@ -78,6 +78,7 @@ export const execution = (overrides: Partial<Execution> = {}): Execution => ({
     },
   ],
   scheduledAt: null,
+  queuedAt: null,
   startedAt: "2026-10-24T01:00:00.000Z",
   finishedAt: "2026-10-24T01:00:05.000Z",
   createdAt: "2026-10-24T01:00:00.000Z",
@@ -117,6 +118,7 @@ export const pipelineRun = (overrides: Partial<PipelineRun> = {}): PipelineRun =
   triggeredBy: "user:google_alice",
   schedule: null,
   status: "RUNNING",
+  retryOf: null,
   override: null,
   input: { day: "2026-10-23" },
   timeoutSeconds: 3600,
@@ -181,6 +183,38 @@ export const fakeApi = (me: Me = operator) => {
     ),
     stopExecution: vi.fn<ConsoleApi["stopExecution"]>(async (id: string) =>
       execution({ id, status: "ABORTED" }),
+    ),
+    listAuditLogs: vi.fn<ConsoleApi["listAuditLogs"]>(async () => ({
+      items: [
+        {
+          id: "a1",
+          at: "2026-10-24T01:00:00.000Z",
+          actor: "user:google_alice",
+          actorType: "user",
+          action: "execution.start",
+          resourceType: "execution",
+          resourceId: "11111111-1111-4111-8111-111111111111",
+          detail: { job: "extract" },
+        },
+      ],
+      nextCursor: null,
+    })),
+    getConfigRevision: vi.fn<ConsoleApi["getConfigRevision"]>(async (id) => ({
+      id,
+      gitSha: "0123456789abcdef",
+      appliedBy: "deploy",
+      appliedAt: "2026-10-24T01:00:00.000Z",
+      changes: [
+        {
+          kind: "job",
+          name: "extract",
+          action: "update",
+          fields: [{ field: "timeoutSec", before: 300, after: 600 }],
+        },
+      ],
+    })),
+    retryPipelineRun: vi.fn<ConsoleApi["retryPipelineRun"]>(async (id) =>
+      pipelineRun({ id: "99999999-9999-4999-8999-999999999999", retryOf: id }),
     ),
     stopPipelineRun: vi.fn<ConsoleApi["stopPipelineRun"]>(async (id: string) =>
       pipelineRun({ id, status: "ABORTED" }),
