@@ -20,6 +20,7 @@ import {
   routeOf,
   wantsProtobuf,
 } from "@job-jockey/proto";
+import { trace } from "@opentelemetry/api";
 import type { Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -132,6 +133,10 @@ export function mountService<S extends GenServiceMethods>(
       authenticate(verifier),
       requirePermission(route.permission),
       async (c) => {
+        trace
+          .getActiveSpan()
+          ?.updateName(`${route.method} ${route.path}`)
+          .setAttribute("rpc.method", `${service.typeName}/${rpc.name}`);
         const request = await decodeRequest(c, rpc.input, route);
         validate(rpc.input, request);
         const output = await handler(request, {

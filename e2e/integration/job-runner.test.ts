@@ -176,8 +176,40 @@ describe("manual runs", () => {
         attempt: 1,
         pipelineRunId: null,
         nodeId: null,
+        // The parent of the job's own spans: its attempt, in the execution's trace.
+        traceparent: expect.stringMatching(
+          new RegExp(`^00-${started.id.replaceAll("-", "")}-[0-9a-f]{16}-01$`),
+        ),
       },
     });
+  });
+
+  it("trace the run in one trace named by the execution (docs/design.md §2.11)", async () => {
+    const started = await run("quick");
+    await until(started.id, ["SUCCEEDED"]);
+    const traceId = started.id.replaceAll("-", "");
+    type JaegerSpan = { operationName: string; spanID: string; references: { spanID: string }[] };
+    // The Lambdas inside MiniStack send their spans to Jaeger; the execution's own span comes from
+    // the orchestrator's sweep after the workflow ends.
+    const spans = await waitFor(
+      "the spans of the execution in Jaeger",
+      async () => {
+        const res = await fetch(`${environment.jaegerUrl}/api/traces/${traceId}`);
+        if (!res.ok) return [];
+        const body = (await res.json()) as { data: { spans: JaegerSpan[] }[] };
+        return body.data[0]?.spans ?? [];
+      },
+      (found) =>
+        ["execution", "prepare", "attempt", "orchestrator.event"].every((name) =>
+          found.some((s) => s.operationName === name),
+        ),
+    );
+    const root = spans.find((s) => s.operationName === "execution") as JaegerSpan;
+    expect(root.references).toEqual([]);
+    for (const name of ["prepare", "attempt", "orchestrator.event"]) {
+      const span = spans.find((s) => s.operationName === name);
+      expect(span?.references.map((r) => r.spanID)).toEqual([root.spanID]);
+    }
   });
 
   it("retry failed attempts, then fail the execution and the workflow", async () => {

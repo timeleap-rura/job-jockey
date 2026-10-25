@@ -40,5 +40,13 @@ services:
       timeout: 3s
       retries: 30
 
+  # Traces (docs/design.md §2.11): OTLP/HTTP on 4318, the UI on http://localhost:16686. Keeps
+  # them in memory only.
+  jaeger:
+    image: jaegertracing/jaeger:2.22.0
+    ports:
+      - "43180:4318"
+      - "16686:16686"
+
 volumes:
   postgres:

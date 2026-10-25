@@ -9,10 +9,12 @@ import { createConsoleRouter } from "./router.tsx";
 export const App = ({
   api,
   onLogout,
+  traceUrl,
   history,
 }: {
   api: ConsoleApi;
   onLogout: () => void;
+  traceUrl?: (traceId: string) => string | null;
   // The browser's by default; tests pass a memory history.
   history?: RouterHistory;
 }) => {
@@ -38,7 +40,7 @@ export const App = ({
     );
   }
   return (
-    <ConsoleContext.Provider value={{ api, me: me.data, onLogout }}>
+    <ConsoleContext.Provider value={{ api, me: me.data, onLogout, traceUrl }}>
       <RouterProvider router={router} />
     </ConsoleContext.Provider>
   );

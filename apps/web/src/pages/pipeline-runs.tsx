@@ -13,6 +13,7 @@ import {
   QueryView,
   Section,
   StatusBadge,
+  traceItems,
   triggerLabel,
   useCanExecute,
   useConsole,
@@ -77,7 +78,7 @@ const RETRYABLE = [ExecutionStatus.FAILED, ExecutionStatus.TIMED_OUT, ExecutionS
 
 export function PipelineRunPage() {
   const { id } = useParams({ from: "/pipeline-runs/$id" });
-  const { api } = useConsole();
+  const { api, traceUrl } = useConsole();
   const canExecute = useCanExecute();
   const queryClient = useQueryClient();
   const run = useQuery({
@@ -208,6 +209,7 @@ export function PipelineRunPage() {
                 <KeyValues
                   items={[
                     ["Run", <code key="id">{r.id}</code>],
+                    ...traceItems(traceUrl, r.traceId),
                     ["Trigger", triggerLabel(r)],
                     ["Scheduled at", formatTime(r.scheduledAt)],
                     ["Started", formatTime(r.startedAt)],

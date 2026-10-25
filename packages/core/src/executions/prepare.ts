@@ -7,6 +7,12 @@ import { DEFAULT_MAX_WAIT_SECONDS } from "../config/schema.ts";
 import type { Db } from "../db/client.ts";
 import { executions, jobs, pipelineRuns, schedules } from "../db/schema.ts";
 import type { PipelineSnapshot } from "../pipelines/model.ts";
+import {
+  attemptSpanContext,
+  executionSpanContext,
+  recordSpan,
+  traceparentOf,
+} from "../telemetry/spans.ts";
 import type { Attempt, JobPayload, JobSnapshot, RunOverride, RunState } from "./model.ts";
 import { runnerInputSchema } from "./model.ts";
 
@@ -66,6 +72,8 @@ const payloadFor = (row: ExecutionRow, snapshot: JobSnapshot, attempt: number): 
     attempt,
     pipelineRunId: row.pipelineRunId,
     nodeId: row.nodeId,
+    // The parent of the job's own spans (docs/design.md §2.11).
+    traceparent: traceparentOf(attemptSpanContext(row, attempt)),
   },
 });
 
@@ -108,6 +116,7 @@ export function runStateFor(row: ExecutionRow, attempt: number): RunState {
         { Name: "JOB_ATTEMPT", Value: String(attempt) },
         { Name: "JOB_PIPELINE_RUN_ID", Value: payload.context.pipelineRunId ?? "" },
         { Name: "JOB_PIPELINE_NODE_ID", Value: payload.context.nodeId ?? "" },
+        { Name: "TRACEPARENT", Value: payload.context.traceparent },
       ],
     },
   };
@@ -116,6 +125,7 @@ export function runStateFor(row: ExecutionRow, attempt: number): RunState {
 const nextAttempt = (row: ExecutionRow) => (row.attempts as Attempt[]).length + 1;
 
 export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState> {
+  const began = new Date();
   const parsed = runnerInputSchema.safeParse(event.input);
   if (!parsed.success) throw new Error(`invalid job-runner input: ${parsed.error.message}`);
   const input = parsed.data;
@@ -145,7 +155,9 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
     }
 
     const jobId = claimed?.jobId ?? (input as { jobId: string }).jobId;
+    const locking = Date.now();
     const job = await lockJob(tx, jobId);
+    const lockWaitMs = Date.now() - locking;
     let scheduleInput: Record<string, unknown> = {};
     if (input.trigger === "scheduled") {
       const [schedule] = await tx
@@ -196,6 +208,7 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
               parseDate(event.executionStartedAt),
           })
           .returning();
+    tracePrepare(row as ExecutionRow, claimed, decision, { began, lockWaitMs });
     if (decision.action === "wait") {
       return {
         executionId: (row as ExecutionRow).id,
@@ -205,6 +218,39 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
     }
     return runStateFor(row as ExecutionRow, 1);
   });
+}
+
+// The prepare span, and the time spent in the queue once the execution leaves it.
+function tracePrepare(
+  row: ExecutionRow,
+  claimed: ExecutionRow | undefined,
+  decision: Decision,
+  { began, lockWaitMs }: { began: Date; lockWaitMs: number },
+) {
+  const parent = executionSpanContext(row);
+  const now = new Date();
+  recordSpan({
+    name: "prepare",
+    parent,
+    start: began,
+    end: now,
+    attributes: {
+      "jobjockey.job": (row.jobSnapshot as JobSnapshot | null)?.jobName,
+      "jobjockey.action": decision.action,
+      "jobjockey.lock_wait_ms": lockWaitMs,
+    },
+    error: decision.action === "skip" ? decision.error : null,
+  });
+  if (claimed?.queuedAt && decision.action !== "wait") {
+    recordSpan({
+      name: "queue_wait",
+      parent,
+      start: claimed.queuedAt,
+      end: now,
+      attributes: { "jobjockey.action": decision.action },
+      error: decision.action === "skip" ? decision.error : null,
+    });
+  }
 }
 
 // How often a queued execution checks for a slot (a Wait state, then Prepare again).

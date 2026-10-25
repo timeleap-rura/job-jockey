@@ -82,6 +82,20 @@ describe("execution history", () => {
 });
 
 describe("an execution", () => {
+  it("links to its trace when a tracing backend is configured", async () => {
+    const api = fakeApi();
+    api.getExecution.mockResolvedValue(execution({ traceId: "ab".repeat(16) }));
+    renderConsole(`/executions/${ID}`, api, vi.fn(), (id) => `http://jaeger/trace/${id}`);
+    const link = await screen.findByRole("link", { name: "ab".repeat(16) });
+    expect(link.getAttribute("href")).toBe(`http://jaeger/trace/${"ab".repeat(16)}`);
+    cleanup();
+
+    // None without a backend.
+    renderConsole(`/executions/${ID}`, api);
+    await screen.findByText("Summary");
+    expect(screen.queryByText("Trace")).toBeNull();
+  });
+
   it("shows its summary, attempts, input, override and output", async () => {
     const api = fakeApi();
     api.getExecution.mockResolvedValue(

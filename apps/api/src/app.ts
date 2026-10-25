@@ -11,6 +11,7 @@ import { Hono } from "hono";
 import type { AccessTokenVerifier, AuthEnv } from "./auth.ts";
 import { errorResponse, mountService, rpcErrorHandler } from "./rpc.ts";
 import { createServices } from "./services.ts";
+import { requestSpan } from "./telemetry.ts";
 
 export type { AccessTokenVerifier };
 
@@ -25,6 +26,7 @@ const STATUS_BY_CODE = { invalid: 400, not_found: 404, conflict: 409, unavailabl
 // The RPCs of packages/proto under /api/v1, plus a health check for the load balancer.
 export const createApp = ({ verifier, executions }: AppDeps) => {
   const app = new Hono<AuthEnv>().basePath("/api/v1");
+  app.use(requestSpan);
   app.onError(
     rpcErrorHandler((err) =>
       err instanceof ExecutionServiceError

@@ -13,14 +13,38 @@ import {
 } from "./data.ts";
 import { formatDuration, formatJson, formatTime, statusLabel, statusTone } from "./format.ts";
 
-// The API and the signed-in principal, for every screen.
-export type ConsoleContextValue = { api: ConsoleApi; me: Me; onLogout: () => void };
+// The API and the signed-in principal, for every screen. traceUrl links a trace to the tracing
+// backend, when one is configured.
+export type ConsoleContextValue = {
+  api: ConsoleApi;
+  me: Me;
+  onLogout: () => void;
+  traceUrl?: (traceId: string) => string | null;
+};
 export const ConsoleContext = createContext<ConsoleContextValue | null>(null);
 export const useConsole = () => {
   const value = useContext(ConsoleContext);
   if (!value) throw new Error("useConsole outside of ConsoleContext");
   return value;
 };
+// A "Trace" row for KeyValues, linking to the trace of an execution or a pipeline run.
+export const traceItems = (
+  traceUrl: ConsoleContextValue["traceUrl"],
+  traceId: string,
+): [string, ReactNode][] => {
+  const url = traceId ? traceUrl?.(traceId) : null;
+  return url
+    ? [
+        [
+          "Trace",
+          <a key="trace" href={url} target="_blank" rel="noreferrer">
+            <code>{traceId}</code>
+          </a>,
+        ],
+      ]
+    : [];
+};
+
 // Running and stopping need the execute permission (operator role / execute scope).
 export const useCanExecute = () => canExecute(useConsole().me);
 

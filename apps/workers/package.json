@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@job-jockey/core": "workspace:*",
+    "@opentelemetry/api": "^1.9.1",
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"
   },

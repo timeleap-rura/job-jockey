@@ -167,6 +167,7 @@ run "console_config_points_at_this_stack" {
       clientId         = module.auth.spa_client_id
       cognitoDomain    = "https://job-jockey-test.auth.ap-northeast-1.amazoncognito.com"
       identityProvider = null
+      traceUrlTemplate = null
     }
     error_message = "config.json must describe this stack's user pool."
   }

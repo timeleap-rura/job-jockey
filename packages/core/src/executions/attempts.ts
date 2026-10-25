@@ -4,6 +4,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { executions } from "../db/schema.ts";
+import { attemptSpanContext, executionSpanContext, recordSpan } from "../telemetry/spans.ts";
 import type { Attempt, ExecutionErrorInfo, JobSnapshot, RunState } from "./model.ts";
 import { runStateFor } from "./prepare.ts";
 
@@ -147,7 +148,33 @@ export async function finishAttempt(
       })
       .where(and(eq(executions.id, row.id), eq(executions.status, "RUNNING")))
       .returning();
+    if (updated) traceAttempt(row, snapshot, entry, now);
     return decide(updated ?? row, entry, attempt);
+  });
+}
+
+// The attempt's span has the id the job received as the parent of its own spans.
+function traceAttempt(
+  row: typeof executions.$inferSelect,
+  snapshot: JobSnapshot,
+  entry: Attempt,
+  now: Date,
+) {
+  recordSpan({
+    name: "attempt",
+    parent: executionSpanContext(row),
+    self: attemptSpanContext(row, entry.attempt),
+    start: new Date(entry.startedAt),
+    end: now,
+    attributes: {
+      "jobjockey.job": snapshot.jobName,
+      "jobjockey.attempt": entry.attempt,
+      "jobjockey.runner": snapshot.runner,
+      "jobjockey.outcome": entry.status,
+      "aws.lambda.request_id": entry.requestId,
+      "aws.ecs.task.arn": entry.taskArn,
+    },
+    error: entry.error,
   });
 }
 

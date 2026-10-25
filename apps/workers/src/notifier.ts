@@ -3,6 +3,8 @@
 import { secretStoreFromEnv } from "@job-jockey/core/aws";
 import { deliverNotification, type NotificationMessage } from "@job-jockey/core/notifications";
 import type { SecretStore } from "@job-jockey/core/ports";
+import { parseTraceparent, recordSpan } from "@job-jockey/core/telemetry";
+import { withTelemetry } from "@job-jockey/core/telemetry/sdk";
 import type { SQSBatchResponse, SQSEvent } from "aws-lambda";
 
 // Webhook URLs rarely change; read each once per Lambda instance, for a while.
@@ -24,8 +26,11 @@ export function createHandler(
   return async (event: SQSEvent): Promise<SQSBatchResponse> => {
     const batchItemFailures: SQSBatchResponse["batchItemFailures"] = [];
     for (const record of event.Records) {
+      const started = new Date();
+      let message: NotificationMessage | undefined;
+      let error: { error: string; cause: string } | null = null;
       try {
-        const message = JSON.parse(record.body) as NotificationMessage;
+        message = JSON.parse(record.body) as NotificationMessage;
         await deliverNotification({ webhookUrl, fetch: fetchImpl }, message);
         console.log(
           JSON.stringify({
@@ -36,6 +41,7 @@ export function createHandler(
           }),
         );
       } catch (e) {
+        error = { error: "NotificationFailed", cause: e instanceof Error ? e.message : String(e) };
         console.error(
           JSON.stringify({
             message: "notification failed",
@@ -45,10 +51,30 @@ export function createHandler(
         );
         batchItemFailures.push({ itemIdentifier: record.messageId });
       }
+      const parent = parseTraceparent(message?.traceparent);
+      if (parent) {
+        recordSpan({
+          name: "notify",
+          parent,
+          start: started,
+          end: new Date(),
+          attributes: {
+            "jobjockey.notification.event": message?.event,
+            "jobjockey.notification.destination": message?.destination,
+            "jobjockey.notification.receive_count": Number(
+              record.attributes.ApproximateReceiveCount,
+            ),
+          },
+          error,
+        });
+      }
     }
     return { batchItemFailures };
   };
 }
 
 let secrets: SecretStore | undefined;
-export const handler = createHandler(() => (secrets ??= secretStoreFromEnv()));
+export const handler = withTelemetry(
+  "job-jockey-notifier",
+  createHandler(() => (secrets ??= secretStoreFromEnv())),
+);

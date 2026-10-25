@@ -30,6 +30,12 @@ variable "database_url" {
   default     = "postgres://job_jockey:job_jockey@postgres:5432/job_jockey"
 }
 
+variable "otlp_endpoint" {
+  description = "Jaeger (compose.yaml) as the Lambdas inside MiniStack reach it. Empty: no traces."
+  type        = string
+  default     = "http://jaeger:4318"
+}
+
 provider "aws" {
   region                      = "ap-northeast-1"
   access_key                  = "test"
@@ -53,8 +59,9 @@ provider "aws" {
 }
 
 locals {
-  name      = "job-jockey-local"
-  repo_root = "${path.module}/../../.."
+  name                  = "job-jockey-local"
+  repo_root             = "${path.module}/../../.."
+  telemetry_environment = var.otlp_endpoint == "" ? {} : { OTEL_EXPORTER_OTLP_ENDPOINT = var.otlp_endpoint }
 }
 
 module "scheduler" {
@@ -67,6 +74,8 @@ module "notifications" {
   name                = local.name
   notifier_source_dir = "${local.repo_root}/apps/workers/dist/notifier"
   console_url         = "http://localhost:5173"
+
+  telemetry_environment = local.telemetry_environment
 }
 
 module "runner" {
@@ -76,6 +85,7 @@ module "runner" {
   orchestrator_source_dir     = "${local.repo_root}/apps/workers/dist/orchestrator"
   pipeline_starter_source_dir = "${local.repo_root}/apps/workers/dist/pipeline-starter"
   environment                 = { DATABASE_URL = var.database_url }
+  telemetry_environment       = local.telemetry_environment
 
   notification_environment  = module.notifications.environment
   notification_policy_jsons = [module.notifications.send_policy_json]

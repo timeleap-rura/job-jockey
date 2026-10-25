@@ -53,10 +53,11 @@ const localRoot = join(repoRoot, "infra/envs/local");
 
 // Applies infra/envs/local to the given MiniStack with a throwaway state file (so the developer's
 // local state is untouched) and returns its `environment` output. `databaseUrl` is the database as
-// the Lambdas inside MiniStack reach it.
+// the Lambdas inside MiniStack reach it, and `otlpEndpoint` where they send spans (none when empty).
 export async function applyLocalInfra(
   endpoint: string,
   databaseUrl?: string,
+  otlpEndpoint = "",
 ): Promise<Record<string, string>> {
   const state = join(await mkdtemp(join(tmpdir(), "e2e-tfstate-")), "terraform.tfstate");
   const tf = (...args: string[]) =>
@@ -68,6 +69,7 @@ export async function applyLocalInfra(
     "-input=false",
     `-state=${state}`,
     `-var=endpoint=${endpoint}`,
+    `-var=otlp_endpoint=${otlpEndpoint}`,
     ...(databaseUrl ? [`-var=database_url=${databaseUrl}`] : []),
   );
   const { stdout } = await tf("output", `-state=${state}`, "-json", "environment");

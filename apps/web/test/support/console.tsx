@@ -288,12 +288,17 @@ export type FakeApi = ReturnType<typeof fakeApi>;
 export const searchOf = (history: { location: { search: string } }) =>
   Object.fromEntries(new URLSearchParams(history.location.search));
 
-export function renderConsole(path: string, api: ConsoleApi = fakeApi(), onLogout = vi.fn()) {
+export function renderConsole(
+  path: string,
+  api: ConsoleApi = fakeApi(),
+  onLogout = vi.fn(),
+  traceUrl?: (traceId: string) => string | null,
+) {
   const history = createMemoryHistory({ initialEntries: [path] });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const result = render(
     <QueryClientProvider client={client}>
-      <App api={api} onLogout={onLogout} history={history} />
+      <App api={api} onLogout={onLogout} traceUrl={traceUrl} history={history} />
     </QueryClientProvider>,
   );
   return { ...result, history, api, onLogout };

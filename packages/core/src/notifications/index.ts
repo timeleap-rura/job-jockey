@@ -6,6 +6,10 @@
 // job-runner, stops, the reconciler, queue timeouts) is covered by the same code. A run is claimed
 // with a conditional update before its messages are queued, so it is notified once even when
 // several producers sweep at the same time; if queueing fails, the claim is released.
+//
+// The same sweep records the span of each finished execution and pipeline run (docs/design.md
+// §2.11): it sees every run once, however it ended.
+import type { SpanContext } from "@opentelemetry/api";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Notification, NotificationEvent } from "../config/model.ts";
 import type { Db } from "../db/client.ts";
@@ -18,6 +22,14 @@ import {
 } from "../db/schema.ts";
 import type { ExecutionErrorInfo, ExecutionStatus } from "../executions/model.ts";
 import type { EventQueue } from "../ports/index.ts";
+import {
+  executionSpanContext,
+  ms,
+  pipelineRunSpanContext,
+  recordSpan,
+  type SpanRecord,
+  traceparentOf,
+} from "../telemetry/spans.ts";
 
 export type NotificationDeps = { db: Db; queue: EventQueue; consoleUrl: string };
 
@@ -29,6 +41,8 @@ export type NotificationMessage = {
   subject: { type: "execution" | "pipeline_run"; id: string; name: string };
   // The webhook request body.
   slack: { text: string };
+  // The span of the subject, for the notifier's span (docs/design.md §2.11).
+  traceparent?: string;
 };
 
 export type SweepResult = { claimed: number; queued: number };
@@ -62,6 +76,9 @@ type Subject = {
   // For executions that are pipeline nodes.
   node?: string | null;
   notifications: Notification[];
+  spanContext: SpanContext;
+  // The subject's own span, recorded once it is claimed as finished.
+  span?: SpanRecord;
 };
 
 const duration = (from: Date | null, to: Date) => {
@@ -132,6 +149,7 @@ async function messagesFor(
         event,
         subject: { type: subject.type, id: subject.id, name: subject.name },
         slack: { text: messageText(subject, event, consoleUrl, now) },
+        traceparent: traceparentOf(subject.spanContext),
       },
     ];
   });
@@ -208,6 +226,7 @@ export async function queueFinishedNotifications(
       now,
     );
     if (messages.length > 0) await deps.queue.send(messages);
+    for (const subject of subjects) if (subject.span) recordSpan(subject.span);
     return { claimed: subjects.length, queued: messages.length };
   } catch (e) {
     await release();
@@ -222,17 +241,39 @@ async function executionSubjects(db: Db, ids: string[]): Promise<Subject[]> {
     .from(executions)
     .innerJoin(jobs, eq(jobs.id, executions.jobId))
     .where(inArray(executions.id, ids));
-  return rows.map(({ execution: e, name, notifications }) => ({
-    type: "execution",
-    id: e.id,
-    name,
-    status: e.status,
-    error: e.error as ExecutionErrorInfo | null,
-    startedAt: e.startedAt,
-    finishedAt: e.finishedAt,
-    node: e.nodeId,
-    notifications: notifications as Notification[],
-  }));
+  return rows.map(({ execution: e, name, notifications }) => {
+    const spanContext = executionSpanContext(e);
+    return {
+      type: "execution",
+      id: e.id,
+      name,
+      status: e.status,
+      error: e.error as ExecutionErrorInfo | null,
+      startedAt: e.startedAt,
+      finishedAt: e.finishedAt,
+      node: e.nodeId,
+      notifications: notifications as Notification[],
+      spanContext,
+      span: {
+        name: "execution",
+        parent: e.pipelineRunId ? pipelineRunSpanContext(e.pipelineRunId) : null,
+        self: spanContext,
+        start: e.createdAt,
+        end: e.finishedAt ?? e.updatedAt,
+        attributes: {
+          "jobjockey.execution.id": e.id,
+          "jobjockey.job": name,
+          "jobjockey.trigger": e.trigger,
+          "jobjockey.status": e.status,
+          "jobjockey.pipeline_run.node": e.nodeId,
+          "jobjockey.attempts": (e.attempts as unknown[]).length,
+          "jobjockey.schedule_lag_ms": ms(e.scheduledAt, e.startedAt),
+          "jobjockey.queue_wait_ms": ms(e.queuedAt, e.startedAt),
+        },
+        error: failed(e.status) ? (e.error as ExecutionErrorInfo | null) : null,
+      },
+    };
+  });
 }
 
 async function runSubjects(db: Db, ids: string[]): Promise<Subject[]> {
@@ -242,17 +283,40 @@ async function runSubjects(db: Db, ids: string[]): Promise<Subject[]> {
     .from(pipelineRuns)
     .innerJoin(pipelines, eq(pipelines.id, pipelineRuns.pipelineId))
     .where(inArray(pipelineRuns.id, ids));
-  return rows.map(({ run: r, name, notifications }) => ({
-    type: "pipeline_run",
-    id: r.id,
-    name,
-    status: r.status,
-    error: r.error as ExecutionErrorInfo | null,
-    startedAt: r.startedAt,
-    finishedAt: r.finishedAt,
-    notifications: notifications as Notification[],
-  }));
+  return rows.map(({ run: r, name, notifications }) => {
+    const spanContext = pipelineRunSpanContext(r.id);
+    return {
+      type: "pipeline_run",
+      id: r.id,
+      name,
+      status: r.status,
+      error: r.error as ExecutionErrorInfo | null,
+      startedAt: r.startedAt,
+      finishedAt: r.finishedAt,
+      notifications: notifications as Notification[],
+      spanContext,
+      span: {
+        name: "pipeline_run",
+        parent: null,
+        self: spanContext,
+        start: r.createdAt,
+        end: r.finishedAt ?? r.updatedAt,
+        attributes: {
+          "jobjockey.pipeline_run.id": r.id,
+          "jobjockey.pipeline": name,
+          "jobjockey.trigger": r.trigger,
+          "jobjockey.status": r.status,
+          "jobjockey.schedule_lag_ms": ms(r.scheduledAt, r.startedAt),
+        },
+        // A retry links to the run it retries.
+        links: r.retryOf ? [pipelineRunSpanContext(r.retryOf)] : [],
+        error: failed(r.status) ? (r.error as ExecutionErrorInfo | null) : null,
+      },
+    };
+  });
 }
+
+const failed = (status: ExecutionStatus) => status === "FAILED" || status === "TIMED_OUT";
 
 // Thresholds (seconds) of a subject's long_running notifications that are due and not sent yet.
 const dueThresholds = (s: Subject, sent: number[], now: Date) => {
@@ -302,6 +366,7 @@ export async function queueLongRunningNotifications(
         finishedAt: null,
         node: e.nodeId,
         notifications: notifications as Notification[],
+        spanContext: executionSpanContext(e),
       },
     })),
     ...runRows.map(({ run: r, name, notifications }) => ({
@@ -316,6 +381,7 @@ export async function queueLongRunningNotifications(
         startedAt: r.startedAt,
         finishedAt: null,
         notifications: notifications as Notification[],
+        spanContext: pipelineRunSpanContext(r.id),
       },
     })),
   ];

@@ -1,7 +1,7 @@
 import { createApp } from "@job-jockey/api/app";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import { Hono } from "hono";
-import { type LocalUser, SPA_CLIENT_ID } from "./constants.ts";
+import { LOCAL_TRACE_URL_TEMPLATE, type LocalUser, SPA_CLIENT_ID } from "./constants.ts";
 import type { MockIdp } from "./idp.ts";
 
 // Slack messages the notifier posted to the local destination (infra/envs/local points its webhook
@@ -35,6 +35,7 @@ export const createLocalRoutes = (idp: MockIdp, executions: () => ExecutionServi
         clientId: SPA_CLIENT_ID,
         cognitoDomain: idp.issuer,
         identityProvider: "Google",
+        traceUrlTemplate: LOCAL_TRACE_URL_TEMPLATE,
       }),
     )
     .all("/api/*", (c) => api.fetch(c.req.raw));

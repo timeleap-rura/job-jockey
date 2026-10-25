@@ -14,6 +14,7 @@ import {
   QueryView,
   Section,
   StatusBadge,
+  traceItems,
   triggerLabel,
   useCanExecute,
   useConsole,
@@ -131,7 +132,7 @@ export function ExecutionsPage() {
 
 export function ExecutionPage() {
   const { id } = useParams({ from: "/executions/$id" });
-  const { api } = useConsole();
+  const { api, traceUrl } = useConsole();
   const canExecute = useCanExecute();
   const queryClient = useQueryClient();
   const execution = useQuery({
@@ -183,6 +184,7 @@ export function ExecutionPage() {
               <KeyValues
                 items={[
                   ["Execution", <code key="id">{e.id}</code>],
+                  ...traceItems(traceUrl, e.traceId),
                   ["Trigger", triggerLabel(e)],
                   ...(e.pipelineRunId
                     ? ([

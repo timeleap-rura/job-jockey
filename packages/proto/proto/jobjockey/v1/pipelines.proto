@@ -68,6 +68,8 @@ message PipelineRun {
   google.protobuf.Timestamp created_at = 15;
   // Empty in ListPipelineRuns; filled by GetPipelineRun and the run, stop and retry RPCs.
   repeated RunNode nodes = 16;
+  // The OpenTelemetry trace of the run and its node executions (docs/design.md §2.11).
+  string trace_id = 17;
 
   message RunNode {
     Node node = 1;

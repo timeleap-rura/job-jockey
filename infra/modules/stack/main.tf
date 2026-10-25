@@ -69,6 +69,12 @@ variable "alarm_emails" {
   default     = []
 }
 
+variable "trace_url_template" {
+  description = "The console links executions and pipeline runs to their trace here ({traceId} is replaced). No links when null (docs/design.md §2.11)."
+  type        = string
+  default     = null
+}
+
 locals {
   name      = "job-jockey-${var.env}"
   repo_root = "${path.module}/../../.."
@@ -224,6 +230,7 @@ resource "aws_s3_object" "console_config" {
     clientId         = module.auth.spa_client_id
     cognitoDomain    = module.auth.domain_url
     identityProvider = module.auth.identity_provider
+    traceUrlTemplate = var.trace_url_template
   })
 }
 

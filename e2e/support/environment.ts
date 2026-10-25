@@ -1,13 +1,14 @@
-// The local environment of `pnpm dev`, started from scratch in containers: PostgreSQL (migrated)
-// and MiniStack with infra/envs/local applied, on one Docker network so that the job-runner Lambdas
-// inside MiniStack reach the database. Needs the Lambda bundles (`pnpm build`).
+// The local environment of `pnpm dev`, started from scratch in containers: PostgreSQL (migrated),
+// Jaeger and MiniStack with infra/envs/local applied, on one Docker network so that the job-runner
+// Lambdas inside MiniStack reach the database and send their spans. Needs the Lambda bundles
+// (`pnpm build`).
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { configServiceFromEnv } from "@job-jockey/core/aws";
 import { applyConfig } from "@job-jockey/core/config";
 import { runMigrations } from "@job-jockey/core/db";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import { Network } from "testcontainers";
+import { GenericContainer, Network, Wait } from "testcontainers";
 import { applyLocalInfra, awsEnv, startMiniStack } from "./ministack.ts";
 import { bundles, localConfigDir } from "./paths.ts";
 
@@ -16,14 +17,19 @@ export type LocalEnvironment = {
   env: Record<string, string>;
   endpoint: string;
   databaseUrl: string;
+  // Jaeger's query API (GET /api/traces/{traceId}).
+  jaegerUrl: string;
   stop(): Promise<void>;
 };
+
+// Same image as compose.yaml.
+const JAEGER_IMAGE = "jaegertracing/jaeger:2.22.0";
 
 const DB = { user: "job_jockey", password: "job_jockey", name: "job_jockey" };
 
 export async function startLocalEnvironment(): Promise<LocalEnvironment> {
   const network = await new Network().start();
-  const [postgres, ministack] = await Promise.all([
+  const [postgres, ministack, jaeger] = await Promise.all([
     new PostgreSqlContainer("postgres:16-alpine")
       .withNetwork(network)
       .withNetworkAliases("postgres")
@@ -32,6 +38,12 @@ export async function startLocalEnvironment(): Promise<LocalEnvironment> {
       .withDatabase(DB.name)
       .start(),
     startMiniStack(network),
+    new GenericContainer(JAEGER_IMAGE)
+      .withNetwork(network)
+      .withNetworkAliases("jaeger")
+      .withExposedPorts(16686)
+      .withWaitStrategy(Wait.forHttp("/", 16686))
+      .start(),
   ]);
   const databaseUrl = postgres.getConnectionUri();
   await runMigrations(
@@ -41,13 +53,15 @@ export async function startLocalEnvironment(): Promise<LocalEnvironment> {
   const infra = await applyLocalInfra(
     ministack.endpoint,
     `postgres://${DB.user}:${DB.password}@postgres:5432/${DB.name}`,
+    "http://jaeger:4318",
   );
   return {
     env: { ...infra, ...awsEnv(ministack.endpoint), ENV_NAME: "local", DATABASE_URL: databaseUrl },
     endpoint: ministack.endpoint,
     databaseUrl,
+    jaegerUrl: `http://${jaeger.getHost()}:${jaeger.getMappedPort(16686)}`,
     async stop() {
-      await Promise.all([postgres.stop(), ministack.container.stop()]);
+      await Promise.all([postgres.stop(), ministack.container.stop(), jaeger.stop()]);
       await network.stop();
     },
   };

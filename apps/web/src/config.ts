@@ -6,7 +6,15 @@ export interface RuntimeConfig {
   cognitoDomain: string;
   // Set once the Google Workspace SAML IdP is configured; skips the Cognito sign-in page.
   identityProvider: string | null;
+  // Link to a trace in the tracing backend, with {traceId} in it (docs/design.md §2.11). No links
+  // when unset.
+  traceUrlTemplate?: string | null;
 }
+
+export const traceUrl = (config: RuntimeConfig, traceId: string | undefined) =>
+  config.traceUrlTemplate && traceId
+    ? config.traceUrlTemplate.replaceAll("{traceId}", encodeURIComponent(traceId))
+    : null;
 
 export const loadConfig = async (): Promise<RuntimeConfig> => {
   const res = await fetch("/config.json", { cache: "no-store" });

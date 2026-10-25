@@ -65,6 +65,8 @@ export type JobPayload = {
     // Set when the execution is a node of a pipeline run.
     pipelineRunId: string | null;
     nodeId: string | null;
+    // W3C traceparent of this attempt's span (docs/design.md §2.11).
+    traceparent: string;
   };
 };
 

@@ -30,6 +30,9 @@ message Execution {
   google.protobuf.Timestamp started_at = 17;
   google.protobuf.Timestamp finished_at = 18;
   google.protobuf.Timestamp created_at = 19;
+  // The OpenTelemetry trace of the execution (that of its pipeline run for a node), computed from
+  // the ids (docs/design.md §2.11).
+  string trace_id = 20;
 
   message Attempt {
     int32 attempt = 1;

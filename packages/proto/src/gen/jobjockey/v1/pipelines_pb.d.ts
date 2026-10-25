@@ -198,6 +198,13 @@ export declare type PipelineRun = Message<"jobjockey.v1.PipelineRun"> & {
    * @generated from field: repeated jobjockey.v1.PipelineRun.RunNode nodes = 16;
    */
   nodes: PipelineRun_RunNode[];
+
+  /**
+   * The OpenTelemetry trace of the run and its node executions (docs/design.md §2.11).
+   *
+   * @generated from field: string trace_id = 17;
+   */
+  traceId: string;
 };
 
 /**

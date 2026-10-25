@@ -2,6 +2,7 @@
 // after each attempt of the job (docs/design.md §2.3). Step Functions passes the state as is.
 import { createDb, type Db, dbConfigFromEnv } from "@job-jockey/core/db";
 import { finishAttempt, prepareRun, type RunState } from "@job-jockey/core/executions";
+import { withTelemetry } from "@job-jockey/core/telemetry/sdk";
 import { z } from "zod";
 
 const eventSchema = z.discriminatedUnion("step", [
@@ -32,4 +33,7 @@ export function createHandler(getDb: () => Db) {
 }
 
 let db: Db | undefined;
-export const handler = createHandler(() => (db ??= createDb(dbConfigFromEnv())));
+export const handler = withTelemetry(
+  "job-jockey-runner-steps",
+  createHandler(() => (db ??= createDb(dbConfigFromEnv()))),
+);

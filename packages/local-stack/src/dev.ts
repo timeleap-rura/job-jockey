@@ -7,12 +7,17 @@ import { serve } from "@hono/node-server";
 import { executionServiceFromEnv } from "@job-jockey/core/aws";
 import { runMigrations } from "@job-jockey/core/db";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
+import { startTelemetry } from "@job-jockey/core/telemetry/sdk";
 import { localAwsEnv } from "./aws-env.ts";
-import { LOCAL_API_PORT, LOCAL_IDP_PORT } from "./constants.ts";
+import { LOCAL_API_PORT, LOCAL_IDP_PORT, LOCAL_OTLP_ENDPOINT } from "./constants.ts";
 import { startMockIdp } from "./idp.ts";
 import { createLocalRoutes } from "./routes.ts";
 
 const env = localAwsEnv();
+startTelemetry("job-jockey-api", {
+  OTEL_EXPORTER_OTLP_ENDPOINT: LOCAL_OTLP_ENDPOINT,
+  ...process.env,
+});
 const databaseUrl = env.DATABASE_URL as string;
 const migrationsFolder = join(dirname(fileURLToPath(import.meta.url)), "../../core/migrations");
 await runMigrations({ driver: "postgres", url: databaseUrl }, migrationsFolder);
@@ -32,6 +37,7 @@ console.log(`API      http://localhost:${LOCAL_API_PORT}/api/v1 (via the console
 console.log(`IdP      ${idp.issuer} (signs everyone in as ${idp.currentUser().username})`);
 console.log(`Database ${databaseUrl.replace(/:[^:@/]+@/, ":***@")}`);
 console.log(`AWS      ${env.AWS_ENDPOINT_URL} (MiniStack, job runner ${env.JOB_RUNNER_ARN})`);
+console.log("Traces   http://localhost:16686 (Jaeger)");
 
 const shutdown = async () => {
   server.close();

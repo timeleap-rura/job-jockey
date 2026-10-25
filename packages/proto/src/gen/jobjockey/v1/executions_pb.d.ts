@@ -114,6 +114,14 @@ export declare type Execution = Message<"jobjockey.v1.Execution"> & {
    * @generated from field: google.protobuf.Timestamp created_at = 19;
    */
   createdAt?: Timestamp | undefined;
+
+  /**
+   * The OpenTelemetry trace of the execution (that of its pipeline run for a node), computed from
+   * the ids (docs/design.md §2.11).
+   *
+   * @generated from field: string trace_id = 20;
+   */
+  traceId: string;
 };
 
 /**

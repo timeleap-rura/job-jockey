@@ -5,7 +5,7 @@ import { App } from "./App.tsx";
 import { createTransport } from "./api.ts";
 import "./styles.css";
 import { CALLBACK_PATH, createUserManager, logout } from "./auth.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, traceUrl } from "./config.ts";
 import { createConsoleApi } from "./data.ts";
 import { createQueryClient } from "./query.ts";
 
@@ -47,6 +47,7 @@ const boot = async () => {
         <App
           api={createConsoleApi(createTransport(userManager))}
           onLogout={() => void logout(userManager, config)}
+          traceUrl={(traceId) => traceUrl(config, traceId)}
         />
       </QueryClientProvider>
     </StrictMode>,

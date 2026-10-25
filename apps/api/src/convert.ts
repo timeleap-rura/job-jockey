@@ -11,6 +11,7 @@ import { type Timestamp, timestampFromDate, type Value, ValueSchema } from "@buf
 import type { AuditLogView, ConfigRevisionView } from "@job-jockey/core/audit";
 import type { ExecutionView, JobView, ScheduleView } from "@job-jockey/core/executions";
 import type { PipelineRunSummary, PipelineRunView, PipelineView } from "@job-jockey/core/pipelines";
+import { pipelineRunSpanContext, traceIdOf } from "@job-jockey/core/telemetry";
 import {
   ActorTypeSchema,
   type AuditLogSchema,
@@ -164,6 +165,7 @@ export const executionOf = (e: ExecutionView): Init<typeof ExecutionSchema> => (
   startedAt: ts(e.startedAt),
   finishedAt: ts(e.finishedAt),
   createdAt: ts(e.createdAt),
+  traceId: traceIdOf(e),
 });
 
 const nodeOf = (n: PipelineView["nodes"][number]): Init<typeof NodeSchema> => ({
@@ -205,6 +207,7 @@ export const pipelineRunOf = (
   startedAt: ts(r.startedAt),
   finishedAt: ts(r.finishedAt),
   createdAt: ts(r.createdAt),
+  traceId: pipelineRunSpanContext(r.id).traceId,
   nodes:
     "nodes" in r
       ? r.nodes.map((n) => ({

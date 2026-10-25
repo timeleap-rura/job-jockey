@@ -17,7 +17,6 @@ job-jockey はジョブ本体を作らない。Lambda / Task Definition は、�
 ## 1. ジョブを用意する
 
 共通の条件:
-
 - job-jockey と同じ AWS アカウント・リージョン (ap-northeast-1) に置く。環境ごとにアカウントが分かれているので、dev / stg / prd それぞれにデプロイする。
 - タグ `job-jockey:managed=true` を付ける。付いていないものは登録できず、起動もできない。
 - `retry` を使うなら、やり直しても困らないように作る (失敗やタイムアウトの後、同じ入力でもう一度呼ばれる)。
@@ -36,10 +35,13 @@ job-jockey はジョブ本体を作らない。Lambda / Task Definition は、�
       "scheduledAt": "2026-10-24T00:00:00.000Z",
       "attempt": 1,
       "pipelineRunId": null,
-      "nodeId": null
+      "nodeId": null,
+      "traceparent": "00-8d6e…-3f2a…-01"
     }
   }
   ```
+
+- `context.traceparent` は、この試行の span の W3C traceparent。OpenTelemetry で計装するなら、これを親にすると job-jockey の実行からジョブ内部までが 1 本のトレースになる (任意。詳しくは design.md §2.11)。
 
 - 返した値 (JSON、64 KiB まで) が実行結果として記録される。例外を投げると失敗になる。
 - 関数のタイムアウトは、設定ファイルの `timeoutSeconds` 以上にする。関数の方が短いと、job-jockey のタイムアウト (`TIMED_OUT`) より先に関数がタイムアウトし、失敗 (`FAILED`) として記録される。Lambda の上限は 15 分なので、それより長いジョブは ECS にする。
@@ -51,7 +53,7 @@ job-jockey はジョブ本体を作らない。Lambda / Task Definition は、�
 - タスクロールと実行ロールは、IAM パス `/job-jockey/` の下に作る (例: `arn:aws:iam::<account>:role/job-jockey/etl-task`)。それ以外のパスのロールは渡せない。`/job-jockey/system/` はこのシステム自身のロール用なので使えない。
   - Task Definition にロールの ARN ではなく名前だけを書くと、パス `/` のロールになり、条件を満たさない。
   - この条件は `jobctl diff` で確かめるので、PR で分かる。
-- 入力はコンテナ `containerName` の環境変数で渡る: `JOB_INPUT` (JSON)、`JOB_EXECUTION_ID`、`JOB_NAME`、`JOB_TRIGGER`、`JOB_SCHEDULED_AT` (手動実行では空)、`JOB_ATTEMPT`、`JOB_PIPELINE_RUN_ID` / `JOB_PIPELINE_NODE_ID` (パイプラインのノードのときだけ)。
+- 入力はコンテナ `containerName` の環境変数で渡る: `JOB_INPUT` (JSON)、`JOB_EXECUTION_ID`、`JOB_NAME`、`JOB_TRIGGER`、`JOB_SCHEDULED_AT` (手動実行では空)、`JOB_ATTEMPT`、`JOB_PIPELINE_RUN_ID` / `JOB_PIPELINE_NODE_ID` (パイプラインのノードのときだけ)、`TRACEPARENT` (この試行の span。Lambda の `context.traceparent` と同じ)。
 - 終了コードが 0 なら成功、それ以外は失敗。
 - コンソールでログを見るには、コンテナに `awslogs` ログドライバーを、`awslogs-group` と `awslogs-stream-prefix` を付けて設定する。
 - タスクを置くサブネットとセキュリティグループは、設定ファイルの `target` に書く。イメージの pull などに必要な通信経路は、各チームで用意する。
@@ -60,7 +62,6 @@ job-jockey はジョブ本体を作らない。Lambda / Task Definition は、�
 ## 2. 通知先を用意する (任意)
 
 失敗などを Slack に送るときだけ。既にある通知先 (`config/notifications/`) を使うなら飛ばしてよい。
-
 1. Slack で Incoming Webhook を作る。
 2. 各環境のアカウントの Secrets Manager に、Webhook の URL をそのまま値にしたシークレットを作る。名前は `job-jockey/slack/<通知先の名前>`。
 3. `config/notifications/<通知先の名前>.yaml` を書く。
@@ -163,7 +164,6 @@ pnpm jobctl validate
 ## ジョブを変える・止める・消す
 
 どれも `config/` を変える PR で行う。コンソールや API からは変えられない。
-
 - **定義を変える**: YAML を直す。次の実行から新しい定義が使われる (実行中のものは、始まったときの定義のまま動く)。
 - **一時停止**: スケジュールに `enabled: false` を書く。緊急時も同じ。実行中のものを止めるのは、コンソールの停止ボタン。
 - **消す**: YAML を消す。スケジュールは消え、ジョブは一覧から消えるが、実行履歴は残る。

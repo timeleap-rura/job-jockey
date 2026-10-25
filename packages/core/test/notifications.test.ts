@@ -70,6 +70,7 @@ describe("finished runs", () => {
           `<${CONSOLE}/executions/${failed.id}|Open in the console>`,
         ].join("\n"),
       },
+      traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/),
     });
     expect((await execution(failed.id))?.notifiedAt).toEqual(NOW);
 

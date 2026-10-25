@@ -48,7 +48,7 @@ describe("recordWorkflowOutcome", () => {
         db,
         outcome({ executionArn: sfnArn("a"), cause: "stopped by user:bob" }),
       ),
-    ).toEqual({ executionId: running.id, status: "ABORTED", changed: true });
+    ).toEqual({ executionId: running.id, status: "ABORTED", pipelineRunId: null, changed: true });
     expect(await row(running.id)).toMatchObject({
       status: "ABORTED",
       finishedAt: STOP,
@@ -81,7 +81,7 @@ describe("recordWorkflowOutcome", () => {
         db,
         outcome({ executionArn: sfnArn("a"), status: "FAILED", error: "States.Timeout" }),
       ),
-    ).toEqual({ executionId: done.id, status: "TIMED_OUT", changed: false });
+    ).toEqual({ executionId: done.id, status: "TIMED_OUT", pipelineRunId: null, changed: false });
   });
 
   test("finds manual runs by the id in the input, and records the ARN", async () => {
@@ -196,7 +196,9 @@ describe("reconcileExecutions", () => {
 
     const result = await reconcileExecutions({ db, engine }, { now: NOW });
     expect(result).toEqual({
-      finished: [{ executionId: lostEvent.id, status: "FAILED", changed: true }],
+      finished: [
+        { executionId: lostEvent.id, status: "FAILED", pipelineRunId: null, changed: true },
+      ],
       failed: [],
     });
     expect(await row(lostEvent.id)).toMatchObject({

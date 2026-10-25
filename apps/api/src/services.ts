@@ -27,6 +27,11 @@ import {
   stopPipelineRun,
 } from "@job-jockey/core/pipelines";
 import {
+  executionSpanContext,
+  linkActiveSpan,
+  pipelineRunSpanContext,
+} from "@job-jockey/core/telemetry";
+import {
   type AuditService,
   type ExecutionService,
   ExecutionStatus,
@@ -112,6 +117,7 @@ export function createServices(deps: () => ExecutionServiceDeps) {
         actor: actorOf(ctx.principal),
         idempotencyKey: idempotencyKey(ctx),
       });
+      linkActiveSpan(executionSpanContext(execution));
       return { execution: executionOf(execution) };
     },
     listExecutions: async (req) => {
@@ -130,9 +136,11 @@ export function createServices(deps: () => ExecutionServiceDeps) {
       if (!execution) throw notFound(`execution ${id}`);
       return { execution: executionOf(execution) };
     },
-    stopExecution: async ({ id }, ctx) => ({
-      execution: executionOf(await stopExecution(deps(), id, actorOf(ctx.principal))),
-    }),
+    stopExecution: async ({ id }, ctx) => {
+      const execution = await stopExecution(deps(), id, actorOf(ctx.principal));
+      linkActiveSpan(executionSpanContext(execution));
+      return { execution: executionOf(execution) };
+    },
     getExecutionLogs: async ({ id, nextToken, since }) => {
       const page = await getExecutionLogs(deps(), id, {
         nextToken,
@@ -163,6 +171,7 @@ export function createServices(deps: () => ExecutionServiceDeps) {
         actor: actorOf(ctx.principal),
         idempotencyKey: idempotencyKey(ctx),
       });
+      linkActiveSpan(pipelineRunSpanContext(run.id));
       return { run: pipelineRunOf(run) };
     },
     listPipelineRuns: async (req) => {
@@ -179,18 +188,20 @@ export function createServices(deps: () => ExecutionServiceDeps) {
       if (!run) throw notFound(`pipeline run ${id}`);
       return { run: pipelineRunOf(run) };
     },
-    stopPipelineRun: async ({ id }, ctx) => ({
-      run: pipelineRunOf(await stopPipelineRun(deps(), id, actorOf(ctx.principal))),
-    }),
-    retryPipelineRun: async ({ id }, ctx) => ({
-      run: pipelineRunOf(
-        await retryPipelineRun(deps(), {
-          runId: id,
-          actor: actorOf(ctx.principal),
-          idempotencyKey: idempotencyKey(ctx),
-        }),
-      ),
-    }),
+    stopPipelineRun: async ({ id }, ctx) => {
+      const run = await stopPipelineRun(deps(), id, actorOf(ctx.principal));
+      linkActiveSpan(pipelineRunSpanContext(run.id));
+      return { run: pipelineRunOf(run) };
+    },
+    retryPipelineRun: async ({ id }, ctx) => {
+      const run = await retryPipelineRun(deps(), {
+        runId: id,
+        actor: actorOf(ctx.principal),
+        idempotencyKey: idempotencyKey(ctx),
+      });
+      linkActiveSpan(pipelineRunSpanContext(run.id));
+      return { run: pipelineRunOf(run) };
+    },
   };
 
   const audit: Impl<typeof AuditService> = {

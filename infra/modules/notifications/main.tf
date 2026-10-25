@@ -20,6 +20,12 @@ variable "console_url" {
   type        = string
 }
 
+variable "telemetry_environment" {
+  description = "Where the Lambdas send their spans (OTEL_* variables, docs/design.md §2.11). None when empty."
+  type        = map(string)
+  default     = {}
+}
+
 variable "max_receive_count" {
   description = "Deliveries of a message before it goes to the dead-letter queue."
   type        = number
@@ -53,10 +59,11 @@ resource "aws_sqs_queue" "notifications" {
 }
 
 module "notifier" {
-  source     = "../lambda_function"
-  name       = "${var.name}-notifier"
-  source_dir = var.notifier_source_dir
-  timeout    = 30
+  source      = "../lambda_function"
+  name        = "${var.name}-notifier"
+  source_dir  = var.notifier_source_dir
+  environment = var.telemetry_environment
+  timeout     = 30
   policy_jsons = [jsonencode({
     Version = "2012-10-17"
     Statement = [

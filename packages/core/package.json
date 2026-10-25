@@ -10,10 +10,13 @@
     "./pipelines": "./src/pipelines/index.ts",
     "./audit": "./src/audit/index.ts",
     "./notifications": "./src/notifications/index.ts",
+    "./telemetry": "./src/telemetry/index.ts",
+    "./telemetry/sdk": "./src/telemetry/sdk.ts",
     "./ports": "./src/ports/index.ts",
     "./aws": "./src/adapters/aws/index.ts",
     "./testing": "./src/ports/memory.ts",
-    "./testing/db": "./src/testing/db.ts"
+    "./testing/db": "./src/testing/db.ts",
+    "./testing/telemetry": "./src/telemetry/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
@@ -30,6 +33,11 @@
     "@aws-sdk/client-secrets-manager": "^3.1156.0",
     "@aws-sdk/client-sfn": "^3.1156.0",
     "@aws-sdk/client-sqs": "^3.1156.0",
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/context-async-hooks": "^2.12.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.223.0",
+    "@opentelemetry/resources": "^2.12.0",
+    "@opentelemetry/sdk-trace-base": "^2.12.0",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",
     "yaml": "^2.9.1",

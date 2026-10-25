@@ -80,8 +80,8 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 - 入力: スケジュールからは `{ trigger: "scheduled", jobId, scheduleId, scheduledAt }`。手動実行 (とパイプラインのノード) は先に `executions` を `PENDING` で作り、`{ trigger: "manual" | "pipeline", executionId }` を渡す。実行名は execution の id にする (同名の実行は 90 日間作れないので二重起動を防げる。起動した側が直後に落ちても reconciler が ARN を割り出せる)。
 - `Prepare` (Lambda `runner-steps`): ジョブ定義を DB から解決し、スケジュールの `input` と手動実行の上書きを重ね、同時実行ポリシーを評価し (§2.4)、`executions` を `RUNNING` (または `SKIPPED`) にする。実際に使った定義は `job_snapshot` に保存する。Step Functions がこのステップをリトライしても結果は変わらない (同じ実行 ARN の execution があればそれを返す)。
 - `Run`: runner に応じて `lambda:invoke` または `ecs:runTask.sync`。タイムアウトは定義の値を `TimeoutSecondsPath` で使う。
-  - Lambda には `{ input, context: { executionId, jobName, trigger, scheduledAt, attempt, pipelineRunId, nodeId } }` を渡す (後ろ 2 つはパイプラインのノードのときだけ値が入る)。
-  - ECS には環境変数 (`JOB_INPUT` など) で渡し、`startedBy` を execution の id にする (実行中のタスクをログ取得のために探せるように)。終了コードが 0 以外なら失敗にする。
+  - Lambda には `{ input, context: { executionId, jobName, trigger, scheduledAt, attempt, pipelineRunId, nodeId, traceparent } }` を渡す (`pipelineRunId`・`nodeId` はパイプラインのノードのときだけ値が入る。`traceparent` は §2.11)。
+  - ECS には環境変数 (`JOB_INPUT`、`TRACEPARENT` など) で渡し、`startedBy` を execution の id にする (実行中のタスクをログ取得のために探せるように)。終了コードが 0 以外なら失敗にする。
 - `FinishAttempt` (Lambda `runner-steps`): 試行の結果 (成功時の出力、失敗時のエラー、ログを探すための Lambda RequestId / ECS task ARN) を `executions.attempts` に記録し、成功・リトライ・失敗を決める。リトライの回数と間隔はジョブごとに違うので、ステートマシンの `Retry` ではなくここで決め、`Wait` で待って `Run` に戻る。
 - 確定ステータス: 成功・失敗・タイムアウトは `FinishAttempt` が記録する。停止 (`ABORTED`)、ステートマシン自体のタイムアウト、ステップの外での失敗 (`Prepare` が失敗したなど) は、**Execution Status Change イベント**を受ける orchestrator が記録する。どちらも確定済みの execution は上書きしない。イベントの取りこぼしは reconciler が `DescribeExecution` で補正する。
 - 停止: API が `StopExecution` を呼び、その場で結果を記録する (イベントを待たない)。誰が止めたかを `error.cause` に残す。
@@ -297,6 +297,63 @@ MiniStack 上の Lambda (`runner-steps`、`orchestrator`、`pipeline-starter`) �
 
 ダッシュボード (環境名と同じ名前) には、ジョブの実行数 (job-runner の Started / Succeeded / Failed / TimedOut / Aborted)、Lambda のエラーと p95 時間、API のリクエスト・5xx・p95 応答時間、DLQ、Aurora の容量を並べる。
 
+### 2.11 トレース (OpenTelemetry)
+
+OpenTelemetry は 2 つの用途で使う。
+1. **システム自身の観測**: 1 つの execution / パイプライン run が、スケジュール → `Prepare` (queue の待ちを含む) → 試行 → 確定 → 下流ノードの起動 → 通知 のどこで遅れた・詰まったかを、1 本のトレースで見られるようにする。§2.10 のメトリクスとアラームは、コンポーネントごとの健全性を見るためにそのまま残す。
+2. **ジョブとの接続**: ジョブに親 span の context を渡す。ジョブを OTel で計装すれば、job-jockey の実行からジョブ内部までが 1 本のトレースにつながる。job-jockey はジョブのテレメトリを**集めない**。ジョブを計装するのも、テレメトリを送るのも、各チームの責任とする (job-jockey をチーム横断の観測基盤にしないため)。
+
+#### トレースの単位と ID
+
+Step Functions・EventBridge・SQS をまたぐと、W3C Trace Context は自動では伝わらない (Step Functions が伝えるのは X-Ray のヘッダだけ)。伝播には頼らず、**trace ID と、親になる span の ID を、DB やメッセージにある id から決定的に計算する**。どの Lambda も、手元の id から同じ親を作って span をぶら下げられる。
+
+| 対象                   | trace ID                                  | span ID                                                      |
+| ---------------------- | ----------------------------------------- | ------------------------------------------------------------ |
+| パイプライン run       | `pipeline_runs.id` (UUID の 16 バイト)    | `h("run", runId)`                                            |
+| execution (ジョブ単体) | `executions.id`                           | `h("execution", executionId)`                                |
+| execution (ノード)     | 所属する run の id (run のトレースに入る) | `h("execution", executionId)`、親は run の span              |
+| 試行                   | execution と同じ                          | `h("attempt", executionId, attempt)`、親は execution の span |
+- `h(...)` は、引数を `:` でつないだ文字列の SHA-256 の先頭 8 バイト。
+- UUID v4 の右 7 バイトは乱数なので、W3C の random フラグの要件を満たす。trace ID で決める確率サンプリング (`TraceIdRatioBased`) は、どの Lambda でも同じ判定になる。
+- 失敗したノードからの再実行 (§2.5) で作った run は新しいトレースにし、`retry_of` の run の span への span link を張る。引き継いだ `SUCCEEDED` のノードの span は元の run のトレースに残す。
+- 計算は `packages/core/src/telemetry` に置く。ドメインロジックが使うのは `@opentelemetry/api` だけ。SDK の初期化 (`@job-jockey/core/telemetry/sdk`) は、各 Lambda のエントリポイント (`withTelemetry`) と local-stack で行う。SDK がなければ no-op になる。
+- 計算した ID を持つ span は、SDK の `IdGenerator` に、次に作る span の ID として渡して作る。span は時刻を指定して後から記録する (DB にある時刻を使う)。
+
+#### span
+
+| span                 | 出す場所                                         | 時間                          | 主な属性 (`jobjockey.*`)                                                          |
+| -------------------- | ------------------------------------------------ | ----------------------------- | --------------------------------------------------------------------------------- |
+| span                 | 出す場所                                         | 時間                          | 主な属性 (`jobjockey.*`)                                                          |
+| -------------------- | ------------------------------------------------ | ----------------------------- | -------------------------------------------------------------------------------   |
+| `pipeline_run`       | 終わった run の掃除 (§2.7)                       | `created_at` 〜 `finished_at` | pipeline、trigger、status、schedule_lag_ms。再実行なら `retry_of` への link       |
+| `execution`          | 終わった execution の掃除 (§2.7)                 | `created_at` 〜 `finished_at` | job、trigger、status、attempts、schedule_lag_ms、queue_wait_ms                    |
+| `prepare`            | `Prepare` (判定したとき)                         | 呼び出しの間                  | action (`run`/`wait`/`skip`)、lock_wait_ms                                        |
+| `queue_wait`         | queue から抜けた `Prepare`                       | `queued_at` 〜 抜けた時刻     | action (`run`/`skip`)                                                             |
+| `attempt`            | `FinishAttempt`                                  | `attemptStartedAt` 〜 終了    | attempt、runner、outcome、`aws.lambda.request_id` / `aws.ecs.task.arn`            |
+| `orchestrator.event` | orchestrator のイベントごと                      | 処理の間                      | workflow_status、recorded、event_delay_ms (イベント時刻からの遅れ)、started_nodes |
+| `notify`             | notifier のメッセージごと                        | 処理の間                      | notification.event、notification.destination、notification.receive_count          |
+| `reconcile.fix`      | reconciler が確定させた execution ごと           | 補正の間                      | fix (`not_started` / `missed_outcome`)。reconciler の span への link              |
+- `execution`・`pipeline_run` の span は、通知の生産者 (§2.7) が、終わった行を確保したときに出す。どの経路で終わっても同じコードで 1 回だけ出るため。通知の掃除が動くまで (orchestrator のイベントか、reconciler の周期) は親 span がないので、トレースビューアには親のない子 span として出る。
+- 通知のメッセージには `traceparent` (対象の execution / run の span) を入れ、notifier はそれを親にする。
+- API のリクエストは、リクエスト単位の別のトレースにする (`apps/api/src/telemetry.ts`。span 名は `POST /jobs/{name}/runs` のような RPC のパス)。手動実行・停止・再実行では、対象の execution / run の span への span link を張る。
+- reconciler の 1 周期そのものも、別のトレースにする。
+- スケジュールの遅延・queue の待ち・ロック待ちは、まず span の属性として記録する。アラームが必要になったら、メトリクスに格上げする。
+
+#### ジョブへの伝播
+
+- `Prepare` が 1 回目の試行の、`FinishAttempt` がリトライする次の試行の `traceparent` (`00-<trace ID>-<attempt の span ID>-<flags>`) を計算する。それぞれ Lambda の `context.traceparent` と、ECS の環境変数 `TRACEPARENT` に入れる。ステートマシンの定義は変えない (payload と環境変数はもともと `Prepare` / `FinishAttempt` が作っている)。
+- ジョブの約束事 (推奨): OTel で計装するなら、この `traceparent` を親にする。ログには `trace_id` を出す。
+- 同じ AWS アカウントの同じバックエンドに送れば、job-jockey の span とジョブの span が 1 本のトレースになる。
+
+#### 送信先とローカル
+
+- Lambda は VPC 外にあるので、SDK から OTLP/HTTP で直接送る。Collector の Lambda extension (ADOT Layer) はコールドスタートが延びるので使わない。終了前に `forceFlush` する。
+- サンプリング: execution / run のトレースは件数が少ないので全件 (`jobjockey.execution.id` / `jobjockey.pipeline_run.id` を持つ span は必ず残し、その子は親に従う)。API のリクエストは比率で間引く (`OTEL_TRACES_SAMPLER_ARG`、既定 1)。
+- 送信先は `OTEL_EXPORTER_OTLP_ENDPOINT` だけで切り替える。未設定なら SDK を初期化しない。Terraform では `runner`・`notifications` モジュールの `telemetry_environment` で渡す。AWS 側のバックエンドは未決 (§7) なので、AWS の環境 (と API、reconciler) にはまだ渡していない。
+- ローカル: Docker Compose の Jaeger (UI は http://localhost:16686) に送る。local-stack の API は `localhost:43180`、MiniStack の中の Lambda は compose のネットワークで `jaeger:4318` に送る。
+- コンソール: 実行詳細と run 詳細に、トレースへのリンクを出す。trace ID は id から計算できるので、DB のカラムは足さない。API のレスポンス (`Execution` / `PipelineRun`) に `trace_id` を足し、リンクは `/config.json` の `traceUrlTemplate` (`{traceId}` を置き換える。Terraform の `trace_url_template`、ローカルは Jaeger) から作る。未設定なら出さない。
+- ログ取得 (§2.6) は今のまま。ジョブのログが `trace_id` を出すようになれば、時間帯で絞り込むときに別の呼び出しのログを除けるので、そのときに検討する。
+
 ## 3. データモデル
 
 | テーブル                    | 主なカラム                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -452,6 +509,7 @@ docs/
 
 1. 環境ごとの AWS アカウント ID、CloudFront のカスタムドメインとその ACM 証明書、社内 / VPN の egress IP
 2. Google Workspace の SAML アプリ作成 (Workspace 管理者の作業) と、ロールに対応させる Google グループ名
+3. トレースのバックエンド (§2.11)。第一候補は X-Ray の OTLP エンドポイント (CloudWatch Transaction Search)。ジョブと同じアカウントに閉じ、チームが追加の契約なしに同じバックエンドへ送れるため。SigV4 の署名が要ることと、UUID 由来の trace ID が受け付けられることを確認する
 
 ## 8. マイルストーン
 
@@ -461,3 +519,4 @@ docs/
 4. **パイプライン**: DAG の検証、orchestrator、fan-out / fan-in、`triggerRule`
 5. **コンソール**: ジョブ / パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run の可視化、ログビューア
 6. **通知と運用**: Slack 通知、監査ログ、queue ポリシー、ダッシュボードとアラーム、long_running 通知、失敗したノードからの再実行
+7. **トレース**: trace ID / span ID の計算、システムの Lambda と API の span、ジョブへの `traceparent` の伝播、ローカルの Jaeger、コンソールのトレースへのリンク

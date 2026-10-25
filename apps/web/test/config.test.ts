@@ -1,7 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, traceUrl } from "../src/config.ts";
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("traceUrl", () => {
+  const config = { authority: "a", clientId: "c", cognitoDomain: "d", identityProvider: null };
+
+  it("fills the trace id into the template", () => {
+    expect(traceUrl({ ...config, traceUrlTemplate: "http://j/trace/{traceId}" }, "abc")).toBe(
+      "http://j/trace/abc",
+    );
+  });
+
+  it("gives no link without a template or a trace", () => {
+    expect(traceUrl(config, "abc")).toBeNull();
+    expect(traceUrl({ ...config, traceUrlTemplate: "http://j/{traceId}" }, "")).toBeNull();
+  });
+});
 
 describe("loadConfig", () => {
   it("fetches /config.json bypassing the cache", async () => {

@@ -18,6 +18,8 @@ export type WorkflowOutcome = {
 export type RecordedOutcome = {
   executionId: string;
   status: ExecutionStatus;
+  // For the trace of the execution (docs/design.md §2.11).
+  pipelineRunId: string | null;
   // false when the execution already had a final status (recorded by the state machine's steps).
   changed: boolean;
 };
@@ -91,7 +93,12 @@ export async function recordWorkflowOutcome(
           finishedAt,
         })
         .returning({ id: executions.id });
-      return { executionId: (inserted as { id: string }).id, status, changed: true };
+      return {
+        executionId: (inserted as { id: string }).id,
+        status,
+        pipelineRunId: null,
+        changed: true,
+      };
     }
 
     const [updated] = await tx
@@ -105,8 +112,9 @@ export async function recordWorkflowOutcome(
       })
       .where(and(eq(executions.id, row.id), inArray(executions.status, ["PENDING", "RUNNING"])))
       .returning({ id: executions.id });
+    const pipelineRunId = row.pipelineRunId;
     return updated
-      ? { executionId: row.id, status, changed: true }
-      : { executionId: row.id, status: row.status, changed: false };
+      ? { executionId: row.id, status, pipelineRunId, changed: true }
+      : { executionId: row.id, status: row.status, pipelineRunId, changed: false };
   });
 }

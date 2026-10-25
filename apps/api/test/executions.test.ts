@@ -8,6 +8,7 @@ import {
   MemoryWorkflowEngine,
 } from "@job-jockey/core/testing";
 import { createTestDb } from "@job-jockey/core/testing/db";
+import { recordedSpans } from "@job-jockey/core/testing/telemetry";
 import { ExecutionStatus, OverridableField, ScheduleTargetType, Trigger } from "@job-jockey/proto";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { eq } from "drizzle-orm";
@@ -131,6 +132,23 @@ describe("jobs and schedules", () => {
 });
 
 describe("manual runs", () => {
+  it("traces the request, linked to the execution it started", async () => {
+    const spans = recordedSpans();
+    spans.reset();
+    const { execution } = await operator().executions.runJob({ name: "ingest" });
+    const request = spans.getFinishedSpans().find((s) => s.name.startsWith("POST "));
+    expect(request).toMatchObject({
+      name: "POST /jobs/{name}/runs",
+      attributes: {
+        "rpc.method": "jobjockey.v1.ExecutionService/RunJob",
+        "http.response.status_code": 202,
+      },
+    });
+    expect(request?.links.map((l) => l.context.traceId)).toEqual([
+      execution?.id.replaceAll("-", ""),
+    ]);
+  });
+
   it("starts a run with overrides for operators and M2M clients with execute", async () => {
     const { execution } = await operator().executions.runJob({
       name: "ingest",
@@ -143,6 +161,8 @@ describe("manual runs", () => {
       override: { input: { day: "2026-10-23" } },
     });
     expect(execution?.createdAt).toBeDefined();
+    // The trace of a job run alone is named by the execution's id (docs/design.md §2.11).
+    expect(execution?.traceId).toBe(execution?.id.replaceAll("-", ""));
     expect(deps.engine.executions.has(deps.engine.executionArnFor(execution?.id ?? ""))).toBe(true);
 
     const byClient = await m2m().executions.runJob({ name: "ingest" });

@@ -300,6 +300,7 @@ The body of every non-2xx response.
 | `startedAt` | Timestamp (RFC 3339 string in JSON) |  |  |
 | `finishedAt` | Timestamp (RFC 3339 string in JSON) |  |  |
 | `createdAt` | Timestamp (RFC 3339 string in JSON) |  |  |
+| `traceId` | string |  | The OpenTelemetry trace of the execution (that of its pipeline run for a node), computed from the ids (docs/design.md §2.11). |
 
 <a id="Execution.Attempt"></a>
 ### Execution.Attempt
@@ -684,6 +685,7 @@ A machine client authenticated by the client_credentials grant.
 | `finishedAt` | Timestamp (RFC 3339 string in JSON) |  |  |
 | `createdAt` | Timestamp (RFC 3339 string in JSON) |  |  |
 | `nodes` | [PipelineRun.RunNode](#PipelineRun.RunNode)[] |  | Empty in ListPipelineRuns; filled by GetPipelineRun and the run, stop and retry RPCs. |
+| `traceId` | string |  | The OpenTelemetry trace of the run and its node executions (docs/design.md §2.11). |
 
 <a id="PipelineRun.RunNode"></a>
 ### PipelineRun.RunNode

@@ -152,6 +152,10 @@ describe("scheduled runs", () => {
         attempt: 1,
         pipelineRunId,
         nodeId: "ingest-ec",
+        // Nodes are in the trace of their run.
+        traceparent: expect.stringMatching(
+          new RegExp(`^00-${(pipelineRunId as string).replaceAll("-", "")}-[0-9a-f]{16}-01$`),
+        ),
       },
     });
   });

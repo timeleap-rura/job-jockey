@@ -29,6 +29,12 @@ variable "environment" {
   type        = map(string)
 }
 
+variable "telemetry_environment" {
+  description = "Where the Lambdas send their spans (OTEL_* variables, docs/design.md §2.11). None when empty."
+  type        = map(string)
+  default     = {}
+}
+
 variable "notification_environment" {
   description = "Lets the orchestrator queue notifications (the notifications module's environment)."
   type        = map(string)
@@ -67,14 +73,15 @@ locals {
       { Effect = "Allow", Action = "states:DescribeExecution", Resource = local.executions_arn },
     ]
   })
-  pipeline_environment = merge(var.environment, { JOB_RUNNER_ARN = local.state_machine_arn })
+  environment          = merge(var.environment, var.telemetry_environment)
+  pipeline_environment = merge(local.environment, { JOB_RUNNER_ARN = local.state_machine_arn })
 }
 
 module "runner_steps" {
   source       = "../lambda_function"
   name         = "${var.name}-runner-steps"
   source_dir   = var.runner_steps_source_dir
-  environment  = var.environment
+  environment  = local.environment
   policy_jsons = var.db_policy_jsons
   timeout      = 60
 }

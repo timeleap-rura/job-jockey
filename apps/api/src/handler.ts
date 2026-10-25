@@ -1,5 +1,6 @@
 import { executionServiceFromEnv } from "@job-jockey/core/aws";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
+import { withTelemetry } from "@job-jockey/core/telemetry/sdk";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { handle } from "hono/aws-lambda";
 import { createApp } from "./app.ts";
@@ -12,6 +13,7 @@ if (!userPoolId) throw new Error("COGNITO_USER_POOL_ID must be set");
 const verifier = CognitoJwtVerifier.create({ userPoolId, tokenUse: "access", clientId: null });
 
 let executions: ExecutionServiceDeps | undefined;
-export const handler = handle(
-  createApp({ verifier, executions: () => (executions ??= executionServiceFromEnv()) }),
+export const handler = withTelemetry(
+  "job-jockey-api",
+  handle(createApp({ verifier, executions: () => (executions ??= executionServiceFromEnv()) })),
 );

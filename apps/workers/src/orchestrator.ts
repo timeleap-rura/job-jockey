@@ -15,6 +15,8 @@ import {
   advanceAfterExecution,
   type PipelineDeps,
 } from "@job-jockey/core/pipelines";
+import { executionSpanContext, ms, recordSpan } from "@job-jockey/core/telemetry";
+import { withTelemetry } from "@job-jockey/core/telemetry/sdk";
 import { z } from "zod";
 
 const eventSchema = z.object({
@@ -44,6 +46,7 @@ export function createHandler(getDeps: () => OrchestratorDeps) {
     const parsed = eventSchema.safeParse(event);
     if (!parsed.success) throw new Error(`invalid event: ${z.prettifyError(parsed.error)}`);
     const { detail } = parsed.data;
+    const received = new Date();
     const deps = getDeps();
     const recorded = await recordWorkflowOutcome(deps.db, {
       executionArn: detail.executionArn,
@@ -58,6 +61,27 @@ export function createHandler(getDeps: () => OrchestratorDeps) {
     const notifications = deps.notifications
       ? await queueFinishedNotifications(deps.notifications)
       : null;
+    if (recorded) {
+      recordSpan({
+        name: "orchestrator.event",
+        parent: executionSpanContext({
+          id: recorded.executionId,
+          pipelineRunId: recorded.pipelineRunId,
+        }),
+        start: received,
+        end: new Date(),
+        attributes: {
+          "jobjockey.workflow_status": detail.status,
+          "jobjockey.recorded": recorded.changed,
+          // How late the event arrived.
+          "jobjockey.event_delay_ms": ms(
+            detail.stopDate ? new Date(detail.stopDate) : null,
+            received,
+          ),
+          "jobjockey.started_nodes": pipelineRun?.toStart.length,
+        },
+      });
+    }
     console.log(
       JSON.stringify({
         message: "workflow status",
@@ -73,10 +97,13 @@ export function createHandler(getDeps: () => OrchestratorDeps) {
 }
 
 let deps: OrchestratorDeps | undefined;
-export const handler = createHandler(() => {
-  if (!deps) {
-    const executions = executionServiceFromEnv();
-    deps = { ...executions, notifications: notificationDepsFromEnv(process.env, executions.db) };
-  }
-  return deps;
-});
+export const handler = withTelemetry(
+  "job-jockey-orchestrator",
+  createHandler(() => {
+    if (!deps) {
+      const executions = executionServiceFromEnv();
+      deps = { ...executions, notifications: notificationDepsFromEnv(process.env, executions.db) };
+    }
+    return deps;
+  }),
+);
