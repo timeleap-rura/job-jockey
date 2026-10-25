@@ -26,29 +26,12 @@ export function RunForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const override: RunOverride = {};
-    if (overridable.includes("input")) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(input || "{}");
-      } catch {
-        setError("Input must be valid JSON.");
-        return;
-      }
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        setError("Input must be a JSON object.");
-        return;
-      }
-      if (Object.keys(parsed).length > 0) override.input = parsed as JsonObject;
+    const built = overrideOf(overridable, input, timeoutSeconds);
+    if ("error" in built) {
+      setError(built.error);
+      return;
     }
-    if (overridable.includes("timeoutSeconds") && timeoutSeconds !== "") {
-      const seconds = Number(timeoutSeconds);
-      if (!Number.isInteger(seconds) || seconds < 1) {
-        setError("Timeout must be a whole number of seconds.");
-        return;
-      }
-      override.timeoutSeconds = seconds;
-    }
+    const { override } = built;
     setError(null);
     setPending(true);
     try {
@@ -100,4 +83,40 @@ export function RunForm({
       </div>
     </form>
   );
+}
+
+// The override the form describes, or why it is invalid.
+function overrideOf(
+  overridable: string[],
+  input: string,
+  timeoutSeconds: string,
+): { override: RunOverride } | { error: string } {
+  const override: RunOverride = {};
+  if (overridable.includes("input")) {
+    const parsed = parseInput(input);
+    if (typeof parsed === "string") return { error: parsed };
+    if (Object.keys(parsed).length > 0) override.input = parsed;
+  }
+  if (overridable.includes("timeoutSeconds") && timeoutSeconds !== "") {
+    const seconds = Number(timeoutSeconds);
+    if (!Number.isInteger(seconds) || seconds < 1) {
+      return { error: "Timeout must be a whole number of seconds." };
+    }
+    override.timeoutSeconds = seconds;
+  }
+  return { override };
+}
+
+// The input as a JSON object, or an error message.
+function parseInput(input: string): JsonObject | string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(input || "{}");
+  } catch {
+    return "Input must be valid JSON.";
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return "Input must be a JSON object.";
+  }
+  return parsed as JsonObject;
 }

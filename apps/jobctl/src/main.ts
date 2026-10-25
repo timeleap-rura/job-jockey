@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  type ConfigFiles,
   type ConfigResult,
   type Format,
   listEnvironments,
@@ -67,6 +68,25 @@ export async function run(
   }
 }
 
+const OPTIONS = {
+  env: { type: "string" },
+  format: { type: "string", default: "text" },
+  "config-dir": { type: "string", default: "config" },
+  function: { type: "string" },
+  local: { type: "boolean", default: false },
+  "git-sha": { type: "string" },
+  actor: { type: "string" },
+  help: { type: "boolean", short: "h", default: false },
+} as const;
+
+type RemoteOptions = {
+  env?: string;
+  function?: string;
+  local: boolean;
+  "git-sha"?: string;
+  actor?: string;
+};
+
 async function dispatch(
   argv: string[],
   io: Io,
@@ -75,16 +95,7 @@ async function dispatch(
   const { positionals, values } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: {
-      env: { type: "string" },
-      format: { type: "string", default: "text" },
-      "config-dir": { type: "string", default: "config" },
-      function: { type: "string" },
-      local: { type: "boolean", default: false },
-      "git-sha": { type: "string" },
-      actor: { type: "string" },
-      help: { type: "boolean", short: "h", default: false },
-    },
+    options: OPTIONS,
   });
   const [command, ...rest] = positionals;
   if (values.help || command === "help") {
@@ -102,32 +113,42 @@ async function dispatch(
     throw new UsageError(`config directory not found: ${configDir}`);
   const files = await readConfigDir(configDir);
 
-  if (command === "validate") {
-    const envs = values.env ? [values.env] : listEnvironments(files);
-    if (envs.length === 0) {
-      io.stderr("error: no environments found under envs/\n");
-      return 1;
-    }
-    let failed = false;
-    for (const env of envs) {
-      const result = loadConfig(files, env);
-      if (result.ok) {
-        const { jobs, pipelines, destinations } = result.state;
-        io.stdout(
-          `${env}: ok (${jobs.length} jobs, ${pipelines.length} pipelines, ${destinations.length} notification destinations)\n`,
-        );
-      } else {
-        failed = true;
-        io.stdout(
-          `${env}: ${result.errors.length} error(s)\n${renderErrors(result.errors, "text")}`,
-        );
-      }
-    }
-    return failed ? 1 : 0;
-  }
-
+  if (command === "validate") return validate(files, values.env, io);
   if (command !== "diff" && command !== "apply")
     throw new UsageError(`unknown command "${command}"`);
+  return planOrApply(command, files, values, format, io, createTransport);
+}
+
+function validate(files: ConfigFiles, only: string | undefined, io: Io): number {
+  const envs = only ? [only] : listEnvironments(files);
+  if (envs.length === 0) {
+    io.stderr("error: no environments found under envs/\n");
+    return 1;
+  }
+  let failed = false;
+  for (const env of envs) {
+    const result = loadConfig(files, env);
+    if (result.ok) {
+      const { jobs, pipelines, destinations } = result.state;
+      io.stdout(
+        `${env}: ok (${jobs.length} jobs, ${pipelines.length} pipelines, ${destinations.length} notification destinations)\n`,
+      );
+    } else {
+      failed = true;
+      io.stdout(`${env}: ${result.errors.length} error(s)\n${renderErrors(result.errors, "text")}`);
+    }
+  }
+  return failed ? 1 : 0;
+}
+
+async function planOrApply(
+  command: "diff" | "apply",
+  files: ConfigFiles,
+  values: RemoteOptions,
+  format: Format | "json",
+  io: Io,
+  createTransport: TransportFactory,
+): Promise<number> {
   const env = values.env;
   if (!env) throw new UsageError(`${command} requires --env`);
   if (values.local && values.function)

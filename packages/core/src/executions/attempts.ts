@@ -44,41 +44,8 @@ const field = (value: unknown, key: string): unknown =>
 const asString = (v: unknown) => (typeof v === "string" ? v : null);
 
 function interpret(event: FinishEvent, snapshot: JobSnapshot): Result {
-  if (event.failure) {
-    const error = event.failure.Error ?? "States.TaskFailed";
-    const cause = event.failure.Cause ?? null;
-    return {
-      status: error === "States.Timeout" ? "TIMED_OUT" : "FAILED",
-      error: { error, cause: cause && truncate(cause, MAX_CAUSE_LENGTH) },
-      output: null,
-      requestId: null,
-      // ecs:runTask.sync puts the stopped task into the cause.
-      taskArn: asString(field(parseJson(cause ?? undefined), "TaskArn")),
-    };
-  }
-  if (snapshot.runner === "ecs") {
-    const taskArn = asString(field(event.result, "TaskArn"));
-    const containers = field(event.result, "Containers");
-    const container = Array.isArray(containers)
-      ? containers.find((c) => field(c, "Name") === snapshot.target.containerName)
-      : undefined;
-    const exitCode = field(container, "ExitCode");
-    if (exitCode !== 0) {
-      const reason =
-        asString(field(container, "Reason")) ?? asString(field(event.result, "StoppedReason"));
-      return {
-        status: "FAILED",
-        error: {
-          error: "Job.NonZeroExit",
-          cause: `container "${snapshot.target.containerName}" exited with ${exitCode ?? "no exit code"}${reason ? `: ${reason}` : ""}`,
-        },
-        output: null,
-        requestId: null,
-        taskArn,
-      };
-    }
-    return { status: "SUCCEEDED", error: null, output: null, requestId: null, taskArn };
-  }
+  if (event.failure) return interpretFailure(event.failure);
+  if (snapshot.runner === "ecs") return interpretTask(event.result, snapshot);
   return {
     status: "SUCCEEDED",
     error: null,
@@ -86,6 +53,43 @@ function interpret(event: FinishEvent, snapshot: JobSnapshot): Result {
     // Not present in MiniStack (docs/design.md §2.9).
     requestId: asString(field(field(event.result, "SdkResponseMetadata"), "RequestId")),
     taskArn: null,
+  };
+}
+
+function interpretFailure(failure: NonNullable<FinishEvent["failure"]>): Result {
+  const error = failure.Error ?? "States.TaskFailed";
+  const cause = failure.Cause ?? null;
+  return {
+    status: error === "States.Timeout" ? "TIMED_OUT" : "FAILED",
+    error: { error, cause: cause && truncate(cause, MAX_CAUSE_LENGTH) },
+    output: null,
+    requestId: null,
+    // ecs:runTask.sync puts the stopped task into the cause.
+    taskArn: asString(field(parseJson(cause ?? undefined), "TaskArn")),
+  };
+}
+
+// An ECS task that stopped: succeeded only when the job's container exited with 0.
+function interpretTask(result: unknown, snapshot: Extract<JobSnapshot, { runner: "ecs" }>): Result {
+  const taskArn = asString(field(result, "TaskArn"));
+  const containers = field(result, "Containers");
+  const container = Array.isArray(containers)
+    ? containers.find((c) => field(c, "Name") === snapshot.target.containerName)
+    : undefined;
+  const exitCode = field(container, "ExitCode");
+  if (exitCode === 0) {
+    return { status: "SUCCEEDED", error: null, output: null, requestId: null, taskArn };
+  }
+  const reason = asString(field(container, "Reason")) ?? asString(field(result, "StoppedReason"));
+  return {
+    status: "FAILED",
+    error: {
+      error: "Job.NonZeroExit",
+      cause: `container "${snapshot.target.containerName}" exited with ${exitCode ?? "no exit code"}${reason ? `: ${reason}` : ""}`,
+    },
+    output: null,
+    requestId: null,
+    taskArn,
   };
 }
 

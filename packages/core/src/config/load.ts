@@ -64,37 +64,11 @@ export function loadConfig(files: ConfigFiles, env: string): LoadResult {
   const fileOf = new Map<object, string>();
 
   for (const path of Object.keys(files).sort()) {
-    const match = matchPath(path);
-    if (!match) {
-      if (/\.ya?ml$/.test(path)) errors.push(fileError(path, "unexpected YAML file location"));
-      continue;
-    }
-    if (match.dir === "envs") continue;
-    if (!(match.dir in DIRECTORIES)) {
-      errors.push(fileError(path, `unknown directory "${match.dir}"`));
-      continue;
-    }
-    const dir = match.dir as Directory;
-    const raw = parseYaml(path, files[path] as string, errors);
-    if (raw === undefined) continue;
-    const variableErrors: ConfigError[] = [];
-    const substituted = substitute(raw, variables, path, variableErrors);
-    errors.push(...variableErrors);
-    // A value with an undefined variable would also fail its own format check; report it once.
-    const reported = new Set(variableErrors.map((e) => e.path));
-    const doc = parseWith(DIRECTORIES[dir], substituted, path, errors, reported);
-    if (!doc) continue;
-    if (doc.metadata.name !== match.name) {
-      errors.push({
-        file: path,
-        path: "metadata.name",
-        message: `must match the file name "${match.name}"`,
-      });
-      continue;
-    }
-    fileOf.set(doc, path);
-    if (dir === "notifications") destinations.push(doc as DestinationDocument);
-    else docs[dir].push(doc as never);
+    const loaded = loadDocument(path, files[path] as string, variables, errors);
+    if (!loaded) continue;
+    fileOf.set(loaded.doc, path);
+    if (loaded.dir === "notifications") destinations.push(loaded.doc as DestinationDocument);
+    else docs[loaded.dir].push(loaded.doc as never);
   }
 
   checkDuplicates([...docs.jobs], "job", fileOf, errors);
@@ -117,15 +91,7 @@ export function loadConfig(files: ConfigFiles, env: string): LoadResult {
   for (const doc of [...jobs, ...pipelines]) {
     const file = fileOf.get(doc) as string;
     checkSchedules(doc.spec.schedules, file, errors);
-    doc.spec.notifications.forEach((n, i) => {
-      if (!destinationNames.has(n.destination)) {
-        errors.push({
-          file,
-          path: `spec.notifications.${i}.destination`,
-          message: `unknown notification destination "${n.destination}"`,
-        });
-      }
-    });
+    checkNotifications(doc.spec.notifications, destinationNames, file, errors);
   }
   for (const doc of pipelines) checkNodes(doc, jobNames, fileOf.get(doc) as string, errors);
 
@@ -140,6 +106,44 @@ export function loadConfig(files: ConfigFiles, env: string): LoadResult {
       destinations: destinations.map(toDesiredDestination),
     },
   };
+}
+
+// One document outside envs/, or undefined when it is not one or has errors (pushed to `errors`).
+function loadDocument(
+  path: string,
+  content: string,
+  variables: Record<string, string>,
+  errors: ConfigError[],
+) {
+  const match = matchPath(path);
+  if (!match) {
+    if (/\.ya?ml$/.test(path)) errors.push(fileError(path, "unexpected YAML file location"));
+    return undefined;
+  }
+  if (match.dir === "envs") return undefined;
+  if (!(match.dir in DIRECTORIES)) {
+    errors.push(fileError(path, `unknown directory "${match.dir}"`));
+    return undefined;
+  }
+  const dir = match.dir as Directory;
+  const raw = parseYaml(path, content, errors);
+  if (raw === undefined) return undefined;
+  const variableErrors: ConfigError[] = [];
+  const substituted = substitute(raw, variables, path, variableErrors);
+  errors.push(...variableErrors);
+  // A value with an undefined variable would also fail its own format check; report it once.
+  const reported = new Set(variableErrors.map((e) => e.path));
+  const doc = parseWith(DIRECTORIES[dir], substituted, path, errors, reported);
+  if (!doc) return undefined;
+  if (doc.metadata.name !== match.name) {
+    errors.push({
+      file: path,
+      path: "metadata.name",
+      message: `must match the file name "${match.name}"`,
+    });
+    return undefined;
+  }
+  return { dir, doc };
 }
 
 function loadEnvironment(
@@ -290,6 +294,23 @@ function applyOverrides<T extends JobDocument | PipelineDocument>(
       }));
       return { ...d, spec: { ...d.spec, schedules } };
     });
+}
+
+function checkNotifications(
+  notifications: { destination: string }[],
+  destinationNames: Set<string>,
+  file: string,
+  errors: ConfigError[],
+) {
+  notifications.forEach((n, i) => {
+    if (!destinationNames.has(n.destination)) {
+      errors.push({
+        file,
+        path: `spec.notifications.${i}.destination`,
+        message: `unknown notification destination "${n.destination}"`,
+      });
+    }
+  });
 }
 
 function checkSchedules(schedules: ScheduleConfig[], file: string, errors: ConfigError[]) {

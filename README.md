@@ -22,7 +22,7 @@ infra/          Terraform (bootstrap / modules / envs/{dev,stg,prd,local})
 ```sh
 mise install
 pnpm install
-pnpm lint && pnpm typecheck && pnpm test
+pnpm lint && pnpm typecheck && pnpm test   # lint には関数の複雑さの上限チェックも入る (docs/complexity.md)
 pnpm build      # Lambda の bundle (apps/*/dist) とコンソールのビルド
 ```
 

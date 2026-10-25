@@ -185,52 +185,22 @@ export async function advanceRun(db: Db, runId: string, now = new Date()): Promi
       executionRows.filter((e) => e.status === "PENDING" && !e.arn).map((e) => e.id),
     );
 
-    const statuses = new Map<string, NodeStatus>();
-    const updates = new Map<string, { status: NodeStatus; executionId?: string }>();
-    for (const node of nodeRows) {
-      const fromExecution = node.executionId && executionStatus.get(node.executionId);
-      const status = fromExecution ? nodeStatusOf(fromExecution) : node.status;
-      statuses.set(node.nodeId, status);
-      if (status !== node.status) updates.set(node.nodeId, { status });
-    }
-
+    const { statuses, updates } = syncNodes(nodeRows, executionStatus);
     let status = run.status;
     if (run.status === "RUNNING") {
       for (const [nodeId, decision] of decideNodes(snapshot.nodes, statuses)) {
-        if (decision !== "run") {
+        if (decision === "run") {
+          const executionId = await createNodeExecution(tx, run, snapshot, nodeId);
+          unstarted.add(executionId);
+          statuses.set(nodeId, "RUNNING");
+          updates.set(nodeId, { status: "RUNNING", executionId });
+        } else {
           statuses.set(nodeId, decision);
           updates.set(nodeId, { status: decision });
-          continue;
         }
-        const node = snapshot.nodes.find((n) => n.id === nodeId) as PipelineSnapshot["nodes"][0];
-        const [execution] = await tx
-          .insert(executions)
-          .values({
-            jobId: node.jobId,
-            trigger: "pipeline",
-            triggeredBy: run.triggeredBy,
-            pipelineRunId: run.id,
-            nodeId,
-            status: "PENDING",
-            scheduledAt: run.scheduledAt,
-          })
-          .returning({ id: executions.id });
-        const executionId = (execution as { id: string }).id;
-        executionStatus.set(executionId, "PENDING");
-        unstarted.add(executionId);
-        statuses.set(nodeId, "RUNNING");
-        updates.set(nodeId, { status: "RUNNING", executionId });
       }
       if ([...statuses.values()].every(isTerminalNode)) {
-        const failed = snapshot.nodes
-          .filter((n) => {
-            const s = statuses.get(n.id) as NodeStatus;
-            return isFailedNode(s) && s !== "UPSTREAM_FAILED";
-          })
-          .map((n) => n.id);
-        const anyFailed = [...statuses.values()].some(isFailedNode);
-        status = anyFailed ? "FAILED" : "SUCCEEDED";
-        await finish(tx, run, status, anyFailed ? nodesFailed(failed) : null, now);
+        status = await finishWithNodes(tx, run, snapshot, statuses, now);
       }
     }
 
@@ -246,6 +216,67 @@ export async function advanceRun(db: Db, runId: string, now = new Date()): Promi
     }
     return { status, toStart: status === "RUNNING" ? [...unstarted] : [] };
   });
+}
+
+type NodeUpdate = { status: NodeStatus; executionId?: string };
+
+// The nodes' statuses as their executions have them, and the nodes whose recorded status differs.
+function syncNodes(
+  nodeRows: (typeof pipelineRunNodes.$inferSelect)[],
+  executionStatus: Map<string, ExecutionStatus>,
+) {
+  const statuses = new Map<string, NodeStatus>();
+  const updates = new Map<string, NodeUpdate>();
+  for (const node of nodeRows) {
+    const fromExecution = node.executionId && executionStatus.get(node.executionId);
+    const status = fromExecution ? nodeStatusOf(fromExecution) : node.status;
+    statuses.set(node.nodeId, status);
+    if (status !== node.status) updates.set(node.nodeId, { status });
+  }
+  return { statuses, updates };
+}
+
+// The execution of a node that is to run; its workflow is started after the commit.
+async function createNodeExecution(
+  tx: Tx,
+  run: RunRow,
+  snapshot: PipelineSnapshot,
+  nodeId: string,
+): Promise<string> {
+  const node = snapshot.nodes.find((n) => n.id === nodeId) as PipelineSnapshot["nodes"][0];
+  const [execution] = await tx
+    .insert(executions)
+    .values({
+      jobId: node.jobId,
+      trigger: "pipeline",
+      triggeredBy: run.triggeredBy,
+      pipelineRunId: run.id,
+      nodeId,
+      status: "PENDING",
+      scheduledAt: run.scheduledAt,
+    })
+    .returning({ id: executions.id });
+  return (execution as { id: string }).id;
+}
+
+// Finishes a run whose nodes are all done, failed when any of them failed.
+async function finishWithNodes(
+  tx: Tx,
+  run: RunRow,
+  snapshot: PipelineSnapshot,
+  statuses: Map<string, NodeStatus>,
+  now: Date,
+): Promise<ExecutionStatus> {
+  const failed = snapshot.nodes
+    .filter((n) => {
+      const s = statuses.get(n.id) as NodeStatus;
+      return isFailedNode(s) && s !== "UPSTREAM_FAILED";
+    })
+    .map((n) => n.id);
+  const anyFailed = [...statuses.values()].some(isFailedNode);
+  const status = anyFailed ? "FAILED" : "SUCCEEDED";
+  await finish(tx, run, status, anyFailed ? nodesFailed(failed) : null, now);
+  return status;
 }
 
 const nodesFailed = (nodeIds: string[]): ExecutionErrorInfo => ({

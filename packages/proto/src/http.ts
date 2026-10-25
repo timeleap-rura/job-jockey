@@ -124,6 +124,18 @@ export function requestToHttp<Desc extends DescMessage>(
   protobuf: boolean,
 ): { path: string; body?: { body: Uint8Array<ArrayBuffer> | string; contentType: string } } {
   const json = toJson(schema, message) as JsonObject;
+  const path = fillPath(route, schema, json);
+  if (route.method === "POST") return { path, body: encodeBody(schema, message, protobuf) };
+  const query = queryOf(schema, json, new Set(route.pathParams));
+  const qs = query.toString();
+  return { path: qs ? `${path}?${qs}` : path };
+}
+
+function fillPath(
+  route: Pick<Route, "path" | "pathParams">,
+  schema: DescMessage,
+  json: JsonObject,
+): string {
   let path = route.path;
   for (const name of route.pathParams) {
     const field = schema.fields.find((f) => f.name === name);
@@ -133,9 +145,12 @@ export function requestToHttp<Desc extends DescMessage>(
     }
     path = path.replace(`{${name}}`, encodeURIComponent(String(value)));
   }
-  if (route.method === "POST") return { path, body: encodeBody(schema, message, protobuf) };
+  return path;
+}
+
+// The fields that are not in the path, as a query string.
+function queryOf(schema: DescMessage, json: JsonObject, bound: Set<string>): URLSearchParams {
   const query = new URLSearchParams();
-  const bound = new Set(route.pathParams);
   for (const field of schema.fields) {
     const value = json[field.jsonName];
     if (bound.has(field.name) || value === undefined) continue;
@@ -146,6 +161,5 @@ export function requestToHttp<Desc extends DescMessage>(
       query.append(field.jsonName, String(v));
     }
   }
-  const qs = query.toString();
-  return { path: qs ? `${path}?${qs}` : path };
+  return query;
 }

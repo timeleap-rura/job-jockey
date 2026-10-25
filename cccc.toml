@@ -1,0 +1,4 @@
+# Code complexity limits, checked by `pnpm complexity` (part of `pnpm lint`). See docs/complexity.md.
+max-cognitive = 15
+max-cyclomatic = 15
+exclude = ["**/gen/**"]

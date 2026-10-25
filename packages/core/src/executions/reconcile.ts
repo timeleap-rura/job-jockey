@@ -24,8 +24,7 @@ export async function reconcileExecutions(
   deps: { db: Db; engine: WorkflowEngine },
   { now = new Date(), staleAfterMs = 5 * 60_000, limit = 100 }: ReconcileOptions = {},
 ): Promise<ReconcileExecutionsResult> {
-  const { db, engine } = deps;
-  const stale = await db
+  const stale = await deps.db
     .select()
     .from(executions)
     .where(
@@ -51,38 +50,10 @@ export async function reconcileExecutions(
   for (const row of stale) {
     const started = new Date();
     try {
-      // Manual runs are started with their id as the name, so the ARN is known even if the API did
-      // not get to record it.
-      const executionArn = row.sfnExecutionArn ?? engine.executionArnFor(row.id);
-      const workflow = await engine.describe(executionArn);
-      if (!workflow) {
-        if (row.status !== "PENDING") throw new Error(`workflow ${executionArn} does not exist`);
-        // Pipeline nodes are started (again) by reconcilePipelineRuns.
-        if (row.trigger === "pipeline") continue;
-        await db
-          .update(executions)
-          .set({
-            status: "FAILED",
-            error: { error: "Execution.NotStarted", cause: "the workflow was never started" },
-            finishedAt: now,
-            updatedAt: now,
-          })
-          .where(and(eq(executions.id, row.id), eq(executions.status, "PENDING")));
-        result.finished.push({ executionId: row.id, status: "FAILED" });
-        traceFix(row, "not_started", started);
-        continue;
-      }
-      const recorded = await recordWorkflowOutcome(db, workflow, now);
-      if (recorded?.changed) {
-        result.finished.push(recorded);
-        traceFix(row, "missed_outcome", started);
-      }
-      if (!recorded) {
-        // Still running: check it again after staleAfterMs, so long runs do not crowd out others.
-        await db
-          .update(executions)
-          .set({ updatedAt: now, sfnExecutionArn: executionArn })
-          .where(eq(executions.id, row.id));
+      const fixed = await reconcileExecution(deps, row, now);
+      if (fixed) {
+        result.finished.push(fixed.finished);
+        traceFix(row, fixed.fix, started);
       }
     } catch (e) {
       result.failed.push({
@@ -92,4 +63,43 @@ export async function reconcileExecutions(
     }
   }
   return result;
+}
+
+type ExecutionRow = typeof executions.$inferSelect;
+
+// Brings one stale execution up to date with its workflow; returns what changed, if anything.
+async function reconcileExecution(
+  { db, engine }: { db: Db; engine: WorkflowEngine },
+  row: ExecutionRow,
+  now: Date,
+): Promise<{ finished: ReconcileExecutionsResult["finished"][number]; fix: string } | null> {
+  // Manual runs are started with their id as the name, so the ARN is known even if the API did not
+  // get to record it.
+  const executionArn = row.sfnExecutionArn ?? engine.executionArnFor(row.id);
+  const workflow = await engine.describe(executionArn);
+  if (!workflow) {
+    if (row.status !== "PENDING") throw new Error(`workflow ${executionArn} does not exist`);
+    // Pipeline nodes are started (again) by reconcilePipelineRuns.
+    if (row.trigger === "pipeline") return null;
+    await db
+      .update(executions)
+      .set({
+        status: "FAILED",
+        error: { error: "Execution.NotStarted", cause: "the workflow was never started" },
+        finishedAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(executions.id, row.id), eq(executions.status, "PENDING")));
+    return { finished: { executionId: row.id, status: "FAILED" }, fix: "not_started" };
+  }
+  const recorded = await recordWorkflowOutcome(db, workflow, now);
+  if (!recorded) {
+    // Still running: check it again after staleAfterMs, so long runs do not crowd out others.
+    await db
+      .update(executions)
+      .set({ updatedAt: now, sfnExecutionArn: executionArn })
+      .where(eq(executions.id, row.id));
+    return null;
+  }
+  return recorded.changed ? { finished: recorded, fix: "missed_outcome" } : null;
 }

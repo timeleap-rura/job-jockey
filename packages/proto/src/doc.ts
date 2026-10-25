@@ -103,19 +103,19 @@ function rulesOf(field: DescField, rules: DescExtension | undefined, registry: F
     string,
     JsonValue
   >;
-  const parts: string[] = [];
-  for (const [kind, value] of Object.entries(json)) {
-    if (value === null || typeof value !== "object" || Array.isArray(value)) {
-      parts.push(value === true ? kind : `${kind} ${JSON.stringify(value)}`);
-      continue;
-    }
-    for (const [rule, v] of Object.entries(value)) {
-      if (v === true) parts.push(rule);
-      else if (typeof v === "string") parts.push(`${rule} \`${v}\``);
-      else parts.push(`${rule} ${JSON.stringify(v)}`);
-    }
-  }
-  return parts.join(", ");
+  return Object.entries(json)
+    .flatMap(([kind, value]) =>
+      value === null || typeof value !== "object" || Array.isArray(value)
+        ? [value === true ? kind : `${kind} ${JSON.stringify(value)}`]
+        : Object.entries(value).map(([rule, v]) => ruleText(rule, v)),
+    )
+    .join(", ");
+}
+
+function ruleText(rule: string, value: JsonValue): string {
+  if (value === true) return rule;
+  if (typeof value === "string") return `${rule} \`${value}\``;
+  return `${rule} ${JSON.stringify(value)}`;
 }
 
 function renderMessage(

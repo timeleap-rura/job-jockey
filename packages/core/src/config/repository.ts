@@ -100,40 +100,8 @@ export async function writePlan(
     .returning({ id: configRevisions.id });
   const revisionId = (revision as { id: string }).id;
 
-  const actions = (kind: string) => {
-    const byAction = {
-      create: new Set<string>(),
-      update: new Set<string>(),
-      delete: new Set<string>(),
-    };
-    for (const c of plan.changes) if (c.kind === kind) byAction[c.action].add(c.name);
-    return byAction;
-  };
-
-  // Destinations are not referenced by foreign keys, so they are deleted outright.
-  const destinationActions = actions("destination");
-  for (const d of desired.destinations) {
-    const values = {
-      name: d.name,
-      type: d.type,
-      secretName: d.secretName,
-      channelLabel: d.channelLabel,
-    };
-    if (destinationActions.create.has(d.name))
-      await tx.insert(notificationDestinations).values(values);
-    if (destinationActions.update.has(d.name)) {
-      await tx
-        .update(notificationDestinations)
-        .set({ ...values, updatedAt: now })
-        .where(eq(notificationDestinations.name, d.name));
-    }
-  }
-  if (destinationActions.delete.size > 0) {
-    await tx
-      .delete(notificationDestinations)
-      .where(inArray(notificationDestinations.name, [...destinationActions.delete]));
-  }
-
+  const actions = (kind: string) => actionsOf(plan, kind);
+  await writeDestinations(tx, desired, actions("destination"), now);
   const jobIds = await writeTargets(
     tx,
     "job",
@@ -152,52 +120,7 @@ export async function writePlan(
     revisionId,
     now,
   );
-
-  const scheduleActions = actions("schedule");
-  const currentSchedules = new Map<string, CurrentSchedule>();
-  for (const [type, targets] of [
-    ["job", current.jobs],
-    ["pipeline", current.pipelines],
-  ] as const) {
-    for (const t of targets)
-      for (const s of t.schedules) currentSchedules.set(`${type}/${t.name}/${s.name}`, s);
-  }
-  for (const [type, targets, ids] of [
-    ["job", desired.jobs, jobIds],
-    ["pipeline", desired.pipelines, pipelineIds],
-  ] as const) {
-    for (const t of targets) {
-      for (const s of t.schedules) {
-        const key = `${type}/${t.name}/${s.name}`;
-        const values = scheduleValues(s);
-        if (scheduleActions.create.has(key)) {
-          await tx.insert(schedules).values({
-            ...values,
-            targetType: type,
-            targetId: ids.get(t.name) as string,
-            name: s.name,
-            schedulerName: schedulerNameFor(type, t.name, s.name),
-          });
-        }
-        if (scheduleActions.update.has(key)) {
-          const id = (currentSchedules.get(key) as CurrentSchedule).id;
-          await tx
-            .update(schedules)
-            .set({ ...values, updatedAt: now })
-            .where(eq(schedules.id, id));
-        }
-      }
-    }
-  }
-  const deletedScheduleIds = [...scheduleActions.delete].map(
-    (key) => (currentSchedules.get(key) as CurrentSchedule).id,
-  );
-  if (deletedScheduleIds.length > 0) {
-    await tx
-      .update(schedules)
-      .set({ deletedAt: now, updatedAt: now })
-      .where(and(inArray(schedules.id, deletedScheduleIds), isNull(schedules.deletedAt)));
-  }
+  await writeSchedules(tx, current, desired, { jobIds, pipelineIds }, actions("schedule"), now);
 
   const count = (action: string) => plan.changes.filter((c) => c.action === action).length;
   await tx.insert(auditLogs).values({
@@ -216,13 +139,103 @@ export async function writePlan(
   return revisionId;
 }
 
+type ByAction = Record<"create" | "update" | "delete", Set<string>>;
+
+// The names of the changes of `kind` in the plan, by action.
+function actionsOf(plan: Plan, kind: string): ByAction {
+  const byAction: ByAction = { create: new Set(), update: new Set(), delete: new Set() };
+  for (const c of plan.changes) if (c.kind === kind) byAction[c.action].add(c.name);
+  return byAction;
+}
+
+// Destinations are not referenced by foreign keys, so they are deleted outright.
+async function writeDestinations(tx: Tx, desired: DesiredState, byAction: ByAction, now: Date) {
+  for (const d of desired.destinations) {
+    const values = {
+      name: d.name,
+      type: d.type,
+      secretName: d.secretName,
+      channelLabel: d.channelLabel,
+    };
+    if (byAction.create.has(d.name)) await tx.insert(notificationDestinations).values(values);
+    if (byAction.update.has(d.name)) {
+      await tx
+        .update(notificationDestinations)
+        .set({ ...values, updatedAt: now })
+        .where(eq(notificationDestinations.name, d.name));
+    }
+  }
+  if (byAction.delete.size > 0) {
+    await tx
+      .delete(notificationDestinations)
+      .where(inArray(notificationDestinations.name, [...byAction.delete]));
+  }
+}
+
+// The schedules of the jobs and pipelines, with the keys their changes have in a plan.
+function schedulesByKey<S extends { name: string }>(state: {
+  jobs: { name: string; schedules: S[] }[];
+  pipelines: { name: string; schedules: S[] }[];
+}) {
+  return (["job", "pipeline"] as const).flatMap((type) =>
+    state[type === "job" ? "jobs" : "pipelines"].flatMap((t) =>
+      t.schedules.map((schedule) => ({
+        key: `${type}/${t.name}/${schedule.name}`,
+        type,
+        targetName: t.name,
+        schedule,
+      })),
+    ),
+  );
+}
+
+async function writeSchedules(
+  tx: Tx,
+  current: CurrentState,
+  desired: DesiredState,
+  { jobIds, pipelineIds }: { jobIds: Map<string, string>; pipelineIds: Map<string, string> },
+  byAction: ByAction,
+  now: Date,
+) {
+  const currentSchedules = new Map(
+    schedulesByKey(current).map(({ key, schedule }) => [key, schedule]),
+  );
+  const ids = { job: jobIds, pipeline: pipelineIds };
+  for (const { key, type, targetName, schedule: s } of schedulesByKey(desired)) {
+    if (byAction.create.has(key)) {
+      await tx.insert(schedules).values({
+        ...scheduleValues(s),
+        targetType: type,
+        targetId: ids[type].get(targetName) as string,
+        name: s.name,
+        schedulerName: schedulerNameFor(type, targetName, s.name),
+      });
+    }
+    if (byAction.update.has(key)) {
+      await tx
+        .update(schedules)
+        .set({ ...scheduleValues(s), updatedAt: now })
+        .where(eq(schedules.id, (currentSchedules.get(key) as CurrentSchedule).id));
+    }
+  }
+  const deletedIds = [...byAction.delete].map(
+    (key) => (currentSchedules.get(key) as CurrentSchedule).id,
+  );
+  if (deletedIds.length > 0) {
+    await tx
+      .update(schedules)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(and(inArray(schedules.id, deletedIds), isNull(schedules.deletedAt)));
+  }
+}
+
 // Writes jobs or pipelines and returns the ids of the desired ones by name.
 async function writeTargets(
   tx: Tx,
   type: "job" | "pipeline",
   current: { id: string; name: string }[],
   desired: (DesiredJob | DesiredPipeline)[],
-  byAction: Record<"create" | "update" | "delete", Set<string>>,
+  byAction: ByAction,
   configRevisionId: string,
   now: Date,
 ): Promise<Map<string, string>> {

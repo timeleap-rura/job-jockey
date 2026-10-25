@@ -13,7 +13,14 @@ import {
   recordSpan,
   traceparentOf,
 } from "../telemetry/spans.ts";
-import type { Attempt, JobPayload, JobSnapshot, RunOverride, RunState } from "./model.ts";
+import type {
+  Attempt,
+  JobPayload,
+  JobSnapshot,
+  RunnerInput,
+  RunOverride,
+  RunState,
+} from "./model.ts";
 import { runnerInputSchema } from "./model.ts";
 
 type JobRow = typeof jobs.$inferSelect;
@@ -141,83 +148,109 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
       return runStateFor(prepared, nextAttempt(prepared));
     }
 
-    let claimed: ExecutionRow | undefined;
     const claimId = prepared?.id ?? (input.trigger !== "scheduled" ? input.executionId : undefined);
-    if (claimId) {
-      [claimed] = await tx
-        .select()
-        .from(executions)
-        .where(eq(executions.id, claimId))
-        .for("update");
-      if (!claimed) throw new Error(`execution ${claimId} does not exist`);
-      // Stopped before it started, for example.
-      if (claimed.status !== "PENDING") return runStateFor(claimed, nextAttempt(claimed));
-    }
+    const claimed = claimId ? await claim(tx, claimId) : undefined;
+    // Stopped before it started, for example.
+    if (claimed && claimed.status !== "PENDING") return runStateFor(claimed, nextAttempt(claimed));
 
     const jobId = claimed?.jobId ?? (input as { jobId: string }).jobId;
     const locking = Date.now();
     const job = await lockJob(tx, jobId);
     const lockWaitMs = Date.now() - locking;
-    let scheduleInput: Record<string, unknown> = {};
-    if (input.trigger === "scheduled") {
-      const [schedule] = await tx
-        .select()
-        .from(schedules)
-        .where(eq(schedules.id, input.scheduleId));
-      if (!schedule) throw new Error(`schedule ${input.scheduleId} does not exist`);
-      scheduleInput = schedule.input as Record<string, unknown>;
-    } else if (claimed?.pipelineRunId) {
-      scheduleInput = await nodeInput(tx, claimed.pipelineRunId, claimed.nodeId);
-    }
+    const scheduleInput = await inputFor(tx, input, claimed);
     const snapshot = buildSnapshot(job, scheduleInput, (claimed?.override as RunOverride) ?? null);
 
-    const concurrency = job.concurrency as Concurrency;
     const now = new Date();
-    const decision = await decide(tx, job, concurrency, claimed, now);
-
-    const values = {
-      sfnExecutionArn: event.executionArn,
-      status:
-        decision.action === "run"
-          ? ("RUNNING" as const)
-          : decision.action === "skip"
-            ? ("SKIPPED" as const)
-            : ("PENDING" as const),
-      jobSnapshot: snapshot,
-      queuedAt:
-        decision.action === "wait" ? (claimed?.queuedAt ?? now) : (claimed?.queuedAt ?? null),
-      startedAt: decision.action === "wait" ? null : now,
-      finishedAt: decision.action === "skip" ? now : null,
-      error: decision.action === "skip" ? decision.error : null,
-      updatedAt: now,
-    };
-    const [row] = claimed
-      ? await tx.update(executions).set(values).where(eq(executions.id, claimed.id)).returning()
-      : await tx
-          .insert(executions)
-          .values({
-            ...values,
-            jobId: job.id,
-            scheduleId: (input as { scheduleId: string }).scheduleId,
-            trigger: "scheduled",
-            triggeredBy: "scheduler",
-            // EventBridge Scheduler fills in <aws.scheduler.scheduled-time>; MiniStack leaves it as
-            // is (docs/design.md §2.9), and then the workflow's start time stands in.
-            scheduledAt:
-              parseDate((input as { scheduledAt?: string }).scheduledAt) ??
-              parseDate(event.executionStartedAt),
-          })
-          .returning();
-    tracePrepare(row as ExecutionRow, claimed, decision, { began, lockWaitMs });
+    const decision = await decide(tx, job, job.concurrency as Concurrency, claimed, now);
+    const values = executionValues(event, snapshot, decision, claimed, now);
+    const row = claimed
+      ? await updateExecution(tx, claimed.id, values)
+      : await insertExecution(tx, values, job, input, event);
+    tracePrepare(row, claimed, decision, { began, lockWaitMs });
     if (decision.action === "wait") {
-      return {
-        executionId: (row as ExecutionRow).id,
-        action: "wait",
-        waitSeconds: QUEUE_POLL_SECONDS,
-      };
+      return { executionId: row.id, action: "wait", waitSeconds: QUEUE_POLL_SECONDS };
     }
-    return runStateFor(row as ExecutionRow, 1);
+    return runStateFor(row, 1);
   });
+}
+
+async function claim(tx: Tx, executionId: string): Promise<ExecutionRow> {
+  const [claimed] = await tx
+    .select()
+    .from(executions)
+    .where(eq(executions.id, executionId))
+    .for("update");
+  if (!claimed) throw new Error(`execution ${executionId} does not exist`);
+  return claimed;
+}
+
+// The input that goes over the job's: the schedule's, or the pipeline node's.
+async function inputFor(
+  tx: Tx,
+  input: RunnerInput,
+  claimed: ExecutionRow | undefined,
+): Promise<Record<string, unknown>> {
+  if (input.trigger === "scheduled") {
+    const [schedule] = await tx.select().from(schedules).where(eq(schedules.id, input.scheduleId));
+    if (!schedule) throw new Error(`schedule ${input.scheduleId} does not exist`);
+    return schedule.input as Record<string, unknown>;
+  }
+  if (claimed?.pipelineRunId) return nodeInput(tx, claimed.pipelineRunId, claimed.nodeId);
+  return {};
+}
+
+const STATUS_OF = { run: "RUNNING", skip: "SKIPPED", wait: "PENDING" } as const;
+
+function executionValues(
+  event: PrepareEvent,
+  snapshot: JobSnapshot,
+  decision: Decision,
+  claimed: ExecutionRow | undefined,
+  now: Date,
+) {
+  const waiting = decision.action === "wait";
+  return {
+    sfnExecutionArn: event.executionArn,
+    status: STATUS_OF[decision.action],
+    jobSnapshot: snapshot,
+    queuedAt: claimed?.queuedAt ?? (waiting ? now : null),
+    startedAt: waiting ? null : now,
+    finishedAt: decision.action === "skip" ? now : null,
+    error: decision.action === "skip" ? decision.error : null,
+    updatedAt: now,
+  };
+}
+
+type ExecutionValues = ReturnType<typeof executionValues>;
+
+async function updateExecution(tx: Tx, id: string, values: ExecutionValues): Promise<ExecutionRow> {
+  const [row] = await tx.update(executions).set(values).where(eq(executions.id, id)).returning();
+  return row as ExecutionRow;
+}
+
+// A scheduled run's execution, recorded when it is first prepared.
+async function insertExecution(
+  tx: Tx,
+  values: ExecutionValues,
+  job: JobRow,
+  input: RunnerInput,
+  event: PrepareEvent,
+): Promise<ExecutionRow> {
+  const scheduled = input as { scheduleId: string; scheduledAt?: string };
+  const [row] = await tx
+    .insert(executions)
+    .values({
+      ...values,
+      jobId: job.id,
+      scheduleId: scheduled.scheduleId,
+      trigger: "scheduled",
+      triggeredBy: "scheduler",
+      // EventBridge Scheduler fills in <aws.scheduler.scheduled-time>; MiniStack leaves it as is
+      // (docs/design.md §2.9), and then the workflow's start time stands in.
+      scheduledAt: parseDate(scheduled.scheduledAt) ?? parseDate(event.executionStartedAt),
+    })
+    .returning();
+  return row as ExecutionRow;
 }
 
 // The prepare span, and the time spent in the queue once the execution leaves it.
@@ -298,16 +331,7 @@ async function decide(
         eq(executions.jobId, job.id),
         eq(executions.status, "PENDING"),
         isNotNull(executions.queuedAt),
-        ...(claimed
-          ? [
-              ne(executions.id, claimed.id),
-              ...(claimed.queuedAt
-                ? [
-                    sql`(${executions.queuedAt}, ${executions.id}) < (${claimed.queuedAt.toISOString()}::timestamptz, ${claimed.id}::uuid)`,
-                  ]
-                : []),
-            ]
-          : []),
+        ...queuedAheadOf(claimed),
       ),
     );
   if (runningCount + (ahead?.n ?? 0) < concurrency.max) return { action: "run" };
@@ -320,6 +344,17 @@ async function decide(
     };
   }
   return { action: "wait" };
+}
+
+// Narrows the queued executions to those ahead of `claimed` (all of them for a new scheduled run).
+function queuedAheadOf(claimed: ExecutionRow | undefined) {
+  if (!claimed) return [];
+  const others = ne(executions.id, claimed.id);
+  if (!claimed.queuedAt) return [others];
+  return [
+    others,
+    sql`(${executions.queuedAt}, ${executions.id}) < (${claimed.queuedAt.toISOString()}::timestamptz, ${claimed.id}::uuid)`,
+  ];
 }
 
 // Taken while counting running executions, so that runs of the same job starting at once see each

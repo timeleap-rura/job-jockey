@@ -97,14 +97,18 @@ function toSpec(s: GetScheduleCommandOutput): ScheduleSpec {
     state: s.State === "DISABLED" ? "DISABLED" : "ENABLED",
     startAt: s.StartDate?.toISOString() ?? null,
     endAt: s.EndDate?.toISOString() ?? null,
-    target: {
-      arn: s.Target?.Arn ?? "",
-      roleArn: s.Target?.RoleArn ?? "",
-      input: s.Target?.Input ?? "",
-      deadLetterArn: s.Target?.DeadLetterConfig?.Arn ?? null,
-      maxRetryAttempts: s.Target?.RetryPolicy?.MaximumRetryAttempts ?? DEFAULT_MAX_RETRY_ATTEMPTS,
-      maxEventAgeSeconds:
-        s.Target?.RetryPolicy?.MaximumEventAgeInSeconds ?? DEFAULT_MAX_EVENT_AGE_SECONDS,
-    },
+    target: targetOf(s.Target),
+  };
+}
+
+function targetOf(t: GetScheduleCommandOutput["Target"]): ScheduleSpec["target"] {
+  const retry = t?.RetryPolicy ?? {};
+  return {
+    arn: t?.Arn ?? "",
+    roleArn: t?.RoleArn ?? "",
+    input: t?.Input ?? "",
+    deadLetterArn: t?.DeadLetterConfig?.Arn ?? null,
+    maxRetryAttempts: retry.MaximumRetryAttempts ?? DEFAULT_MAX_RETRY_ATTEMPTS,
+    maxEventAgeSeconds: retry.MaximumEventAgeInSeconds ?? DEFAULT_MAX_EVENT_AGE_SECONDS,
   };
 }
