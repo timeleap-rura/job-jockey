@@ -12,6 +12,7 @@ import {
   PipelineRunsTable,
   QueryView,
   Section,
+  ShortId,
   StatusBadge,
   traceItems,
   triggerLabel,
@@ -158,7 +159,7 @@ export function PipelineRunPage() {
                 <p>
                   Retries{" "}
                   <Link to="/pipeline-runs/$id" params={{ id: r.retryOf }}>
-                    <code>{r.retryOf.slice(0, 8)}</code>
+                    <ShortId id={r.retryOf} />
                   </Link>
                   ; nodes that succeeded there were not run again.
                 </p>
@@ -194,7 +195,7 @@ export function PipelineRunPage() {
                         <td>
                           {n.executionId ? (
                             <Link to="/executions/$id" params={{ id: n.executionId }}>
-                              <code>{n.executionId.slice(0, 8)}</code>
+                              <ShortId id={n.executionId} />
                             </Link>
                           ) : (
                             "—"

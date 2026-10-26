@@ -24,7 +24,7 @@ describe("audit log", () => {
     const api = fakeApi();
     api.listAuditLogs.mockResolvedValue({
       items: [
-        entry("execution", "11111111-1111-4111-8111-111111111111", { job: "extract" }),
+        entry("execution", "01a17859-5f6f-7f3a-8da8-e799dcdb4917", { job: "extract" }),
         entry("pipeline_run", "22222222-2222-4222-8222-222222222222"),
         entry("config_revision", "33333333-3333-4333-8333-333333333333"),
         entry("other", "44444444-4444-4444-8444-444444444444"),
@@ -35,9 +35,10 @@ describe("audit log", () => {
     const { history } = renderConsole("/audit?action=nope", api);
     expect(await screen.findByText('{"job":"extract"}')).toBeDefined();
     expect(api.listAuditLogs).toHaveBeenCalledWith({});
-    expect(screen.getByRole("link", { name: "11111111" }).getAttribute("href")).toBe(
-      "/executions/11111111-1111-4111-8111-111111111111",
-    );
+    // UUIDv7 ids show their random end, not the time they start with; the full id on hover.
+    const execution = screen.getByRole("link", { name: "dcdb4917" });
+    expect(execution.getAttribute("href")).toBe("/executions/01a17859-5f6f-7f3a-8da8-e799dcdb4917");
+    expect(screen.getByTitle("01a17859-5f6f-7f3a-8da8-e799dcdb4917")).toBeDefined();
     expect(screen.getByRole("link", { name: "22222222" }).getAttribute("href")).toBe(
       "/pipeline-runs/22222222-2222-4222-8222-222222222222",
     );

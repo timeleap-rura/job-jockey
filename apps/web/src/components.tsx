@@ -176,7 +176,7 @@ export const ExecutionsTable = ({
           <tr key={e.id}>
             <td>
               <Link to="/executions/$id" params={{ id: e.id }}>
-                <code>{e.id.slice(0, 8)}</code>
+                <ShortId id={e.id} />
               </Link>
             </td>
             {showJob && (
@@ -197,6 +197,10 @@ export const ExecutionsTable = ({
       </tbody>
     </table>
   );
+
+// The last 8 hex digits: UUIDv7 ids start with their creation time, so ids made within about a
+// minute share their first 8, while the end is random (in v4 ids too). The full id on hover.
+export const ShortId = ({ id }: { id: string }) => <code title={id}>{id.slice(-8)}</code>;
 
 export const triggerLabel = (e: {
   trigger: Trigger;
@@ -235,7 +239,7 @@ export const PipelineRunsTable = ({
           <tr key={r.id}>
             <td>
               <Link to="/pipeline-runs/$id" params={{ id: r.id }}>
-                <code>{r.id.slice(0, 8)}</code>
+                <ShortId id={r.id} />
               </Link>
             </td>
             {showPipeline && (

@@ -3,7 +3,15 @@
 import { ConfigRevision_ActionSchema, ConfigRevision_KindSchema } from "@job-jockey/proto";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { Empty, KeyValues, Pager, QueryView, Section, useConsole } from "../components.tsx";
+import {
+  Empty,
+  KeyValues,
+  Pager,
+  QueryView,
+  Section,
+  ShortId,
+  useConsole,
+} from "../components.tsx";
 import type { AuditLog } from "../data.ts";
 import { formatTime, lowerLabel, valueJson } from "../format.ts";
 import { LIST_REFRESH_MS } from "./jobs.tsx";
@@ -28,7 +36,7 @@ export const auditSearch = (search: Record<string, unknown>) => ({
 const Resource = ({ entry }: { entry: AuditLog }) => {
   const id = entry.resourceId;
   if (!id) return <>{entry.resourceType}</>;
-  const label = <code>{id.slice(0, 8)}</code>;
+  const label = <ShortId id={id} />;
   switch (entry.resourceType) {
     case "execution":
       return (

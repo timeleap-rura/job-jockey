@@ -13,6 +13,7 @@ import {
   Pager,
   QueryView,
   Section,
+  ShortId,
   StatusBadge,
   traceItems,
   triggerLabel,
@@ -191,7 +192,7 @@ export function ExecutionPage() {
                         [
                           "Pipeline run",
                           <Link key="run" to="/pipeline-runs/$id" params={{ id: e.pipelineRunId }}>
-                            <code>{e.pipelineRunId.slice(0, 8)}</code> (node {e.nodeId})
+                            <ShortId id={e.pipelineRunId} /> (node {e.nodeId})
                           </Link>,
                         ],
                       ] as [string, ReactNode][])
