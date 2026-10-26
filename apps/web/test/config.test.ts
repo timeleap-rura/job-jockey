@@ -12,6 +12,22 @@ describe("traceUrl", () => {
     );
   });
 
+  it("fills the trace id as the X-Ray console writes it", () => {
+    const traceId = "6adc1f30d3fb7abc8def0123456789ab";
+    expect(
+      traceUrl(
+        {
+          ...config,
+          traceUrlTemplate:
+            "https://ap-northeast-1.console.aws.amazon.com/cloudwatch/home?region=ap-northeast-1#xray:traces/{xrayTraceId}",
+        },
+        traceId,
+      ),
+    ).toBe(
+      "https://ap-northeast-1.console.aws.amazon.com/cloudwatch/home?region=ap-northeast-1#xray:traces/1-6adc1f30-d3fb7abc8def0123456789ab",
+    );
+  });
+
   it("gives no link without a template or a trace", () => {
     expect(traceUrl(config, "abc")).toBeNull();
     expect(traceUrl({ ...config, traceUrlTemplate: "http://j/{traceId}" }, "")).toBeNull();

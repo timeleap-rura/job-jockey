@@ -70,7 +70,7 @@ variable "alarm_emails" {
 }
 
 variable "trace_url_template" {
-  description = "The console links executions and pipeline runs to their trace here ({traceId} is replaced). No links when null (docs/design.md §2.11)."
+  description = "The console links executions and pipeline runs to their trace here ({traceId} is replaced by the 32 hex digits, {xrayTraceId} by 1-xxxxxxxx-xxxx… for the X-Ray console). No links when null (docs/design.md §2.11)."
   type        = string
   default     = null
 }

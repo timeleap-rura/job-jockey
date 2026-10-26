@@ -353,7 +353,7 @@ Step Functions・EventBridge・SQS をまたぐと、W3C Trace Context は自動
 - サンプリング: execution / run のトレースは件数が少ないので全件 (`jobjockey.execution.id` / `jobjockey.pipeline_run.id` を持つ span は必ず残し、その子は親に従う)。API のリクエストは比率で間引く (`OTEL_TRACES_SAMPLER_ARG`、既定 1)。
 - 送信先は `OTEL_EXPORTER_OTLP_ENDPOINT` だけで切り替える。未設定なら SDK を初期化しない。Terraform では `runner`・`notifications` モジュールの `telemetry_environment` で渡す。AWS 側のバックエンドは未決 (§7) なので、AWS の環境 (と API、reconciler) にはまだ渡していない。
 - ローカル: Docker Compose の Jaeger (UI は http://localhost:16686) に送る。local-stack の API は `localhost:43180`、MiniStack の中の Lambda は compose のネットワークで `jaeger:4318` に送る。
-- コンソール: 実行詳細と run 詳細に、トレースへのリンクを出す。trace ID は id から計算できるので、DB のカラムは足さない。API のレスポンス (`Execution` / `PipelineRun`) に `trace_id` を足し、リンクは `/config.json` の `traceUrlTemplate` (`{traceId}` を置き換える。Terraform の `trace_url_template`、ローカルは Jaeger) から作る。未設定なら出さない。
+- コンソール: 実行詳細と run 詳細に、トレースへのリンクを出す。trace ID は id から計算できるので、DB のカラムは足さない。API のレスポンス (`Execution` / `PipelineRun`) に `trace_id` を足し、リンクは `/config.json` の `traceUrlTemplate` (`{traceId}` を 32 桁の 16 進数に、`{xrayTraceId}` を X-Ray のコンソールの表記 `1-<先頭 8 桁>-<残り 24 桁>` に置き換える。X-Ray なら `https://<region>.console.aws.amazon.com/cloudwatch/home?region=<region>#xray:traces/{xrayTraceId}`。Terraform の `trace_url_template`、ローカルは Jaeger) から作る。未設定なら出さない。
 - ログ取得 (§2.6) は今のまま。ジョブのログが `trace_id` を出すようになれば、時間帯で絞り込むときに別の呼び出しのログを除けるので、そのときに検討する。
 
 ## 3. データモデル
