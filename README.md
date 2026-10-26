@@ -42,7 +42,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 | コンソール | Vite (`:5173`、HMR)                                                                                                        | S3 + CloudFront                     |
 | API        | `packages/local-stack` (`:8787`)。`apps/api` の変更で自動再起動する                                                        | Internal ALB → Lambda               |
 | 認証       | モック OIDC プロバイダー (`:4174`)。誰でも即ログインできる                                                                 | Cognito + Google Workspace SAML     |
-| DB         | Docker の PostgreSQL 16 (`:54329`)。起動時にマイグレーションを当てる                                                       | Aurora Serverless v2 (RDS Data API) |
+| DB         | Docker の PostgreSQL 18 (`:54329`)。起動時にマイグレーションを当てる                                                       | Aurora Serverless v2 (RDS Data API) |
 | AWS        | Docker の [MiniStack](https://github.com/ministackorg/ministack) (`:45660`)。`infra/envs/local` を Terraform で apply する | EventBridge Scheduler など          |
 | 設定       | `packages/local-stack/config` のサンプル設定を反映する                                                                     | `config/`                           |
 - コンソール (`http://localhost:5173`) では、ジョブ・パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run のグラフと再実行、ログ、監査ログを見られる (画面の一覧は docs/design.md §4)。
@@ -110,7 +110,7 @@ e2e の内訳:
   - Cognito の代わりのモック OIDC プロバイダー
   - CloudFront の代わりのサーバー (`/api/*` を Hono アプリに、それ以外をビルド済みのコンソールに振り分ける)
   - `pnpm dev` と同じ PostgreSQL と MiniStack (`infra/envs/local` とサンプル設定を反映したもの) を、Docker のコンテナで新しく立てる
-- **integration / migrations**: Lambda に同梱されるマイグレーションを、Docker の PostgreSQL 16 (Aurora と同じメジャーバージョン) に適用し、制約を確認する。
+- **integration / migrations**: Lambda に同梱されるマイグレーションを、Docker の PostgreSQL 18 (Aurora と同じメジャーバージョン) に適用し、制約を確認する。
 - **integration / bundles**: Terraform が zip するビルド済み Lambda バンドルを読み込み、ALB / Cognito 形式のイベントで呼び出す。
 - **integration / aws-adapters**: AWS アダプター (ポートの AWS 実装) を MiniStack に対して動かす。ユニットテストではインメモリ実装に置き換えている部分。
 - **integration / config-sync**: PostgreSQL と、`infra/envs/local` を apply した MiniStack に対して、config-apply / config-plan / reconciler のバンドルと `jobctl` CLI を動かす。

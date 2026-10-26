@@ -44,7 +44,7 @@ export const pipelineNodeStatus = pgEnum("pipeline_node_status", [
 ]);
 
 export const configRevisions = pgTable("config_revisions", {
-  id: uuid("id").primaryKey().defaultRandom(),
+  id: uuid("id").primaryKey().default(sql`uuidv7()`),
   gitSha: text("git_sha").notNull(),
   appliedBy: text("applied_by").notNull(),
   appliedAt: timestamp("applied_at", { withTimezone: true }).notNull().defaultNow(),
@@ -54,7 +54,7 @@ export const configRevisions = pgTable("config_revisions", {
 export const jobs = pgTable(
   "jobs",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
     name: text("name").notNull(),
     description: text("description"),
     ownerTeam: text("owner_team").notNull(),
@@ -77,7 +77,7 @@ export const jobs = pgTable(
 export const pipelines = pgTable(
   "pipelines",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
     name: text("name").notNull(),
     description: text("description"),
     ownerTeam: text("owner_team").notNull(),
@@ -96,7 +96,7 @@ export const pipelines = pgTable(
 export const schedules = pgTable(
   "schedules",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
     targetType: scheduleTargetType("target_type").notNull(),
     targetId: uuid("target_id").notNull(),
     name: text("name").notNull(),
@@ -122,7 +122,7 @@ export const schedules = pgTable(
 );
 
 export const notificationDestinations = pgTable("notification_destinations", {
-  id: uuid("id").primaryKey().defaultRandom(),
+  id: uuid("id").primaryKey().default(sql`uuidv7()`),
   name: text("name").notNull().unique(),
   type: text("type").notNull(),
   secretName: text("secret_name").notNull(),
@@ -133,7 +133,7 @@ export const notificationDestinations = pgTable("notification_destinations", {
 export const pipelineRuns = pgTable(
   "pipeline_runs",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
     pipelineId: uuid("pipeline_id")
       .notNull()
       .references(() => pipelines.id),
@@ -173,7 +173,7 @@ export const pipelineRuns = pgTable(
 export const executions = pgTable(
   "executions",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
     jobId: uuid("job_id")
       .notNull()
       .references(() => jobs.id),
@@ -233,7 +233,7 @@ export const pipelineRunNodes = pgTable(
 export const auditLogs = pgTable(
   "audit_logs",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
+    id: uuid("id").primaryKey().default(sql`uuidv7()`),
     actor: text("actor").notNull(),
     actorType: actorType("actor_type").notNull(),
     action: text("action").notNull(),

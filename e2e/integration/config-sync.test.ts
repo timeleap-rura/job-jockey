@@ -35,7 +35,7 @@ let files: Record<string, string>;
 
 beforeAll(async () => {
   [postgres, { container: ministack, endpoint }] = await Promise.all([
-    new PostgreSqlContainer("postgres:16-alpine").start(),
+    new PostgreSqlContainer("postgres:18-alpine").start(),
     startMiniStack(),
   ]);
   await runMigrations(

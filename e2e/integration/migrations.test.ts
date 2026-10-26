@@ -18,7 +18,7 @@ let container: StartedPostgreSqlContainer;
 let pool: pg.Pool;
 
 beforeAll(async () => {
-  container = await new PostgreSqlContainer("postgres:16-alpine").start();
+  container = await new PostgreSqlContainer("postgres:18-alpine").start();
   pool = new pg.Pool({ connectionString: container.getConnectionUri() });
 });
 

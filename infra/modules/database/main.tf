@@ -18,7 +18,7 @@ variable "subnet_ids" {
 
 variable "engine_version" {
   type    = string
-  default = "16.6"
+  default = "18.6"
 }
 
 variable "database_name" {
@@ -74,6 +74,7 @@ resource "aws_rds_cluster" "this" {
   engine                      = "aurora-postgresql"
   engine_mode                 = "provisioned"
   engine_version              = var.engine_version
+  allow_major_version_upgrade = true
   database_name               = var.database_name
   master_username             = "postgres"
   manage_master_user_password = true

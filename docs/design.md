@@ -217,7 +217,7 @@ AWS アカウントなしで開発できることを必須とする。`pnpm dev`
 | コンソール | Vite (HMR)                                                                                         | S3 + CloudFront                     |
 | API        | `packages/local-stack` (Node.js、`--watch` で自動再起動)                                           | Internal ALB → Lambda               |
 | 認証       | モック OIDC。Cognito のアクセストークンと同じ形の claim を発行し、ユーザーとロールを切り替えられる | Cognito + Google SAML               |
-| DB         | Docker Compose の PostgreSQL 16 (node-postgres)                                                    | Aurora Serverless v2 (RDS Data API) |
+| DB         | Docker Compose の PostgreSQL 18 (node-postgres)                                                    | Aurora Serverless v2 (RDS Data API) |
 | AWS        | Docker Compose の MiniStack。`infra/envs/local` を Terraform で apply する (下記)                  | 各サービス                          |
 | 設定       | `packages/local-stack/config` のサンプル設定を `jobctl --local` で反映する                         | `config/` を config-apply で反映    |
 - DB ドライバーは `DATABASE_URL` の有無で切り替える (`packages/core/src/db/client.ts`)。アプリのコードは共通の `Db` 型だけに依存させる。
@@ -314,7 +314,7 @@ Step Functions・EventBridge・SQS をまたぐと、W3C Trace Context は自動
 | execution (ノード)     | 所属する run の id (run のトレースに入る) | `h("execution", executionId)`、親は run の span              |
 | 試行                   | execution と同じ                          | `h("attempt", executionId, attempt)`、親は execution の span |
 - `h(...)` は、引数を `:` でつないだ文字列の SHA-256 の先頭 8 バイト。
-- UUID v4 の右 7 バイトは乱数なので、W3C の random フラグの要件を満たす。trace ID で決める確率サンプリング (`TraceIdRatioBased`) は、どの Lambda でも同じ判定になる。
+- id は UUIDv7 (先頭 48 ビットが作成時刻のミリ秒で、作成順に並ぶ)。PostgreSQL 18 の組み込みの `uuidv7()` を各テーブルの `id` のデフォルトにしている。UUIDv7 も右 7 バイトは乱数なので、W3C の random フラグの要件を満たす。trace ID で決める確率サンプリング (`TraceIdRatioBased`) は、どの Lambda でも同じ判定になる。
 - 失敗したノードからの再実行 (§2.5) で作った run は新しいトレースにし、`retry_of` の run の span への span link を張る。引き継いだ `SUCCEEDED` のノードの span は元の run のトレースに残す。
 - 計算は `packages/core/src/telemetry` に置く。ドメインロジックが使うのは `@opentelemetry/api` だけ。SDK の初期化 (`@job-jockey/core/telemetry/sdk`) は、各 Lambda のエントリポイント (`withTelemetry`) と local-stack で行う。SDK がなければ no-op になる。
 - 計算した ID を持つ span は、SDK の `IdGenerator` に、次に作る span の ID として渡して作る。span は時刻を指定して後から記録する (DB にある時刻を使う)。
