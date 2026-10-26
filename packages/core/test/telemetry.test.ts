@@ -8,6 +8,7 @@ import { MemoryEventQueue } from "../src/ports/memory.ts";
 import {
   attemptSpanContext,
   executionSpanContext,
+  idGenerator,
   linkActiveSpan,
   parseTraceparent,
   pipelineRunSpanContext,
@@ -20,8 +21,10 @@ import { recordedSpans } from "../src/telemetry/testing.ts";
 import { createTestDb } from "../src/testing/db.ts";
 import { insertExecution, insertJob, sfnArn } from "./support/executions.ts";
 
-const EXECUTION = "0f8b6c1e-3d2a-4b5c-9e7f-1a2b3c4d5e6f";
-const RUN = "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+// UUIDv7, created at 2026-10-24T03:00:00.123Z (epoch second 0x6adc1f30).
+const EXECUTION = "01a16bd9-d3fb-7abc-8def-0123456789ab";
+const RUN = "01a16bd9-d3fb-7c6d-8e9f-0a1b2c3d4e5f";
+const EXECUTION_TRACE = "6adc1f30d3fb7abc8def0123456789ab";
 
 const spans = recordedSpans();
 beforeEach(() => spans.reset());
@@ -29,10 +32,37 @@ beforeEach(() => spans.reset());
 const byName = (name: string) => spans.getFinishedSpans().filter((s) => s.name === name);
 
 describe("ids", () => {
-  test("an execution alone is a trace of its own, named by its id", () => {
-    expect(traceIdOf({ id: EXECUTION, pipelineRunId: null })).toBe(
-      "0f8b6c1e3d2a4b5c9e7f1a2b3c4d5e6f",
+  test("an execution alone is a trace of its own, computed from its id in the X-Ray format", () => {
+    // The epoch second of the id's time, then the last 12 bytes of the id.
+    expect(traceIdOf({ id: EXECUTION, pipelineRunId: null })).toBe(EXECUTION_TRACE);
+  });
+
+  test("the id can be recovered from the trace id", () => {
+    const traceId = traceIdOf({ id: EXECUTION, pipelineRunId: null });
+    const second = Number.parseInt(traceId.slice(0, 8), 16);
+    const low16 = Number.parseInt(traceId.slice(8, 12), 16);
+    // The only millisecond in that second whose low 16 bits match.
+    const ms = Array.from({ length: 1000 }, (_, i) => second * 1000 + i).find(
+      (m) => m % 0x10000 === low16,
     );
+    expect(ms).toBe(Date.parse("2026-10-24T03:00:00.123Z"));
+    const h = (ms as number).toString(16).padStart(12, "0") + traceId.slice(12);
+    expect(
+      `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`,
+    ).toBe(EXECUTION);
+  });
+
+  test("random trace ids are in the X-Ray format too", () => {
+    const before = Math.floor(Date.now() / 1000);
+    const ids = [idGenerator.generateTraceId(), idGenerator.generateTraceId()];
+    const after = Math.floor(Date.now() / 1000);
+    for (const id of ids) {
+      expect(id).toMatch(/^[0-9a-f]{32}$/);
+      const second = Number.parseInt(id.slice(0, 8), 16);
+      expect(second).toBeGreaterThanOrEqual(before);
+      expect(second).toBeLessThanOrEqual(after);
+    }
+    expect(ids[0]).not.toBe(ids[1]);
   });
 
   test("a node execution is in the trace of its pipeline run", () => {
@@ -57,7 +87,7 @@ describe("ids", () => {
   test("traceparent round-trips, and malformed ones are ignored", () => {
     const sc = attemptSpanContext({ id: EXECUTION, pipelineRunId: null }, 1);
     const value = traceparentOf(sc);
-    expect(value).toMatch(/^00-0f8b6c1e3d2a4b5c9e7f1a2b3c4d5e6f-[0-9a-f]{16}-01$/);
+    expect(value).toMatch(new RegExp(`^00-${EXECUTION_TRACE}-[0-9a-f]{16}-01$`));
     expect(parseTraceparent(value)).toEqual({ ...sc, traceFlags: TraceFlags.SAMPLED });
     expect(parseTraceparent("garbage")).toBeNull();
     expect(parseTraceparent(undefined)).toBeNull();

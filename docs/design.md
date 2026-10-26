@@ -307,14 +307,16 @@ OpenTelemetry は 2 つの用途で使う。
 
 Step Functions・EventBridge・SQS をまたぐと、W3C Trace Context は自動では伝わらない (Step Functions が伝えるのは X-Ray のヘッダだけ)。伝播には頼らず、**trace ID と、親になる span の ID を、DB やメッセージにある id から決定的に計算する**。どの Lambda も、手元の id から同じ親を作って span をぶら下げられる。
 
-| 対象                   | trace ID                                  | span ID                                                      |
-| ---------------------- | ----------------------------------------- | ------------------------------------------------------------ |
-| パイプライン run       | `pipeline_runs.id` (UUID の 16 バイト)    | `h("run", runId)`                                            |
-| execution (ジョブ単体) | `executions.id`                           | `h("execution", executionId)`                                |
-| execution (ノード)     | 所属する run の id (run のトレースに入る) | `h("execution", executionId)`、親は run の span              |
-| 試行                   | execution と同じ                          | `h("attempt", executionId, attempt)`、親は execution の span |
+| 対象                   | trace ID                              | span ID                                                      |
+| ---------------------- | ------------------------------------- | ------------------------------------------------------------ |
+| パイプライン run       | `x(pipeline_runs.id)`                 | `h("run", runId)`                                            |
+| execution (ジョブ単体) | `x(executions.id)`                    | `h("execution", executionId)`                                |
+| execution (ノード)     | `x(run の id)` (run のトレースに入る) | `h("execution", executionId)`、親は run の span              |
+| 試行                   | execution と同じ                      | `h("attempt", executionId, attempt)`、親は execution の span |
 - `h(...)` は、引数を `:` でつないだ文字列の SHA-256 の先頭 8 バイト。
-- id は UUIDv7 (先頭 48 ビットが作成時刻のミリ秒で、作成順に並ぶ)。PostgreSQL 18 の組み込みの `uuidv7()` を各テーブルの `id` のデフォルトにしている。UUIDv7 も右 7 バイトは乱数なので、W3C の random フラグの要件を満たす。trace ID で決める確率サンプリング (`TraceIdRatioBased`) は、どの Lambda でも同じ判定になる。
+- id は UUIDv7 (先頭 48 ビットが作成時刻のミリ秒で、作成順に並ぶ)。PostgreSQL 18 の組み込みの `uuidv7()` を各テーブルの `id` のデフォルトにしている。
+- trace ID は X-Ray の形式 (先頭 4 バイトが epoch 秒、残り 12 バイトが乱数) にする。X-Ray の OTLP エンドポイント (§7) が受け付けるため。`x(id)` は、id の作成時刻の epoch 秒 4 バイトに、id の下位 12 バイトをつないだもの。下位 12 バイトにはミリ秒の下位 16 ビットが残るので、秒と合わせると id に戻せる (trace ID と id は 1 対 1)。id から計算しない trace ID (API のリクエスト、reconciler の周期) も、epoch 秒 4 バイトと乱数 12 バイトで作る。
+- 右 7 バイトは乱数のままなので、W3C の random フラグの要件も満たす。trace ID で決める確率サンプリング (`TraceIdRatioBased`) は、どの Lambda でも同じ判定になる。
 - 失敗したノードからの再実行 (§2.5) で作った run は新しいトレースにし、`retry_of` の run の span への span link を張る。引き継いだ `SUCCEEDED` のノードの span は元の run のトレースに残す。
 - 計算は `packages/core/src/telemetry` に置く。ドメインロジックが使うのは `@opentelemetry/api` だけ。SDK の初期化 (`@job-jockey/core/telemetry/sdk`) は、各 Lambda のエントリポイント (`withTelemetry`) と local-stack で行う。SDK がなければ no-op になる。
 - 計算した ID を持つ span は、SDK の `IdGenerator` に、次に作る span の ID として渡して作る。span は時刻を指定して後から記録する (DB にある時刻を使う)。
@@ -509,7 +511,7 @@ docs/
 
 1. 環境ごとの AWS アカウント ID、CloudFront のカスタムドメインとその ACM 証明書、社内 / VPN の egress IP
 2. Google Workspace の SAML アプリ作成 (Workspace 管理者の作業) と、ロールに対応させる Google グループ名
-3. トレースのバックエンド (§2.11)。第一候補は X-Ray の OTLP エンドポイント (CloudWatch Transaction Search)。ジョブと同じアカウントに閉じ、チームが追加の契約なしに同じバックエンドへ送れるため。SigV4 の署名が要ることと、UUID 由来の trace ID が受け付けられることを確認する
+3. トレースのバックエンド (§2.11)。第一候補は X-Ray の OTLP エンドポイント (CloudWatch Transaction Search)。ジョブと同じアカウントに閉じ、チームが追加の契約なしに同じバックエンドへ送れるため。SigV4 の署名が要ることと、X-Ray の形式にした trace ID (§2.11) が実際に受け付けられることを確認する
 
 ## 8. マイルストーン
 

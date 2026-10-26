@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "../src/db/client.ts";
 import { executions, jobs } from "../src/db/schema.ts";
 import { prepareRun, QUEUE_POLL_SECONDS } from "../src/executions/prepare.ts";
-import { attemptSpanContext, traceparentOf } from "../src/telemetry/spans.ts";
+import { attemptSpanContext, traceIdOf, traceparentOf } from "../src/telemetry/spans.ts";
 import { createTestDb } from "../src/testing/db.ts";
 import { functionArn } from "./support/config.ts";
 import {
@@ -82,8 +82,8 @@ describe("scheduled runs", () => {
             attempt: 1,
             pipelineRunId: null,
             nodeId: null,
-            // The trace of a job run alone is the execution's id.
-            traceparent: `00-${row?.id.replaceAll("-", "")}-${attemptSpanContext({ id: row?.id as string, pipelineRunId: null }, 1).spanId}-01`,
+            // The trace of a job run alone is computed from the execution's id.
+            traceparent: `00-${traceIdOf({ id: row?.id as string, pipelineRunId: null })}-${attemptSpanContext({ id: row?.id as string, pipelineRunId: null }, 1).spanId}-01`,
           },
         },
       },

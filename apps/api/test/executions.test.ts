@@ -2,6 +2,7 @@
 import { timestampFromDate, timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import { type Db, schema } from "@job-jockey/core/db";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
+import { traceIdOf } from "@job-jockey/core/telemetry";
 import {
   MemoryLogStore,
   MemoryResourceInspector,
@@ -145,7 +146,7 @@ describe("manual runs", () => {
       },
     });
     expect(request?.links.map((l) => l.context.traceId)).toEqual([
-      execution?.id.replaceAll("-", ""),
+      traceIdOf({ id: execution?.id as string, pipelineRunId: null }),
     ]);
   });
 
@@ -161,8 +162,10 @@ describe("manual runs", () => {
       override: { input: { day: "2026-10-23" } },
     });
     expect(execution?.createdAt).toBeDefined();
-    // The trace of a job run alone is named by the execution's id (docs/design.md §2.11).
-    expect(execution?.traceId).toBe(execution?.id.replaceAll("-", ""));
+    // The trace of a job run alone is computed from the execution's id (docs/design.md §2.11).
+    expect(execution?.traceId).toBe(
+      traceIdOf({ id: execution?.id as string, pipelineRunId: null }),
+    );
     expect(deps.engine.executions.has(deps.engine.executionArnFor(execution?.id ?? ""))).toBe(true);
 
     const byClient = await m2m().executions.runJob({ name: "ingest" });

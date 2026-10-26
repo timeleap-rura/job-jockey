@@ -14,6 +14,7 @@ import { createApp } from "@job-jockey/api/app";
 import { executionServiceFromEnv } from "@job-jockey/core/aws";
 import { createDb, type Db, schema } from "@job-jockey/core/db";
 import { prepareRun } from "@job-jockey/core/executions";
+import { traceIdOf } from "@job-jockey/core/telemetry";
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -178,16 +179,16 @@ describe("manual runs", () => {
         nodeId: null,
         // The parent of the job's own spans: its attempt, in the execution's trace.
         traceparent: expect.stringMatching(
-          new RegExp(`^00-${started.id.replaceAll("-", "")}-[0-9a-f]{16}-01$`),
+          new RegExp(`^00-${traceIdOf({ id: started.id, pipelineRunId: null })}-[0-9a-f]{16}-01$`),
         ),
       },
     });
   });
 
-  it("trace the run in one trace named by the execution (docs/design.md §2.11)", async () => {
+  it("trace the run in one trace computed from the execution (docs/design.md §2.11)", async () => {
     const started = await run("quick");
     await until(started.id, ["SUCCEEDED"]);
-    const traceId = started.id.replaceAll("-", "");
+    const traceId = traceIdOf({ id: started.id, pipelineRunId: null });
     type JaegerSpan = { operationName: string; spanID: string; references: { spanID: string }[] };
     // The Lambdas inside MiniStack send their spans to Jaeger; the execution's own span comes from
     // the orchestrator's sweep after the workflow ends.

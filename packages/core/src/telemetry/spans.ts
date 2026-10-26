@@ -21,6 +21,19 @@ import {
 export const tracer = trace.getTracer("job-jockey");
 
 const hex = (uuid: string) => uuid.replaceAll("-", "").toLowerCase();
+// Trace ids are in the X-Ray format (docs/design.md §2.11): the first 4 bytes are the epoch second,
+// so X-Ray's OTLP endpoint takes them.
+const epochSecondHex = (ms: number) =>
+  Math.floor(ms / 1000)
+    .toString(16)
+    .padStart(8, "0")
+    .slice(-8);
+// A UUIDv7 starts with its creation time in milliseconds; that second replaces the first 4 bytes.
+// The other 12 bytes still hold the low 16 bits of the milliseconds, so the id can be recovered.
+const traceIdOfUuid = (uuid: string) => {
+  const h = hex(uuid);
+  return epochSecondHex(Number.parseInt(h.slice(0, 12), 16)) + h.slice(8);
+};
 const spanIdOf = (...parts: (string | number)[]) =>
   createHash("sha256").update(parts.join(":")).digest("hex").slice(0, 16);
 
@@ -34,13 +47,14 @@ const remote = (traceId: string, spanId: string): SpanContext => ({
   isRemote: true,
 });
 
-export const pipelineRunSpanContext = (runId: string) => remote(hex(runId), spanIdOf("run", runId));
+export const pipelineRunSpanContext = (runId: string) =>
+  remote(traceIdOfUuid(runId), spanIdOf("run", runId));
 
 export const executionSpanContext = (e: TracedExecution) =>
-  remote(hex(e.pipelineRunId ?? e.id), spanIdOf("execution", e.id));
+  remote(traceIdOfUuid(e.pipelineRunId ?? e.id), spanIdOf("execution", e.id));
 
 export const attemptSpanContext = (e: TracedExecution, attempt: number) =>
-  remote(hex(e.pipelineRunId ?? e.id), spanIdOf("attempt", e.id, attempt));
+  remote(traceIdOfUuid(e.pipelineRunId ?? e.id), spanIdOf("attempt", e.id, attempt));
 
 export const traceIdOf = (e: TracedExecution) => executionSpanContext(e).traceId;
 
@@ -59,9 +73,11 @@ export const contextUnder = (parent: SpanContext | null): Context =>
 // synchronously, so nothing else can take them in between.
 let fixedIds: { traceId?: string; spanId: string } | undefined;
 
-// The SDK's IdGenerator (./sdk.ts): random ids, except for spans whose ids are computed.
+// The SDK's IdGenerator (./sdk.ts): random ids (trace ids in the X-Ray format), except for spans
+// whose ids are computed.
 export const idGenerator = {
-  generateTraceId: () => fixedIds?.traceId ?? randomBytes(16).toString("hex"),
+  generateTraceId: () =>
+    fixedIds?.traceId ?? epochSecondHex(Date.now()) + randomBytes(12).toString("hex"),
   generateSpanId: () => fixedIds?.spanId ?? randomBytes(8).toString("hex"),
 };
 
