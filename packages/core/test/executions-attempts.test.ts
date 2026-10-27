@@ -202,6 +202,32 @@ describe("ECS jobs", () => {
     ]);
   });
 
+  test("read MiniStack's DescribeTasks-shaped result like the Task that AWS returns", async () => {
+    const state = await started(
+      ecsJob({ retry: { maxAttempts: 1, intervalSeconds: 1, backoffRate: 1 } }),
+    );
+    const describeTasks = (exitCode: number) => ({
+      tasks: [
+        {
+          taskArn,
+          stoppedReason: "Essential container exited",
+          containers: [
+            { name: "sidecar", exitCode: 0 },
+            { name: "app", exitCode },
+          ],
+        },
+      ],
+    });
+    const first = await finishAttempt(db, { ...state, result: describeTasks(1) }, NOW);
+    expect(first).toMatchObject({ outcome: "retry", attempt: 2 });
+    const second = await finishAttempt(db, { ...first, result: describeTasks(0) }, NOW);
+    expect(second).toMatchObject({ outcome: "succeeded" });
+    expect((await row(state.executionId))?.attempts).toMatchObject([
+      { error: { cause: 'container "app" exited with 1: Essential container exited' }, taskArn },
+      { status: "SUCCEEDED", taskArn },
+    ]);
+  });
+
   test("fail when the job container exits with another code, or has no exit code", async () => {
     const state = await started(
       ecsJob({ retry: { maxAttempts: 1, intervalSeconds: 1, backoffRate: 1 } }),

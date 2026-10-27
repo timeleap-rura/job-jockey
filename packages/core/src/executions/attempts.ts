@@ -69,8 +69,27 @@ function interpretFailure(failure: NonNullable<FinishEvent["failure"]>): Result 
   };
 }
 
+// ecs:runTask.sync returns the stopped Task. MiniStack returns the DescribeTasks response instead
+// ({ tasks: [...] }, in camelCase) (docs/design.md §2.9); read it as the Task.
+function stoppedTask(result: unknown): unknown {
+  const tasks = field(result, "tasks");
+  if (!Array.isArray(tasks)) return result;
+  const task = tasks[0];
+  const containers = field(task, "containers");
+  return {
+    TaskArn: field(task, "taskArn"),
+    StoppedReason: field(task, "stoppedReason"),
+    Containers: (Array.isArray(containers) ? containers : []).map((c) => ({
+      Name: field(c, "name"),
+      ExitCode: field(c, "exitCode"),
+      Reason: field(c, "reason"),
+    })),
+  };
+}
+
 // An ECS task that stopped: succeeded only when the job's container exited with 0.
-function interpretTask(result: unknown, snapshot: Extract<JobSnapshot, { runner: "ecs" }>): Result {
+function interpretTask(output: unknown, snapshot: Extract<JobSnapshot, { runner: "ecs" }>): Result {
+  const result = stoppedTask(output);
   const taskArn = asString(field(result, "TaskArn"));
   const containers = field(result, "Containers");
   const container = Array.isArray(containers)
