@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 232 64" role="img" aria-label="job-jockey">
+  <style>
+    .word { fill: #1b1f29; }
+    @media (prefers-color-scheme: dark) { .word { fill: #e8ebf2; } }
+  </style>
+  <rect width="64" height="64" rx="14" fill="#2f5bd3"/>
+  <g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round">
+    <path d="M51.13 26.15A20 20 0 1 1 37.85 12.87"/>
+    <path d="M35 20v13a6 6 0 0 1-12 0"/>
+  </g>
+  <circle cx="46.14" cy="17.86" r="4" fill="#fff"/>
+  <text class="word" x="80" y="43" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="30" font-weight="700" letter-spacing="-0.5">job-jockey</text>
+</svg>
