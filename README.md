@@ -96,6 +96,87 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 - DB には `psql postgres://job_jockey:job_jockey@localhost:54329/job_jockey` で入れる。
 - デプロイ済み環境の API と Cognito を使う場合は `API_ORIGIN=https://<console domain> pnpm --filter @job-jockey/web dev` とする。その環境の Cognito で `http://localhost:5173` がコールバックとして許可されている必要がある (dev の tfvars では許可済み)。
 
+#### ECS のジョブを載せる
+
+ローカルでは ECS のジョブは実行しない (docs/design.md §2.9 の 5.)。ただし、設定の反映とコンソールでの表示は試せる。
+
+`jobctl` は、クラスターと Task Definition が MiniStack にあることを確かめる。MiniStack は再起動すると状態を失うので、これらは CLI で手作業で作るのではなく、`infra/envs/local/main.tf` に書く。そうすれば `pnpm dev` (`pnpm dev:infra`) のたびに作り直される。
+
+1. `infra/envs/local/main.tf` にクラスター、ロール、Task Definition を足す。ロールは `/job-jockey/` パスの下に置き、Task Definition にはタグ `job-jockey:managed=true` を付ける (docs/adding-a-job.md と同じ条件)。
+
+   ```hcl
+   resource "aws_ecs_cluster" "jobs" {
+     name = "jobs"
+   }
+
+   resource "aws_iam_role" "sample_ecs_task" {
+     name = "sample-ecs-task"
+     path = "/job-jockey/"
+     assume_role_policy = jsonencode({
+       Version   = "2012-10-17"
+       Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "ecs-tasks.amazonaws.com" } }]
+     })
+   }
+
+   resource "aws_cloudwatch_log_group" "sample_ecs_job" {
+     name = "/ecs/sample-ecs-job"
+   }
+
+   resource "aws_ecs_task_definition" "sample_ecs_job" {
+     family                   = "sample-ecs-job"
+     requires_compatibilities = ["FARGATE"]
+     network_mode             = "awsvpc"
+     cpu                      = "256"
+     memory                   = "512"
+     task_role_arn            = aws_iam_role.sample_ecs_task.arn
+     execution_role_arn       = aws_iam_role.sample_ecs_task.arn
+     container_definitions = jsonencode([{
+       name      = "main"
+       image     = "public.ecr.aws/docker/library/alpine:3.22"
+       essential = true
+       command   = ["sh", "-c", "echo \"input: $JOB_INPUT\""]
+       logConfiguration = {
+         logDriver = "awslogs"
+         options = {
+           awslogs-group         = aws_cloudwatch_log_group.sample_ecs_job.name
+           awslogs-region        = "ap-northeast-1"
+           awslogs-stream-prefix = "sample"
+         }
+       }
+     }])
+     tags = { "job-jockey:managed" = "true" }
+   }
+   ```
+
+2. `packages/local-stack/config/jobs/sample-ecs.yaml` を書く。
+
+   ```yaml
+   apiVersion: job-jockey/v1
+   kind: Job
+   metadata:
+     name: sample-ecs
+     ownerTeam: platform
+     description: Sample ECS job (registered only; not run locally)
+   spec:
+     runner: ecs
+     target:
+       clusterArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:cluster/jobs
+       # リビジョンを書かない。MiniStack を再起動すると、リビジョンは 1 から振り直されるため。
+       taskDefinitionArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:task-definition/sample-ecs-job
+       containerName: main
+       subnets: [subnet-00000000] # MiniStack では使われないが、書式の検証は通す必要がある
+       securityGroups: [sg-00000000]
+     timeoutSeconds: 600
+     manualRun:
+       overridable: [input]
+   ```
+
+3. `pnpm dev:infra && pnpm dev:apply` で反映する。`pnpm dev` を起動し直してもよい。
+
+YAML だけを置いて手順 1 を省くと、`pnpm dev:apply` と e2e の config の反映が `... does not exist` で失敗する。
+
+実際にコンテナを動かしたい場合は、MiniStack に Docker ソケットをマウントする (`compose.override.yaml` に `services.ministack.volumes: ["/var/run/docker.sock:/var/run/docker.sock"]` を書く)。こうするとエミュレーターがホストの Docker を操作できるようになる。また、MiniStack での `ecs:runTask.sync` は未検証なので、手元で一時的に試すときだけにし、リポジトリにはコミットしない。
+
 ### テスト
 
 | 種類           | コマンド                                | 内容                                                                                                                                                                                                                                                 |
