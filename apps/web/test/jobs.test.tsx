@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/query.ts";
 import { fakeApi, job, renderConsole, viewer } from "./support/console.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("jobs", () => {
   it("lists the jobs with links to each", async () => {
@@ -35,6 +38,27 @@ describe("jobs", () => {
     expect(screen.getByText("every-5-minutes")).toBeDefined();
     expect(await screen.findByRole("link", { name: "11111111" })).toBeDefined();
     expect(api.listExecutions).toHaveBeenCalledWith({ job: "extract", limit: 20 });
+  });
+
+  it("shows the job's config file on request, and copies it", async () => {
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("no"));
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    renderConsole("/jobs/extract");
+    const toggle = await screen.findByRole("button", { name: "Show config file" });
+    expect(screen.queryByLabelText("config/jobs/extract.yaml")).toBeNull();
+    fireEvent.click(toggle);
+    const file = screen.getByLabelText("config/jobs/extract.yaml");
+    expect(file.querySelector("pre > code")?.textContent).toContain("kind: Job\n");
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Copied.");
+    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^apiVersion: job-jockey\/v1\n/));
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Could not copy."));
+    fireEvent.click(screen.getByRole("button", { name: "Hide config file" }));
+    expect(screen.queryByLabelText("config/jobs/extract.yaml")).toBeNull();
   });
 
   it("shows jobs without retries, schedules or overrides", async () => {

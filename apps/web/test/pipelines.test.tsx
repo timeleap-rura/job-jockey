@@ -85,6 +85,14 @@ describe("pipelines", () => {
     expect(api.runPipeline).toHaveBeenCalledWith("etl", { input: { a: 1 } }, expect.any(String));
   });
 
+  it("shows the pipeline's config file on request", async () => {
+    renderConsole("/pipelines/etl");
+    fireEvent.click(await screen.findByRole("button", { name: "Show config file" }));
+    expect(screen.getByLabelText("config/pipelines/etl.yaml").textContent).toContain(
+      "kind: Pipeline\n",
+    );
+  });
+
   it("shows pipelines without overrides or description", async () => {
     const api = fakeApi(viewer);
     api.getPipeline.mockResolvedValue(

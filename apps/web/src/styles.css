@@ -210,6 +210,25 @@ th {
 .json pre {
   margin: 0;
 }
+.json pre code {
+  background: none;
+  padding: 0;
+  margin: 0;
+}
+
+.config-file {
+  margin-top: 16px;
+}
+.config-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.config-file figcaption {
+  font-size: 12px;
+  margin-bottom: 8px;
+}
 
 .status {
   display: inline-block;

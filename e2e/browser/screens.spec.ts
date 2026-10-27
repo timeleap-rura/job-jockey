@@ -75,6 +75,20 @@ test.describe("console screens", () => {
     await expect(page.getByText(/Running needs the operator role/)).toBeVisible();
   });
 
+  test("show a job's config file and copy it", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await signInAs(page, viewer);
+    await page.goto("/jobs/extract");
+    await page.getByRole("button", { name: "Show config file" }).click();
+    const file = page.getByLabel("config/jobs/extract.yaml");
+    await expect(file).toContainText("rate: 5 minutes");
+    await page.getByRole("button", { name: "Copy" }).click();
+    await expect(page.getByRole("status")).toHaveText("Copied.");
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toMatch(/^apiVersion: job-jockey\/v1\nkind: Job\n/);
+    expect(copied).toContain("destination: local-alerts");
+  });
+
   test("the audit log shows who ran what, linking to it", async ({ page }) => {
     await signInAs(page, operator);
     await page.goto("/jobs/load");

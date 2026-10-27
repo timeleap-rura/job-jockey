@@ -4,6 +4,7 @@ import { TriggerRuleSchema } from "@job-jockey/proto";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
+  ConfigFile,
   Empty,
   KeyValues,
   PipelineRunsTable,
@@ -13,6 +14,7 @@ import {
   useConsole,
 } from "../components.tsx";
 import type { RunOverride } from "../data.ts";
+import { pipelineYaml } from "../document.ts";
 import {
   describeConcurrency,
   describeNotifications,
@@ -146,6 +148,7 @@ export function PipelinePage() {
                   ["Manual overrides", overridableFields(p.manualRun).join(", ") || "none"],
                 ]}
               />
+              <ConfigFile path={`config/pipelines/${p.name}.yaml`} content={pipelineYaml(p)} />
             </Section>
             <Section title="Schedules">
               <SchedulesTable schedules={p.schedules} />

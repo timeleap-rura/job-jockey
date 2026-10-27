@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
+  ConfigFile,
   Empty,
   ExecutionsTable,
   Json,
@@ -12,6 +13,7 @@ import {
   useConsole,
 } from "../components.tsx";
 import type { RunOverride } from "../data.ts";
+import { jobYaml } from "../document.ts";
 import {
   describeConcurrency,
   describeNotifications,
@@ -123,6 +125,7 @@ export function JobPage() {
               <Json value={targetJson(j)} label="target" />
               <h3>Input</h3>
               <Json value={j.input} label="input" />
+              <ConfigFile path={`config/jobs/${j.name}.yaml`} content={jobYaml(j)} />
             </Section>
             <Section title="Schedules">
               <SchedulesTable schedules={j.schedules} />

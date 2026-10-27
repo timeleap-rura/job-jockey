@@ -2,7 +2,7 @@
 
 import { type ExecutionStatus, type NodeStatus, Trigger } from "@job-jockey/proto";
 import { Link } from "@tanstack/react-router";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 import {
   type ConsoleApi,
   canExecute,
@@ -107,6 +107,48 @@ export const Json = ({ value, label }: { value: unknown; label: string }) => (
     <pre>{formatJson(value)}</pre>
   </figure>
 );
+
+// A definition as its file under config/, hidden until asked for, with a button to copy it.
+export function ConfigFile({ path, content }: { path: string; content: string }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
+  const copy = () =>
+    navigator.clipboard.writeText(content).then(
+      () => setCopied("copied"),
+      () => setCopied("failed"),
+    );
+  return (
+    <div className="config-file">
+      <div className="config-file-actions">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Hide config file" : "Show config file"}
+        </button>
+        {open && (
+          <>
+            <button type="button" onClick={copy}>
+              Copy
+            </button>
+            {copied && (
+              <span className="muted" role="status">
+                {copied === "copied" ? "Copied." : "Could not copy."}
+              </span>
+            )}
+          </>
+        )}
+      </div>
+      {open && (
+        <figure className="json" aria-label={path}>
+          <figcaption className="muted">
+            <code>{path}</code>, as applied (variables replaced, defaults filled in)
+          </figcaption>
+          <pre>
+            <code>{content}</code>
+          </pre>
+        </figure>
+      )}
+    </div>
+  );
+}
 
 export const ErrorInfo = ({ error }: { error: { error: string; cause?: string } | undefined }) =>
   error ? (
