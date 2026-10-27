@@ -23,6 +23,7 @@ export function toScheduleSpec(schedule: ActiveSchedule, targets: SchedulerTarge
   const isJob = schedule.targetType === "job";
   return {
     name: schedule.schedulerName,
+    description: schedule.description,
     expression: schedule.expression,
     timezone: schedule.timezone,
     state: schedule.enabled ? "ENABLED" : "DISABLED",

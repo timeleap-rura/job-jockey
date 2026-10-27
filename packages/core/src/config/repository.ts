@@ -283,6 +283,7 @@ export type ActiveSchedule = {
   schedulerName: string;
   targetType: "job" | "pipeline";
   targetId: string;
+  description: string | null;
   expression: string;
   timezone: string;
   enabled: boolean;
@@ -298,6 +299,7 @@ export async function loadActiveSchedules(db: Queryable): Promise<ActiveSchedule
       schedulerName: schedules.schedulerName,
       targetType: schedules.targetType,
       targetId: schedules.targetId,
+      description: schedules.description,
       expression: schedules.expression,
       timezone: schedules.timezone,
       enabled: schedules.enabled,

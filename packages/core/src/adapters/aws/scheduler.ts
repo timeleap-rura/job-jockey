@@ -67,6 +67,7 @@ export class AwsScheduleRegistry implements ScheduleRegistry {
     return {
       GroupName: this.group,
       Name: spec.name,
+      Description: spec.description ?? undefined,
       ScheduleExpression: spec.expression,
       ScheduleExpressionTimezone: spec.timezone,
       State: spec.state,
@@ -92,6 +93,7 @@ export class AwsScheduleRegistry implements ScheduleRegistry {
 function toSpec(s: GetScheduleCommandOutput): ScheduleSpec {
   return {
     name: s.Name as string,
+    description: s.Description || null,
     expression: s.ScheduleExpression as string,
     timezone: s.ScheduleExpressionTimezone ?? "UTC",
     state: s.State === "DISABLED" ? "DISABLED" : "ENABLED",

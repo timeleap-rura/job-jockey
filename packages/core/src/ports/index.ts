@@ -6,6 +6,7 @@ export type ScheduleState = "ENABLED" | "DISABLED";
 
 export type ScheduleSpec = {
   name: string;
+  description: string | null;
   expression: string;
   timezone: string;
   state: ScheduleState;

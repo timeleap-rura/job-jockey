@@ -17,6 +17,7 @@ const active = (overrides: Partial<ActiveSchedule> = {}): ActiveSchedule => ({
   schedulerName: "job.a.hourly",
   targetType: "job",
   targetId: "job-1",
+  description: null,
   expression: "rate(1 hour)",
   timezone: "Asia/Tokyo",
   enabled: true,
@@ -29,6 +30,7 @@ describe("toScheduleSpec", () => {
   test("targets the job runner with ids only", () => {
     expect(toScheduleSpec(active(), targets)).toEqual({
       name: "job.a.hourly",
+      description: null,
       expression: "rate(1 hour)",
       timezone: "Asia/Tokyo",
       state: "ENABLED",
@@ -56,12 +58,14 @@ describe("toScheduleSpec", () => {
         targetType: "pipeline",
         targetId: "p-1",
         enabled: false,
+        description: "Nightly",
         startAt: new Date("2026-01-01T00:00:00Z"),
         endAt: new Date("2027-01-01T00:00:00Z"),
       }),
       { ...targets, deadLetterArn: null },
     );
     expect(spec).toMatchObject({
+      description: "Nightly",
       state: "DISABLED",
       startAt: "2026-01-01T00:00:00.000Z",
       endAt: "2027-01-01T00:00:00.000Z",

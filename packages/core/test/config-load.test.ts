@@ -335,6 +335,7 @@ spec:
         "must be an IANA time zone",
       ],
       ["rate: 1 hour\nstartAt: tomorrow", "spec.schedules.0.startAt", ""],
+      [`rate: 1 hour\ndescription: ${"x".repeat(513)}`, "spec.schedules.0.description", ""],
     ];
     for (const [body, path, message] of cases) {
       const errors = errorsOf({ ...baseFiles(), "jobs/a.yaml": schedule(body) });
@@ -351,6 +352,7 @@ spec:
       "rate: 15 minutes",
       "rate: 2 days",
       'cron: "0/5 * * * ? *"',
+      `rate: 1 hour\ndescription: ${"x".repeat(512)}`,
     ]) {
       expect(loadConfig({ ...baseFiles(), "jobs/a.yaml": schedule(ok) }, "dev").errors, ok).toEqual(
         [],

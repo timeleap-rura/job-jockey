@@ -54,6 +54,7 @@ const roleArn = `arn:aws:iam::${ACCOUNT_ID}:role/test`;
 describe("AwsScheduleRegistry", () => {
   const spec = (name: string, overrides: Partial<ScheduleSpec> = {}): ScheduleSpec => ({
     name,
+    description: null,
     expression: "cron(0 9 ? * MON-FRI *)",
     timezone: "Asia/Tokyo",
     state: "ENABLED",
@@ -79,6 +80,7 @@ describe("AwsScheduleRegistry", () => {
 
     const a = spec("job.a.weekday");
     const b = spec("pipeline.b.window", {
+      description: "Runs in a window",
       expression: "rate(5 minutes)",
       timezone: "UTC",
       state: "DISABLED",

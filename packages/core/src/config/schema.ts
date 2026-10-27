@@ -53,7 +53,8 @@ const isoDateTime = z.iso.datetime({ offset: true });
 export const scheduleSchema = z
   .strictObject({
     name: nameSchema,
-    description: z.string().optional(),
+    // Also the EventBridge Scheduler schedule's description, which allows up to 512 characters.
+    description: z.string().max(512).optional(),
     cron: cronSchema.optional(),
     rate: rateSchema.optional(),
     timezone: timezoneSchema.default("UTC"),
