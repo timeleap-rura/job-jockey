@@ -30,6 +30,7 @@ spec:
     max: 1
   schedules:
     - name: every-5-minutes
+      description: Keeps the extract fresh
       rate: 5 minutes
       timezone: UTC
   manualRun:
@@ -70,6 +71,7 @@ spec:
           schedules: [
             {
               name: "weekday-morning",
+              description: "Weekday mornings",
               expression: "cron(0 9 ? * MON-FRI *)",
               timezone: "Asia/Tokyo",
               enabled: false,
@@ -104,6 +106,7 @@ spec:
     maxWaitSeconds: 600
   schedules:
     - name: weekday-morning
+      description: Weekday mornings
       cron: 0 9 ? * MON-FRI *
       timezone: Asia/Tokyo
       enabled: false

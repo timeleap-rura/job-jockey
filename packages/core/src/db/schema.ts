@@ -100,6 +100,7 @@ export const schedules = pgTable(
     targetType: scheduleTargetType("target_type").notNull(),
     targetId: uuid("target_id").notNull(),
     name: text("name").notNull(),
+    description: text("description"),
     expression: text("expression").notNull(),
     timezone: text("timezone").notNull(),
     enabled: boolean("enabled").notNull().default(true),

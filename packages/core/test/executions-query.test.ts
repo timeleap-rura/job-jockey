@@ -53,6 +53,7 @@ describe("jobs and schedules", () => {
           targetType: "job",
           target: "ingest",
           name: "hourly",
+          description: null,
           expression: "rate(1 hour)",
           timezone: "UTC",
           enabled: true,

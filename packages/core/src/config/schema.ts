@@ -53,6 +53,7 @@ const isoDateTime = z.iso.datetime({ offset: true });
 export const scheduleSchema = z
   .strictObject({
     name: nameSchema,
+    description: z.string().optional(),
     cron: cronSchema.optional(),
     rate: rateSchema.optional(),
     timezone: timezoneSchema.default("UTC"),

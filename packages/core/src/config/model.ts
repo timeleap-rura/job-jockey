@@ -18,6 +18,7 @@ export type ManualRun = { overridable: ("input" | "timeoutSeconds")[] };
 
 export type DesiredSchedule = {
   name: string;
+  description: string | null;
   // EventBridge Scheduler expression, e.g. "cron(0 9 ? * MON-FRI *)" or "rate(5 minutes)".
   expression: string;
   timezone: string;

@@ -36,6 +36,7 @@ describe("jobs", () => {
     expect(screen.getByText("skip (max 1)")).toBeDefined();
     expect(screen.getByLabelText("input").textContent).toContain('"step": "extract"');
     expect(screen.getByText("every-5-minutes")).toBeDefined();
+    expect(screen.getByText("Keeps the extract fresh")).toBeDefined();
     expect(await screen.findByRole("link", { name: "11111111" })).toBeDefined();
     expect(api.listExecutions).toHaveBeenCalledWith({ job: "extract", limit: 20 });
   });

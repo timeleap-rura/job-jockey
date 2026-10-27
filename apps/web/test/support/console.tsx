@@ -96,6 +96,7 @@ export const job = (overrides: Init<typeof JobSchema> = {}): Job =>
           targetType: ScheduleTargetType.JOB,
           target: "extract",
           name: "every-5-minutes",
+          description: "Keeps the extract fresh",
           expression: "rate(5 minutes)",
           timezone: "UTC",
           enabled: true,

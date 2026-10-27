@@ -71,6 +71,7 @@ beforeEach(async () => {
     targetType: "job",
     targetId: job?.id as string,
     name: "hourly",
+    description: "Keeps ingest fresh",
     expression: "rate(1 hour)",
     timezone: "UTC",
     schedulerName: "job.ingest.hourly",
@@ -111,7 +112,9 @@ describe("jobs and schedules", () => {
       targetType: ScheduleTargetType.JOB,
       target: "ingest",
     });
-    expect(res.items.map((s) => s.name)).toEqual(["hourly"]);
+    expect(res.items.map((s) => [s.name, s.description])).toEqual([
+      ["hourly", "Keeps ingest fresh"],
+    ]);
     const invalid = await getJson("/schedules?targetType=other");
     expect(invalid.status).toBe(400);
     expect(((await invalid.json()) as { message: string }).message).toContain("ScheduleTargetType");

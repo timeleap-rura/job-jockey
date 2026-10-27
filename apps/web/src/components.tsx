@@ -168,6 +168,7 @@ export const SchedulesTable = ({ schedules }: { schedules: Schedule[] }) =>
       <thead>
         <tr>
           <th>Name</th>
+          <th>Description</th>
           <th>Expression</th>
           <th>Time zone</th>
           <th>Enabled</th>
@@ -178,6 +179,7 @@ export const SchedulesTable = ({ schedules }: { schedules: Schedule[] }) =>
         {schedules.map((s) => (
           <tr key={s.name}>
             <td>{s.name}</td>
+            <td>{s.description ?? ""}</td>
             <td>
               <code>{s.expression}</code>
             </td>

@@ -43,6 +43,7 @@ describe("loadConfig", () => {
       schedules: [
         {
           name: "hourly",
+          description: null,
           expression: "rate(1 hour)",
           timezone: "UTC",
           enabled: true,
@@ -96,6 +97,7 @@ spec:
   manualRun: { overridable: [input, timeoutSeconds] }
   schedules:
     - name: weekday
+      description: Weekday mornings
       cron: "0   9 ? * MON-FRI *"
       timezone: Asia/Tokyo
       enabled: false
@@ -128,6 +130,7 @@ spec:
       schedules: [
         {
           name: "weekday",
+          description: "Weekday mornings",
           expression: "cron(0 9 ? * MON-FRI *)",
           timezone: "Asia/Tokyo",
           enabled: false,

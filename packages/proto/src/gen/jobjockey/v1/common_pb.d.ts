@@ -152,6 +152,11 @@ export declare type Schedule = Message<"jobjockey.v1.Schedule"> & {
    * @generated from field: optional string end_at = 9;
    */
   endAt?: string | undefined;
+
+  /**
+   * @generated from field: optional string description = 10;
+   */
+  description?: string | undefined;
 };
 
 /**

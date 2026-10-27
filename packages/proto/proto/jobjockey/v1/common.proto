@@ -85,6 +85,7 @@ message Schedule {
   // RFC 3339, as written in config/.
   optional string start_at = 8;
   optional string end_at = 9;
+  optional string description = 10;
 }
 
 message ErrorInfo {

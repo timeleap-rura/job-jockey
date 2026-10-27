@@ -19,6 +19,7 @@ spec:
     overridable: [input]
   schedules:
     - name: nightly
+      description: Nightly full run
       cron: "0 2 * * ? *"
       timezone: Asia/Tokyo
   notifications:

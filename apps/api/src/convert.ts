@@ -96,6 +96,7 @@ export const scheduleOf = (s: ScheduleView): Init<typeof ScheduleSchema> => ({
   targetType: enumValue(ScheduleTargetTypeSchema, s.targetType),
   target: s.target,
   name: s.name,
+  description: opt(s.description),
   expression: s.expression,
   timezone: s.timezone,
   enabled: s.enabled,

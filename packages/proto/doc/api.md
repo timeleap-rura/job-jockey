@@ -762,6 +762,7 @@ The body of POST /pipelines/{name}/runs; `name` comes from the path. Each overri
 | `input` | object (any JSON object) |  |  |
 | `startAt` | string |  | Optional. RFC 3339, as written in config/. |
 | `endAt` | string |  | Optional. |
+| `description` | string |  | Optional. |
 
 <a id="StopExecutionRequest"></a>
 ### StopExecutionRequest

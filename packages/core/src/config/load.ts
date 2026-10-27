@@ -402,6 +402,7 @@ export function findCycle(nodes: { id: string; dependsOn: string[] }[]): string[
 
 const toDesiredSchedule = (s: ScheduleConfig): DesiredSchedule => ({
   name: s.name,
+  description: s.description ?? null,
   expression:
     s.cron !== undefined ? `cron(${s.cron.trim().split(/\s+/).join(" ")})` : `rate(${s.rate})`,
   timezone: s.timezone,

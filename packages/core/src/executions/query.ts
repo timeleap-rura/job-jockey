@@ -9,6 +9,7 @@ export type ScheduleView = {
   targetType: "job" | "pipeline";
   target: string;
   name: string;
+  description: string | null;
   expression: string;
   timezone: string;
   enabled: boolean;
@@ -64,6 +65,7 @@ export const scheduleView = (s: ScheduleRow, target: string): ScheduleView => ({
   targetType: s.targetType,
   target,
   name: s.name,
+  description: s.description,
   expression: s.expression,
   timezone: s.timezone,
   enabled: s.enabled,

@@ -41,6 +41,7 @@ const schedule = (s: Schedule) => {
   const [, kind, body] = EXPRESSION.exec(s.expression) ?? [];
   return {
     name: s.name,
+    description: s.description,
     ...(kind ? { [kind]: body } : { expression: s.expression }),
     timezone: s.timezone,
     enabled: s.enabled ? undefined : false,

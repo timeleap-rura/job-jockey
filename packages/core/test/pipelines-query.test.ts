@@ -66,6 +66,7 @@ describe("pipelines", () => {
           targetType: "pipeline",
           target: "etl",
           name: "nightly",
+          description: null,
           expression: "cron(0 2 * * ? *)",
           timezone: "Asia/Tokyo",
           enabled: true,

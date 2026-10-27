@@ -57,6 +57,13 @@
       "when": 1793020136815,
       "tag": "0007_uuid_v7",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1793088089854,
+      "tag": "0008_schedule_description",
+      "breakpoints": true
     }
   ]
 }

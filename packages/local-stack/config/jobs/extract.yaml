@@ -15,6 +15,7 @@ spec:
     overridable: [input]
   schedules:
     - name: every-5-minutes
+      description: Extract every 5 minutes
       rate: 5 minutes
   notifications:
     - on: [failure]

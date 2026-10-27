@@ -81,7 +81,7 @@ spec:
     assignPublicIp: false # 既定
 ```
 
-スケジュールには `input`、`startAt`、`endAt` (ISO 8601) も書ける。
+スケジュールには `description`、`input`、`startAt`、`endAt` (ISO 8601) も書ける。
 
 ### ジョブの実行
 

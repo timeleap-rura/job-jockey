@@ -37,6 +37,7 @@ export async function loadCurrentState(db: Queryable): Promise<CurrentState> {
         id: s.id,
         schedulerName: s.schedulerName,
         name: s.name,
+        description: s.description,
         expression: s.expression,
         timezone: s.timezone,
         enabled: s.enabled,
@@ -268,6 +269,7 @@ async function writeTargets(
 }
 
 const scheduleValues = (s: DesiredSchedule) => ({
+  description: s.description,
   expression: s.expression,
   timezone: s.timezone,
   enabled: s.enabled,
