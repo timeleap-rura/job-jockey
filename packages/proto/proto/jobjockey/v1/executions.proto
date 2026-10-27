@@ -102,6 +102,10 @@ message GetExecutionLogsRequest {
   optional string next_token = 2;
   // Only events at or after this time.
   google.protobuf.Timestamp since = 3;
+  // The last events (up to 50) instead of the first ones. Read older ones with older_token.
+  bool tail = 4;
+  // Read the events before the ones that returned it. Not combined with the other options.
+  optional string older_token = 5;
 }
 
 message GetExecutionLogsResponse {
@@ -110,6 +114,9 @@ message GetExecutionLogsResponse {
   optional string next_token = 2;
   // While true, poll again with `since` to follow the logs.
   bool running = 3;
+  // Pass back as older_token to read the events before these (tail and older_token reads). Unset
+  // when there are none.
+  optional string older_token = 4;
 
   message LogEvent {
     google.protobuf.Timestamp timestamp = 1;

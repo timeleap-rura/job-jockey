@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db } from "../src/db/client.ts";
 import { ExecutionServiceError } from "../src/executions/errors.ts";
 import { getExecutionLogs } from "../src/executions/logs.ts";
@@ -96,6 +96,7 @@ describe("Lambda jobs", () => {
       ],
       nextToken: null,
       running: false,
+      olderToken: null,
     });
     expect(logs.queries[0]).toEqual({
       logGroup: "/aws/lambda/ingest",
@@ -139,6 +140,7 @@ describe("Lambda jobs", () => {
       events: [{ timestamp: T0 + 1000, message: "line 500" }],
       nextToken: null,
       running: false,
+      olderToken: null,
     });
     expect(logs.queries[1]).toMatchObject({
       nextToken: "500",
@@ -184,6 +186,119 @@ describe("Lambda jobs", () => {
       pattern: '"x"',
       streams: ["s"],
     });
+  });
+});
+
+describe("reading backwards", () => {
+  const lines = (from: number, to: number, seconds = (i: number) => i) =>
+    Array.from({ length: to - from }, (_, k) => event(seconds(from + k), `line ${from + k}`));
+  const messages = (page: { events: { message: string }[] }) => page.events.map((e) => e.message);
+  const older = (id: string, olderToken: string | null) =>
+    getExecutionLogs(deps(), id, { olderToken: olderToken as string });
+
+  test("read the tail, then older pages up to the start", async () => {
+    // One line a second (the window is T0 - 5s to T0 + 40s), so the tail needs a wider range.
+    logs.add("/aws/lambda/ingest", ...lines(0, 40, (i) => i - 4));
+    const execution = await lambdaExecution();
+    const tail = await getExecutionLogs(deps(), execution.id, { tail: true });
+    expect(messages(tail)).toEqual(lines(0, 40).map((e) => e.message));
+    expect(tail).toMatchObject({ nextToken: null, olderToken: null, running: false });
+    // The last minute reaches the start of the window at once.
+    expect(logs.queries).toEqual([
+      { logGroup: "/aws/lambda/ingest", startTime: T0 - 5000, endTime: T0 + 40_000, limit: 500 },
+    ]);
+  });
+
+  test("page backwards through events that share milliseconds", async () => {
+    // 260 events, two per second, spread over the window.
+    const many = Array.from({ length: 260 }, (_, i) => ({
+      ...event(0, `line ${i}`),
+      timestamp: T0 - 5000 + Math.floor((i + 1) / 2) * 170,
+    }));
+    logs.add("/aws/lambda/ingest", ...many);
+    const execution = await lambdaExecution({ finishedAt: at(60) });
+    const tail = await getExecutionLogs(deps(), execution.id, { tail: true });
+    expect(messages(tail)).toEqual(many.slice(-50).map((e) => e.message));
+    // The oldest event of the tail shares its millisecond with an older one.
+    expect(many[209]?.timestamp).toBe(many[210]?.timestamp);
+    const second = await older(execution.id, tail.olderToken);
+    expect(messages(second)).toEqual(many.slice(10, 210).map((e) => e.message));
+    const last = await older(execution.id, second.olderToken);
+    expect(messages(last)).toEqual(many.slice(0, 10).map((e) => e.message));
+    expect(last.olderToken).toBeNull();
+  });
+
+  test("widen the range while it holds too few events, and narrow it while too many", async () => {
+    const execution = await lambdaExecution({ finishedAt: at(3600) });
+    // A busy last second, and quiet before it.
+    logs.add(
+      "/aws/lambda/ingest",
+      event(5, "early"),
+      ...Array.from({ length: 1200 }, (_, i) => event(3620, `busy ${i}`)),
+      event(3621, "end"),
+    );
+    const busy = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, i) => `busy ${from + i}`);
+    const tail = await getExecutionLogs(deps(), execution.id, { tail: true });
+    expect(messages(tail)).toEqual([...busy(1151, 1200), "end"]);
+    // Within the busy second, which is read whole.
+    const second = await older(execution.id, tail.olderToken);
+    expect(messages(second)).toEqual(busy(951, 1151));
+    expect(second.olderToken).toEqual(expect.any(String));
+    // Too busy to read at all.
+    logs.add("/aws/lambda/ingest", ...Array.from({ length: 10_000 }, () => event(3620, "more")));
+    expect(await errorOf(older(execution.id, tail.olderToken))).toMatch(
+      /^too many log events just before .* to read backwards$/,
+    );
+
+    logs.groups.clear();
+    logs.add("/aws/lambda/ingest", event(5, "early"), event(3000, "late"));
+    logs.queries.length = 0;
+    const sparse = await getExecutionLogs(deps(), execution.id, { tail: true });
+    expect(messages(sparse)).toEqual(["early", "late"]);
+    // 1, 4 and 16 minutes, then 64 reaches the start.
+    expect(logs.queries.map((q) => q.startTime)).toEqual([
+      T0 + 3_570_000,
+      T0 + 3_390_000,
+      T0 + 2_670_000,
+      T0 - 5000,
+    ]);
+  });
+
+  test("continue before a range with no events when it runs out of rounds", async () => {
+    // 20 days: more than a request widens the range to.
+    const execution = await lambdaExecution({ finishedAt: at(20 * 24 * 3600) });
+    logs.add("/aws/lambda/ingest", event(1, "long ago"));
+    const tail = await getExecutionLogs(deps(), execution.id, { tail: true });
+    expect(tail.events).toEqual([]);
+    expect(tail.olderToken).toEqual(expect.any(String));
+    expect(messages(await older(execution.id, tail.olderToken))).toEqual(["long ago"]);
+  });
+
+  test("follow a running execution from now, and reject invalid reads", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: T0 + 20_000 });
+    try {
+      logs.add("/aws/lambda/ingest", event(1, "a"));
+      const running = await lambdaExecution({ status: "RUNNING", finishedAt: null });
+      const tail = await getExecutionLogs(deps(), running.id, { tail: true });
+      expect(tail).toMatchObject({ running: true, olderToken: null, events: [{ message: "a" }] });
+      expect(logs.queries[0]).toMatchObject({ endTime: T0 + 20_000 });
+
+      const invalid = "tail and olderToken read backwards, without nextToken or since";
+      expect(await errorOf(getExecutionLogs(deps(), running.id, { tail: true, since: 1 }))).toBe(
+        invalid,
+      );
+      expect(await errorOf(older(running.id, "!!"))).toBe("invalid olderToken");
+      // A cursor past the end of the window reads up to the end.
+      const finished = await lambdaExecution();
+      const late = Buffer.from(JSON.stringify({ end: T0 + 999_999, skip: 0 })).toString(
+        "base64url",
+      );
+      expect(messages(await older(finished.id, late))).toEqual(["a"]);
+      expect(logs.queries.at(-1)?.endTime).toBe(T0 + 40_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -283,6 +398,7 @@ describe("ECS jobs", () => {
       events: [],
       nextToken: null,
       running: false,
+      olderToken: null,
     });
     expect(logs.queries).toEqual([]);
   });
@@ -295,6 +411,7 @@ test("executions that have not run have no logs; unknown ones are not found", as
     events: [],
     nextToken: null,
     running: true,
+    olderToken: null,
   });
   const id = crypto.randomUUID();
   expect(await errorOf(getExecutionLogs(deps(), id))).toBe(`execution ${id} does not exist`);

@@ -99,6 +99,15 @@ describe("createConsoleApi", () => {
       events: [],
       running: false,
     });
+    const tail = setup(() => Response.json({ olderToken: "o" }));
+    expect(await tail.api.getLogs("e1", { tail: true })).toEqual({
+      events: [],
+      running: false,
+      olderToken: "o",
+    });
+    expect(tail.last().path).toBe("/api/v1/executions/e1/logs?tail=true");
+    await tail.api.getLogs("e1", { olderToken: "o" });
+    expect(tail.last().path).toBe("/api/v1/executions/e1/logs?olderToken=o");
   });
 
   it("starts and stops runs, sending the Idempotency-Key and the overrides", async () => {

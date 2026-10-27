@@ -174,7 +174,9 @@ spec:
 
 - Lambda: 関数のロググループ (定義で上書き可、デフォルト `/aws/lambda/<name>`) を `FilterLogEvents` で読む。全試行の RequestId が分かっていれば (AWS で成功した試行) RequestId で絞り込み、そうでなければ (失敗した試行、実行中、MiniStack) 実行の開始〜終了の時間帯で絞り込む。後者では、同じ関数の別の呼び出しのログも混ざりうる。JSON ログ形式を推奨する。
 - ECS: Task Definition の `logConfiguration` (awslogs) から、ロググループと stream (`<prefix>/<container>/<taskId>`) を確定させる。タスクは試行の記録 (終了後) と、`ListTasks(startedBy = execution id)` (実行中) から求める。
-- API: `GET /api/v1/executions/{id}/logs?nextToken=&since=` でページング。`nextToken` は最初のページの条件を持ち、その execution のロググループ・stream・時間帯の内側に限って受け付ける (クライアントが細工して他のログを読めないように)。コンソールでは実行中だけ `since` でポーリングして追従表示する。
+- API: `GET /api/v1/executions/{id}/logs?nextToken=&since=` で先頭から前向きにページング。`nextToken` は最初のページの条件を持ち、その execution のロググループ・stream・時間帯の内側に限って受け付ける (クライアントが細工して他のログを読めないように)。
+- `?tail=true` で末尾の 50 件、続けて `?olderToken=` でそれより前の 200 件ずつを後ろ向きに読む。CloudWatch Logs は前向きにしか読めないので、カーソルの直前で数ページに収まり十分な件数がある時間帯を探す (直前 1 分から始め、少なければ広げ、多すぎれば狭める)。見つからないほど密な区間は、ページを読み進めつつ末尾の件数だけを残す。`olderToken` は時刻 (と同じミリ秒で読み済みの件数) だけを持ち、時間帯はサーバ側で求め直すので、execution の外は読めない。
+- コンソールは末尾を表示し、古い方は「Load older」で読む。実行中は `since` でポーリングして追従表示する。保持するのは新しい方から 5,000 件までで、超えた分は古い方から捨てる (長時間動くジョブでもブラウザのメモリが増え続けないように)。
 
 ### 2.7 通知
 
@@ -463,7 +465,7 @@ POST   /api/v1/pipelines/{name}/runs         (手動実行。override 付き。I
 GET    /api/v1/executions?job=&status=&from=&to=&cursor=
 GET    /api/v1/executions/{id}
 POST   /api/v1/executions/{id}/stop
-GET    /api/v1/executions/{id}/logs?nextToken=
+GET    /api/v1/executions/{id}/logs?nextToken=&since=&tail=&olderToken=
 GET    /api/v1/pipeline-runs?pipeline=&status=&cursor=
 GET    /api/v1/pipeline-runs/{id}            (ノードごとの状態を含む)
 POST   /api/v1/pipeline-runs/{id}/stop

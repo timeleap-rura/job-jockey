@@ -375,6 +375,20 @@ export declare type GetExecutionLogsRequest = Message<"jobjockey.v1.GetExecution
    * @generated from field: google.protobuf.Timestamp since = 3;
    */
   since?: Timestamp | undefined;
+
+  /**
+   * The last events (up to 50) instead of the first ones. Read older ones with older_token.
+   *
+   * @generated from field: bool tail = 4;
+   */
+  tail: boolean;
+
+  /**
+   * Read the events before the ones that returned it. Not combined with the other options.
+   *
+   * @generated from field: optional string older_token = 5;
+   */
+  olderToken?: string | undefined;
 };
 
 /**
@@ -405,6 +419,14 @@ export declare type GetExecutionLogsResponse = Message<"jobjockey.v1.GetExecutio
    * @generated from field: bool running = 3;
    */
   running: boolean;
+
+  /**
+   * Pass back as older_token to read the events before these (tail and older_token reads). Unset
+   * when there are none.
+   *
+   * @generated from field: optional string older_token = 4;
+   */
+  olderToken?: string | undefined;
 };
 
 /**

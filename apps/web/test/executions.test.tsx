@@ -1,7 +1,8 @@
 import { ExecutionStatus, Trigger } from "@job-jockey/proto";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FOLLOW_INTERVAL_MS } from "../src/LogViewer.tsx";
+import { formatLogTime } from "../src/format.ts";
+import { FOLLOW_INTERVAL_MS, MAX_EVENTS } from "../src/LogViewer.tsx";
 import { ApiError } from "../src/query.ts";
 import {
   execution,
@@ -189,18 +190,42 @@ describe("an execution", () => {
 describe("logs", () => {
   const event = (timestamp: number, message: string) => ({ timestamp, message });
 
-  it("shows the first page and loads older pages on demand", async () => {
+  it("shows the tail and loads older pages on demand", async () => {
     const api = fakeApi();
     api.getLogs
-      .mockResolvedValueOnce({ events: [event(1, "first")], nextToken: "t1", running: false })
-      .mockResolvedValueOnce({ events: [event(2, "second")], running: false });
+      .mockResolvedValueOnce({ events: [event(2, "last")], olderToken: "o1", running: false })
+      .mockResolvedValueOnce({ events: [event(1, "older")], running: false });
     renderConsole(`/executions/${ID}`, api);
     const lines = await screen.findByRole("list", { name: "log events" });
-    expect(lines.textContent).toContain("first");
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await waitFor(() => expect(lines.textContent).toContain("second"));
-    expect(api.getLogs).toHaveBeenLastCalledWith(ID, { nextToken: "t1" });
-    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(api.getLogs).toHaveBeenCalledWith(ID, { tail: true });
+    expect(lines.textContent).toBe(`${formatLogTime(2)}last`);
+    fireEvent.click(screen.getByRole("button", { name: "Load older" }));
+    await waitFor(() => expect(lines.textContent).toContain("older"));
+    expect(api.getLogs).toHaveBeenLastCalledWith(ID, { olderToken: "o1" });
+    expect(lines.firstElementChild?.textContent).toContain("older");
+    expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+  });
+
+  it("keeps the latest events only, up to a limit", { timeout: 30_000 }, async () => {
+    const api = fakeApi();
+    const many = (from: number, count: number) =>
+      Array.from({ length: count }, (_, i) => event(from + i, `line ${from + i}`));
+    api.getLogs
+      .mockResolvedValueOnce({ events: many(4000, 1000), olderToken: "o1", running: false })
+      .mockResolvedValueOnce({ events: many(0, 4000), olderToken: "o2", running: false })
+      .mockResolvedValueOnce({ events: many(-200, 200), olderToken: "o3", running: false });
+    renderConsole(`/executions/${ID}`, api);
+    const lines = await screen.findByRole("list", { name: "log events" });
+    fireEvent.click(screen.getByRole("button", { name: "Load older" }));
+    // Rendering thousands of lines takes a while.
+    const slow = { timeout: 10_000 };
+    await waitFor(() => expect(lines.children).toHaveLength(MAX_EVENTS), slow);
+    expect(screen.getByRole("button", { name: "Load older" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Load older" }));
+    expect(await screen.findByText("Showing the latest 5,000 events.", {}, slow)).toBeDefined();
+    expect(lines.children).toHaveLength(MAX_EVENTS);
+    expect(lines.firstElementChild?.textContent).toContain("line 0");
+    expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
   });
 
   it("says when there are no events, and shows errors", async () => {
@@ -238,7 +263,8 @@ describe("logs", () => {
     expect(screen.getByText("Following new events…")).toBeDefined();
 
     await act(() => vi.advanceTimersByTimeAsync(FOLLOW_INTERVAL_MS));
-    expect(api.getLogs).toHaveBeenNthCalledWith(2, ID, {});
+    expect(api.getLogs).toHaveBeenNthCalledWith(1, ID, { tail: true });
+    expect(api.getLogs).toHaveBeenNthCalledWith(2, ID, { tail: true });
     const lines = await screen.findByRole("list", { name: "log events" });
     expect(lines.textContent).toContain("started");
 
@@ -255,14 +281,20 @@ describe("logs", () => {
     expect(api.getLogs.mock.calls.length).toBeLessThanOrEqual(calls + 1);
   });
 
-  it("reads older pages before following", async () => {
+  it("catches up with a burst of new events, a few pages at a time", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = fakeApi();
     api.getExecution.mockResolvedValue(execution({ status: ExecutionStatus.RUNNING }));
-    api.getLogs.mockResolvedValue({ events: [event(1, "a")], nextToken: "more", running: true });
+    let n = 0;
+    api.getLogs.mockImplementation(async () => {
+      n++;
+      return { events: [event(n, `e${n}`)], nextToken: `t${n}`, running: true };
+    });
     renderConsole(`/executions/${ID}`, api);
-    await screen.findByRole("list", { name: "log events" });
-    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_INTERVAL_MS * 2));
-    expect(api.getLogs).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(api.getLogs).toHaveBeenCalledTimes(20));
+    expect(api.getLogs).toHaveBeenNthCalledWith(2, ID, { nextToken: "t1" });
+    // The rest on the next follow.
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_INTERVAL_MS));
+    expect(api.getLogs).toHaveBeenNthCalledWith(21, ID, { nextToken: "t20" });
   });
 });

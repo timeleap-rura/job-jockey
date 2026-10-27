@@ -141,10 +141,12 @@ export function createServices(deps: () => ExecutionServiceDeps) {
       linkActiveSpan(executionSpanContext(execution));
       return { execution: executionOf(execution) };
     },
-    getExecutionLogs: async ({ id, nextToken, since }) => {
+    getExecutionLogs: async ({ id, nextToken, since, tail, olderToken }) => {
       const page = await getExecutionLogs(deps(), id, {
         nextToken,
         since: since && Number(timestampMs(since)),
+        tail,
+        olderToken,
       });
       return {
         events: page.events.map((e) => ({
@@ -153,6 +155,7 @@ export function createServices(deps: () => ExecutionServiceDeps) {
         })),
         nextToken: page.nextToken ?? undefined,
         running: page.running,
+        olderToken: page.olderToken ?? undefined,
       };
     },
   };

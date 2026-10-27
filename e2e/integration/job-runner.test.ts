@@ -166,6 +166,9 @@ describe("manual runs", () => {
       (l) => l.events.some((e) => e.message.includes("sample job ran")),
     );
     const line = logs.events.find((e) => e.message.includes("sample job ran"))?.message ?? "";
+    // Read backwards too: the job's line is within the tail.
+    const tail = await api.executions.getExecutionLogs({ id: started.id, tail: true });
+    expect(tail.events.map((e) => e.message)).toContain(line);
     // The job got the input merged over the job's, and the execution context.
     expect(JSON.parse(line).event).toEqual({
       input: { job: "quick", hello: "world" },

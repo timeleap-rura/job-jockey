@@ -424,13 +424,19 @@ textarea {
   color: #8b93a3;
   flex: none;
 }
+.logs-header,
 .logs-footer {
   display: flex;
   gap: 12px;
   align-items: center;
+}
+.logs-header {
+  margin-bottom: 8px;
+}
+.logs-footer {
   margin-top: 8px;
 }
-.logs-footer button {
+.logs-header button {
   background: transparent;
   color: var(--log-text);
 }

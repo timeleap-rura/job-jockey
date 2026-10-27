@@ -337,6 +337,8 @@ The body of every non-2xx response.
 | `id` | string | uuid |  |
 | `nextToken` | string |  | Optional. |
 | `since` | Timestamp (RFC 3339 string in JSON) |  | Only events at or after this time. |
+| `tail` | bool |  | The last events (up to 50) instead of the first ones. Read older ones with older_token. |
+| `olderToken` | string |  | Optional. Read the events before the ones that returned it. Not combined with the other options. |
 
 <a id="GetExecutionLogsResponse"></a>
 ### GetExecutionLogsResponse
@@ -346,6 +348,7 @@ The body of every non-2xx response.
 | `events` | [GetExecutionLogsResponse.LogEvent](#GetExecutionLogsResponse.LogEvent)[] |  |  |
 | `nextToken` | string |  | Optional. Pass back to read more. Unset when caught up. |
 | `running` | bool |  | While true, poll again with `since` to follow the logs. |
+| `olderToken` | string |  | Optional. Pass back as older_token to read the events before these (tail and older_token reads). Unset when there are none. |
 
 <a id="GetExecutionLogsResponse.LogEvent"></a>
 ### GetExecutionLogsResponse.LogEvent

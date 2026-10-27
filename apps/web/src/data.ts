@@ -42,7 +42,15 @@ export type {
 
 export type Page<T> = { items: T[]; nextCursor?: string };
 export type LogEvent = { timestamp: number; message: string };
-export type LogPage = { events: LogEvent[]; nextToken?: string; running: boolean };
+export type LogPage = {
+  events: LogEvent[];
+  nextToken?: string;
+  running: boolean;
+  olderToken?: string;
+};
+// Forwards (from the start, after nextToken, or since a time) or backwards (the tail, or before
+// olderToken).
+export type LogQuery = { nextToken?: string; since?: number; tail?: boolean; olderToken?: string };
 
 export type RunOverride = { input?: JsonObject; timeoutSeconds?: number };
 // Statuses by their label ("FAILED"), as the addresses of the history pages carry them.
@@ -67,7 +75,7 @@ export interface ConsoleApi {
   getPipeline(name: string): Promise<Pipeline>;
   listExecutions(filter: ExecutionFilter): Promise<Page<Execution>>;
   getExecution(id: string): Promise<Execution>;
-  getLogs(id: string, query: { nextToken?: string; since?: number }): Promise<LogPage>;
+  getLogs(id: string, query: LogQuery): Promise<LogPage>;
   listPipelineRuns(filter: PipelineRunFilter): Promise<Page<PipelineRun>>;
   getPipelineRun(id: string): Promise<PipelineRun>;
   runJob(name: string, override: RunOverride, idempotencyKey: string): Promise<Execution>;
@@ -180,11 +188,13 @@ export const createConsoleApi = (transport: TransportOptions): ConsoleApi => {
         (r) => r.execution,
       );
     },
-    getLogs: (id, { nextToken, since }) =>
+    getLogs: (id, { nextToken, since, tail, olderToken }) =>
       call(`GET /executions/${id}/logs`, async () => {
         const res = await executions.getExecutionLogs({
           id,
           nextToken,
+          olderToken,
+          ...(tail ? { tail } : {}),
           ...(since !== undefined ? { since: timestampFromMs(since) } : {}),
         });
         return {
@@ -194,6 +204,7 @@ export const createConsoleApi = (transport: TransportOptions): ConsoleApi => {
           })),
           ...(res.nextToken ? { nextToken: res.nextToken } : {}),
           running: res.running,
+          ...(res.olderToken ? { olderToken: res.olderToken } : {}),
         };
       }),
     listPipelineRuns: (filter) =>
