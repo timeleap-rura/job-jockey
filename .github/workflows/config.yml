@@ -14,66 +14,68 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  pull-requests: write
 
 jobs:
-  diff:
+  envs:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - id: matrix
+        env:
+          DEV: ${{ vars.AWS_CONFIG_PLAN_ROLE_ARN_DEV }}
+          STG: ${{ vars.AWS_CONFIG_PLAN_ROLE_ARN_STG }}
+          PRD: ${{ vars.AWS_CONFIG_PLAN_ROLE_ARN_PRD }}
+        run: |
+          matrix='[]'
+          for env in dev stg prd; do
+            var="${env^^}"
+            role="${!var}"
+            if [ -z "$role" ]; then
+              echo "::notice::AWS_CONFIG_PLAN_ROLE_ARN_$var is not set; skipping $env"
+              continue
+            fi
+            matrix="$(jq -c --arg env "$env" --arg role "$role" '. + [{env: $env, role: $role}]' <<< "$matrix")"
+          done
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  diff:
+    needs: envs
+    if: needs.envs.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - env: dev
-            role: AWS_CONFIG_PLAN_ROLE_ARN_DEV
-          - env: stg
-            role: AWS_CONFIG_PLAN_ROLE_ARN_STG
-          - env: prd
-            role: AWS_CONFIG_PLAN_ROLE_ARN_PRD
+        include: ${{ fromJSON(needs.envs.outputs.matrix) }}
     env:
       ENV: ${{ matrix.env }}
-      ROLE_ARN: ${{ vars[matrix.role] }}
     steps:
-      - if: env.ROLE_ARN == ''
-        run: echo "::notice::${{ matrix.role }} is not set; skipping $ENV"
-
-      - if: env.ROLE_ARN != ''
-        uses: actions/checkout@v5
-      - if: env.ROLE_ARN != ''
-        uses: jdx/mise-action@v3
-      - if: env.ROLE_ARN != ''
-        run: pnpm install --frozen-lockfile
-      - if: env.ROLE_ARN != ''
-        uses: aws-actions/configure-aws-credentials@v5
+      - uses: actions/checkout@v5
+      - uses: jdx/mise-action@v3
+      - run: pnpm install --frozen-lockfile
+      - uses: aws-actions/configure-aws-credentials@v5
         with:
-          role-to-assume: ${{ env.ROLE_ARN }}
+          role-to-assume: ${{ matrix.role }}
           aws-region: ap-northeast-1
 
-      - if: env.ROLE_ARN != ''
-        id: diff
+      - id: diff
         run: |
           set +e
-          pnpm --silent jobctl diff --env "$ENV" --format markdown > diff.md
+          { printf '### %s\n\n' "\`jobctl diff --env $ENV\`"; pnpm --silent jobctl diff --env "$ENV" --format markdown; } > diff.md
           echo "code=$?" >> "$GITHUB_OUTPUT"
           cat diff.md
 
-      - if: env.ROLE_ARN != ''
-        name: comment on the pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          marker="<!-- jobctl-diff:$ENV -->"
-          body="$(printf '%s\n### `jobctl diff --env %s`\n\n%s\n' "$marker" "$ENV" "$(cat diff.md)")"
-          id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)"
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
-          else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
-          fi
+      # One comment per environment, updated in place on later pushes.
+      - uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: jobctl-diff-${{ matrix.env }}
+          path: diff.md
 
-      - if: env.ROLE_ARN != '' && steps.diff.outputs.code != '0'
+      - if: steps.diff.outputs.code != '0'
         run: |
           echo "::error::jobctl diff failed for $ENV (see the comment on the pull request)"
           exit 1
