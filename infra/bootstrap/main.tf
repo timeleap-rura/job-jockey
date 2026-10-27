@@ -100,7 +100,7 @@ resource "aws_iam_role_policy_attachment" "deploy" {
 
 # Pull request workflows preview config changes with `jobctl diff`. Any pull request in the
 # repository can assume this role, so it may only invoke config-plan, which refuses to apply and
-# cannot write schedules (infra/modules/scheduling).
+# cannot write schedules (infra/modules/scheduler).
 data "aws_iam_policy_document" "config_plan_assume" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
