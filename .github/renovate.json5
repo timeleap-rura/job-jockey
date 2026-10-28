@@ -1,0 +1,60 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    // Workflows pin actions by commit SHA with a version comment; keep doing that.
+    "helpers:pinGitHubActionDigests",
+    ":timezone(Asia/Tokyo)",
+  ],
+  schedule: ["before 9am on monday"],
+  // Give the registry time to pull a compromised or broken release before we take it.
+  minimumReleaseAge: "3 days",
+  internalChecksFilter: "strict",
+  prConcurrentLimit: 10,
+  lockFileMaintenance: {
+    enabled: true,
+    schedule: ["before 9am on monday"],
+  },
+  packageRules: [
+    {
+      groupName: "AWS SDK",
+      matchPackageNames: ["@aws-sdk/**"],
+    },
+    {
+      groupName: "OpenTelemetry",
+      matchPackageNames: ["@opentelemetry/**"],
+    },
+    {
+      groupName: "Buf / protobuf-es",
+      matchPackageNames: ["@bufbuild/**"],
+    },
+    {
+      groupName: "Terraform providers",
+      matchManagers: ["terraform"],
+      matchDepTypes: ["provider", "required_provider"],
+    },
+    {
+      groupName: "non-major dev dependencies",
+      matchDepTypes: ["devDependencies"],
+      matchUpdateTypes: ["minor", "patch"],
+    },
+    {
+      groupName: "GitHub Actions",
+      matchManagers: ["github-actions"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+    },
+    {
+      // Node must match the Lambda runtime (nodejs24.x in infra/modules/lambda_function).
+      matchPackageNames: ["node", "@types/node"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+    {
+      // Same major version as the Aurora cluster (infra/modules/database).
+      matchDatasources: ["docker"],
+      matchPackageNames: ["postgres"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+  ],
+}
