@@ -7,7 +7,7 @@
 | 項目                        | 決定                                                                                                                                |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | リージョン                  | ap-northeast-1                                                                                                                      |
-| ネットワーク                | CloudFront (WAF で社内 IP / VPN egress IP に制限) → `/*` は S3、`/api/*` は VPC Origin 経由で Internal ALB → API Lambda             |
+| ネットワーク                | CloudFront (WAF で社内 IP / VPN egress IP に制限) → `/*` は S3、`/api/*` は OAC 付き Lambda Function URL → API Lambda               |
 | IdP                         | Google Workspace を Cognito User Pool に SAML フェデレーション                                                                      |
 | API のプログラム利用        | あり。Cognito の client credentials (M2M)                                                                                           |
 | CI                          | GitHub Actions。API を叩くジョブは WireGuard で社内 VPN に参加し、VPN の egress IP から CloudFront にアクセスする                   |
@@ -28,7 +28,7 @@
 
 ```
 [Browser / GitHub Actions(WireGuard)] ─▶ CloudFront + WAF(IP制限) ─┬─ /*     ─▶ S3 (React SPA, OAC)
-                                                                   └─ /api/* ─▶ VPC Origin ─▶ Internal ALB ─▶ API Lambda (Hono)
+                                                                   └─ /api/* ─▶ Function URL (OAC) ───────────▶ API Lambda (Hono)
                                                                                                                 │
  Cognito User Pool ◀─ SAML ─ Google Workspace                         JWT 検証 (aws-jwt-verify) ◀───────────────┤
    ├ App client (SPA, PKCE)                                                                                     ├─▶ Aurora DSQL (node-postgres + IAM 認証)
@@ -54,10 +54,10 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 
 ### 2.1 ネットワーク / 認証
 
-- CloudFront VPC Origin で Internal ALB に接続する。ALB はインターネットに出ない。SPA と API が同一オリジンになるので CORS は不要。
-- CloudFront から ALB へは HTTP で接続する。通信は VPC Origin 経由で AWS 内に閉じている。
-- VPC にはプライベートサブネットだけを置き、Internal ALB を配置する。CloudFront VPC Origin の要件で Internet Gateway は attach するが、ルートは持たせない。
-- Lambda は VPC にアタッチしない。外部からの入口は Internal ALB だけなので、アクセス経路は閉じたままになる。AWS API (Step Functions、Logs など) と Aurora DSQL のエンドポイントへも直接出られるので、NAT Gateway や VPC Endpoint が不要になる。
+- CloudFront は `/api/*` を API Lambda の Function URL (`AuthType=AWS_IAM`) に HTTPS で送る。Origin Access Control (OAC) がリクエストに SigV4 で署名し、Lambda の resource policy はこのディストリビューションからの呼び出し (`lambda:InvokeFunctionUrl`、Function URL 経由の `lambda:InvokeFunction`) だけを許可する。そのため Function URL を直接呼んでも 403 になり、入口は CloudFront (と WAF) だけになる。SPA と API が同一オリジンになるので CORS は不要。
+- OAC は署名を `Authorization` ヘッダに入れ、呼び出し元の Bearer トークンを上書きする。そこで `/api/*` の viewer request の CloudFront Function (`infra/modules/frontend/api-request.js`) がトークンを `X-Forwarded-Authorization` に移し、API はそちらを読む。このヘッダを付けられるのはこの関数だけで、`Authorization` がないリクエストの `X-Forwarded-Authorization` は消す (トークンは API で検証するので、偽装されても権限は増えない)。
+- CloudFront はボディのハッシュを計算できないので、`POST` のクライアントがボディの SHA-256 (hex) を `x-amz-content-sha256` で送る。ないか一致しなければ Function URL が 403 を返す。生成したクライアント (`packages/proto` の `createClient`) は自動で付ける。
+- VPC は持たない。Lambda は VPC 外で動き、AWS API (Step Functions、Logs など) と Aurora DSQL の公開エンドポイントに直接出るので、NAT Gateway や VPC Endpoint も不要。以前は CloudFront VPC Origin → Internal ALB → Lambda だったが、ALB の固定費と VPC / Internet Gateway をなくすために Function URL + OAC にした。
 - WAF: 社内 egress IP と VPN egress IP の IP set で allow し、それ以外は block。マネージドルール (Common / KnownBadInputs) も付ける。
 - 人の認証: Cognito Managed Login → Google Workspace SAML。SAML の group membership 属性を Pre Token Generation トリガーで `roles` claim に変換する。
   - ロール: `operator` (手動実行・停止) / `viewer`。定義の変更は PR で行うので admin ロールは不要。
@@ -233,7 +233,7 @@ AWS アカウントなしで開発できることを必須とする。`pnpm dev`
 | 役割       | ローカル                                                                                           | AWS                               |
 | ---------- | -------------------------------------------------------------------------------------------------- | --------------------------------- |
 | コンソール | Vite (HMR)                                                                                         | S3 + CloudFront                   |
-| API        | `packages/local-stack` (Node.js、`--watch` で自動再起動)                                           | Internal ALB → Lambda             |
+| API        | `packages/local-stack` (Node.js、`--watch` で自動再起動)                                           | Function URL → Lambda             |
 | 認証       | モック OIDC。Cognito のアクセストークンと同じ形の claim を発行し、ユーザーとロールを切り替えられる | Cognito + Google SAML             |
 | DB         | Docker Compose の PostgreSQL 16 (node-postgres)                                                    | Aurora DSQL (node-postgres + IAM) |
 | AWS        | Docker Compose の MiniStack。`infra/envs/local` を Terraform で apply する (下記)                  | 各サービス                        |
@@ -310,7 +310,7 @@ MiniStack 上の Lambda (`runner-steps`、`orchestrator`、`pipeline-starter`) �
 | `<role>-errors`          | システムの Lambda (API、config-apply、reconciler、runner-steps、orchestrator、pipeline-starter、notifier、retention) のエラーが 5 分で 1 件以上 |
 | `reconciler-not-running` | reconciler が 3 周期 (30 分) 呼ばれていない (データがないことも異常とみなす)                                                                    |
 | `<role>-dead-letters`    | 通知・Scheduler の DLQ にメッセージがある                                                                                                       |
-| `api-5xx`                | ALB のターゲットの 5xx が 5 分で 5 件以上 (API は想定外のエラーを 500 で返すので Lambda のエラーにならない)                                     |
+| `api-5xx`                | Function URL の 5xx (`Url5xxCount`) が 5 分で 5 件以上 (API は想定外のエラーを 500 で返すので Lambda のエラーにならない)                        |
 
 ダッシュボード (環境名と同じ名前) には、ジョブの実行数 (job-runner の Started / Succeeded / Failed / TimedOut / Aborted)、Lambda のエラーと p95 時間、API のリクエスト・5xx・p95 応答時間、DLQ、DSQL の DPU・トランザクション数・OCC の競合数を並べる。DSQL には容量の上限がないので、容量のアラームは置かない。競合はやり直しで吸収され、やり直しきれなかったときだけ Lambda のエラーとしてアラームになる。
 
@@ -489,7 +489,7 @@ GET    /api/v1/audit-logs?action=&actor=&resourceId=&cursor=
 GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 ```
 
-- 定義は `packages/proto/proto/jobjockey/v1/*.proto` (protobuf, buf で lint / 互換性チェック / コード生成)。gRPC は使わず、各 RPC に付けたオプション `(http)` (メソッドとパス) と `(permission)` から、ルート・認可・クライアントを導く。`/health` (ALB のヘルスチェック) だけは proto の外の JSON。
+- 定義は `packages/proto/proto/jobjockey/v1/*.proto` (protobuf, buf で lint / 互換性チェック / コード生成)。gRPC は使わず、各 RPC に付けたオプション `(http)` (メソッドとパス) と `(permission)` から、ルート・認可・クライアントを導く。`/health` (死活確認) だけは proto の外の JSON。
 - ボディは `application/x-protobuf` か、protobuf の JSON 形式の `application/json`。応答は `Accept` に protobuf があればバイナリ、なければ JSON (curl 向け)。GET は path と query (キーは JSON のフィールド名) から、POST はボディからリクエストを組み立てる (path の値がボディより優先)。知らない query パラメータは 400。
 - 入力の形 (UUID、名前、範囲、enum) は protovalidate で検証する。DB や状態に依存する規則 (overridable、存在、409) は core のサービスで見る。`config/` の YAML の検証は API とは別で、zod のまま。
 - SPA と e2e は `@job-jockey/proto` の `createClient` で型安全に呼ぶ (バイナリ)。
@@ -497,14 +497,14 @@ GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 - エラーは `jobjockey.v1.Error { message }` で返す (入力の検証エラーも同じ形)。手動実行の `override` が `manualRun.overridable` にない項目を含むときは 400。
 - パイプラインの手動実行は、run を記録したあとノードの起動に失敗しても 202 を返す (起動できなかったノードは reconciler が起動する)。同時実行ポリシーで飛ばされたときも 202 で、run は `SKIPPED`。
 - `Idempotency-Key` は呼び出し元 (ユーザー / M2M クライアント) ごと。同じキーで同じリクエストなら最初の execution を返し、違うリクエストなら 400、最初のリクエストが処理中なら 409。起動に失敗したときはキーを解放する。
-- Hono の `hono/aws-lambda` アダプタで ALB イベントを処理する。
+- Hono の `hono/aws-lambda` アダプタで Function URL のイベント (payload format 2.0) を処理する。
 
 ## 6. リポジトリ構成
 
 ```
 apps/
   web/              React + Vite + TanStack Query/Router
-  api/              Hono (ALB → Lambda)。packages/proto の RPC を HTTP で提供
+  api/              Hono (Function URL → Lambda)。packages/proto の RPC を HTTP で提供
   workers/          config-apply, migrate, reconciler, runner-steps (job-runner の Prepare / FinishAttempt), orchestrator, pipeline-starter, notifier, retention
   jojo/             設定ファイルの validate / diff / apply CLI
 packages/
@@ -512,7 +512,7 @@ packages/
   core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), 通知, 監査ログ, 保持期間 (古い実行のアーカイブ), ポートと AWS アダプター
   local-stack/      ローカル開発: モック IdP, API サーバー, サンプル設定
 infra/
-  modules/          network, auth, database, api, frontend, scheduler, config_sync, runner, notifications, retention, observability
+  modules/          auth, database, api, frontend, scheduler, config_sync, runner, notifications, retention, observability
   envs/example/     デプロイ環境の root module の雛形 (S3 backend + use_lockfile)。運用リポジトリの infra/envs/<env> にコピーする
   envs/local/       MiniStack 用の root module (ローカル開発、e2e)
   bootstrap/        tfstate バケット, GitHub Actions 用 OIDC ロール (deploy 用と config-plan 用)
@@ -531,7 +531,7 @@ docs/
 
 ## 8. マイルストーン
 
-1. **基盤**: bootstrap, network, DB, Cognito (SAML + M2M), API の骨組み (Hono + JWT 認証), フロントエンド配信 (S3 + CloudFront + WAF + VPC Origin), CI, マイグレーション
+1. **基盤**: bootstrap, DB, Cognito (SAML + M2M), API の骨組み (Hono + JWT 認証), フロントエンド配信 (S3 + CloudFront + WAF + Function URL), CI, マイグレーション
 2. **設定と同期**: 設定スキーマ、`jojo` (validate / diff)、`config-apply`、Scheduler との同期、reconciler
 3. **ジョブの実行**: job-runner ステートマシン、手動実行 (override) と停止、実行の記録、同時実行制御 (allow / skip)、ログ取得
 4. **パイプライン**: DAG の検証、orchestrator、fan-out / fan-in、`triggerRule`

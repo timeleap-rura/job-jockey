@@ -23,6 +23,17 @@ export class ApiError extends Error {
 
 type Headers = Record<string, string>;
 
+// The hex SHA-256 of a request body. CloudFront signs requests to the API's function URL (its
+// origin access control) but cannot hash their bodies, so callers send it in this header; the
+// function URL rejects bodies without it or that do not match.
+export const CONTENT_SHA256 = "x-amz-content-sha256";
+
+export const sha256Hex = async (body: Uint8Array<ArrayBuffer> | string): Promise<string> => {
+  const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+};
+
 export interface TransportOptions {
   // e.g. "https://jobs.example.com/api/v1".
   baseUrl: string;
@@ -62,7 +73,9 @@ export function createClient<S extends GenServiceMethods>(
         method: route.method,
         headers: {
           accept: PROTOBUF,
-          ...(body ? { "content-type": body.contentType } : {}),
+          ...(body
+            ? { "content-type": body.contentType, [CONTENT_SHA256]: await sha256Hex(body.body) }
+            : {}),
           ...(await transport.headers?.()),
           ...options.headers,
         },

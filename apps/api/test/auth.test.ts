@@ -1,7 +1,13 @@
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import { type AuthEnv, authenticate, principalFromClaims, requirePermission } from "../src/auth.ts";
+import {
+  type AuthEnv,
+  authenticate,
+  FORWARDED_AUTHORIZATION,
+  principalFromClaims,
+  requirePermission,
+} from "../src/auth.ts";
 
 const claims = (extra: Record<string, unknown>) =>
   ({ sub: "sub-1", client_id: "client-1", ...extra }) as unknown as CognitoAccessTokenPayload;
@@ -74,5 +80,20 @@ describe("authenticate", () => {
 
   it("enforces each route's permission", async () => {
     expect((await call("/execute", "Bearer good")).status).toBe(200);
+  });
+
+  it("reads the token CloudFront forwards, not the origin access control's signature", async () => {
+    const res = await app.request("/read", {
+      headers: {
+        authorization: "AWS4-HMAC-SHA256 Credential=AKIA/cloudfront, Signature=abc",
+        [FORWARDED_AUTHORIZATION]: "Bearer good",
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(verify).toHaveBeenLastCalledWith("good");
+    const forged = await app.request("/read", {
+      headers: { authorization: "Bearer good", [FORWARDED_AUTHORIZATION]: "Bearer forged" },
+    });
+    expect(forged.status).toBe(401);
   });
 });

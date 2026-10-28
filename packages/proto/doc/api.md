@@ -5,10 +5,13 @@
 ## Conventions
 
 - Every path below is under `/api/v1`. `GET /api/v1/health` (no authentication, JSON
-  `{"status":"ok"}`) is the load balancer's health check and is not part of this reference.
+  `{"status":"ok"}`) is a liveness check and is not part of this reference.
 - Authenticate with `Authorization: Bearer <access token>` (Cognito). Users get permissions from
   their roles (`viewer`: read; `operator`: read, execute), M2M clients from their scopes
   (`job-jockey/read`, `job-jockey/execute`).
+- `POST` requests send the hex SHA-256 of their body in `x-amz-content-sha256` (CloudFront signs
+  them to the API but cannot hash bodies); without it, or when it does not match, they are a 403.
+  The generated clients send it.
 - Bodies are binary protobuf (`application/x-protobuf`) or the protobuf JSON form
   (`application/json`). Responses are binary when `Accept` lists `application/x-protobuf`, and
   JSON otherwise.

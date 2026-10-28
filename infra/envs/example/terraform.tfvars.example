@@ -1,6 +1,5 @@
 env            = "dev"
 aws_account_id = "000000000000" # TODO: the AWS account ID of the environment
-vpc_cidr_block = "10.40.0.0/16"
 
 # TODO: egress IPs allowed to reach the console and the API
 allowed_cidrs = ["192.0.2.0/32"]

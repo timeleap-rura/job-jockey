@@ -12,11 +12,11 @@ variable "name" {
   type = string
 }
 
-variable "api_alb_arn" {
+variable "api_function_name" {
   type = string
 }
 
-variable "api_alb_dns_name" {
+variable "api_function_url_domain" {
   type = string
 }
 
@@ -110,7 +110,8 @@ data "aws_cloudfront_cache_policy" "caching_disabled" {
   name = "Managed-CachingDisabled"
 }
 
-# Forwards every viewer header, including Authorization, to the API.
+# Forwards every viewer header (X-Forwarded-Authorization, x-amz-content-sha256) to the API, but
+# not Host: the function URL only answers its own domain.
 data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
   name = "Managed-AllViewerExceptHostHeader"
 }
@@ -164,18 +165,41 @@ resource "aws_s3_bucket_policy" "site" {
   depends_on = [aws_s3_bucket_public_access_block.site]
 }
 
-resource "aws_cloudfront_vpc_origin" "api" {
-  vpc_origin_endpoint_config {
-    name                   = "${var.name}-api"
-    arn                    = var.api_alb_arn
-    http_port              = 80
-    https_port             = 443
-    origin_protocol_policy = "http-only"
-    origin_ssl_protocols {
-      items    = ["TLSv1.2"]
-      quantity = 1
-    }
-  }
+# Signs every request to the API's function URL (AWS_IAM) in the Authorization header, with the
+# payload hash callers send in x-amz-content-sha256 (CloudFront cannot hash bodies itself).
+resource "aws_cloudfront_origin_access_control" "api" {
+  name                              = "${var.name}-api"
+  origin_access_control_origin_type = "lambda"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
+}
+
+# Only this distribution may call the function URL, and only through it.
+resource "aws_lambda_permission" "api_url" {
+  statement_id           = "AllowCloudFrontInvokeFunctionUrl"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = var.api_function_name
+  principal              = "cloudfront.amazonaws.com"
+  source_arn             = aws_cloudfront_distribution.this.arn
+  function_url_auth_type = "AWS_IAM"
+}
+
+resource "aws_lambda_permission" "api_invoke" {
+  statement_id             = "AllowCloudFrontInvokeFunction"
+  action                   = "lambda:InvokeFunction"
+  function_name            = var.api_function_name
+  principal                = "cloudfront.amazonaws.com"
+  source_arn               = aws_cloudfront_distribution.this.arn
+  invoked_via_function_url = true
+}
+
+# The origin access control overwrites the Authorization header, so the caller's bearer token is
+# moved to X-Forwarded-Authorization first (the local stack runs the same file).
+resource "aws_cloudfront_function" "api_request" {
+  name    = "${var.name}-api-request"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = file("${path.module}/api-request.js")
 }
 
 # SPA routing: serve index.html for paths that are not files.
@@ -297,10 +321,14 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   origin {
-    origin_id   = "api"
-    domain_name = var.api_alb_dns_name
-    vpc_origin_config {
-      vpc_origin_id = aws_cloudfront_vpc_origin.api.id
+    origin_id                = "api"
+    domain_name              = var.api_function_url_domain
+    origin_access_control_id = aws_cloudfront_origin_access_control.api.id
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
     }
   }
 
@@ -327,6 +355,11 @@ resource "aws_cloudfront_distribution" "this" {
     compress                 = true
     cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled.id
     origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.api_request.arn
+    }
   }
 
   restrictions {

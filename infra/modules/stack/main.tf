@@ -12,10 +12,6 @@ variable "env" {
   type = string
 }
 
-variable "vpc_cidr_block" {
-  type = string
-}
-
 variable "allowed_cidrs" {
   description = "Office and VPN egress CIDRs allowed to reach the console and API."
   type        = list(string)
@@ -102,12 +98,6 @@ locals {
   repo_root = "${path.module}/../../.."
 }
 
-module "network" {
-  source     = "../network"
-  name       = local.name
-  cidr_block = var.vpc_cidr_block
-}
-
 module "database" {
   source              = "../database"
   name                = local.name
@@ -121,12 +111,9 @@ locals {
 }
 
 module "api" {
-  source         = "../api"
-  name           = local.name
-  vpc_id         = module.network.vpc_id
-  vpc_cidr_block = module.network.vpc_cidr_block
-  subnet_ids     = module.network.private_subnet_ids
-  source_dir     = "${local.repo_root}/apps/api/dist/api"
+  source     = "../api"
+  name       = local.name
+  source_dir = "${local.repo_root}/apps/api/dist/api"
   policy_jsons = [
     module.database.connect_policy_json,
     module.runner.execute_policy_json,
@@ -145,13 +132,13 @@ module "frontend" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
-  name                = local.name
-  api_alb_arn         = module.api.alb_arn
-  api_alb_dns_name    = module.api.alb_dns_name
-  allowed_cidrs       = var.allowed_cidrs
-  domain_name         = var.domain_name
-  acm_certificate_arn = var.acm_certificate_arn
-  route53_zone_id     = var.route53_zone_id
+  name                    = local.name
+  api_function_name       = module.api.function_name
+  api_function_url_domain = module.api.function_url_domain
+  allowed_cidrs           = var.allowed_cidrs
+  domain_name             = var.domain_name
+  acm_certificate_arn     = var.acm_certificate_arn
+  route53_zone_id         = var.route53_zone_id
 }
 
 module "auth" {
@@ -243,8 +230,7 @@ module "observability" {
     scheduler     = module.scheduler.dead_letter_queue_name
   }
   job_runner_arn          = module.runner.job_runner_arn
-  alb_arn_suffix          = module.api.alb_arn_suffix
-  target_group_arn_suffix = module.api.target_group_arn_suffix
+  api_function_name       = module.api.function_name
   dsql_cluster_identifier = module.database.cluster_identifier
   alarm_emails            = var.alarm_emails
   alarm_slack_channels    = var.alarm_slack_channels

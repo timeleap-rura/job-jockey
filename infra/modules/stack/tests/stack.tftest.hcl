@@ -9,15 +9,6 @@ mock_provider "aws" {
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:ap-northeast-1:000000000000:function:mock" }
   }
-  mock_resource "aws_lb" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:loadbalancer/app/mock/0" }
-  }
-  mock_resource "aws_lb_target_group" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:targetgroup/mock/0" }
-  }
-  mock_resource "aws_lb_listener" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:listener/app/mock/0/0" }
-  }
   mock_resource "aws_cloudfront_function" {
     defaults = { arn = "arn:aws:cloudfront::000000000000:function/mock" }
   }
@@ -27,8 +18,8 @@ mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{}" }
   }
-  mock_data "aws_availability_zones" {
-    defaults = { names = ["ap-northeast-1a", "ap-northeast-1c", "ap-northeast-1d"] }
+  mock_resource "aws_lambda_function_url" {
+    defaults = { function_url = "https://mock.lambda-url.ap-northeast-1.on.aws/" }
   }
   mock_data "aws_region" {
     defaults = { region = "ap-northeast-1" }
@@ -148,7 +139,6 @@ override_data {
 
 variables {
   env                   = "test"
-  vpc_cidr_block        = "10.40.0.0/16"
   allowed_cidrs         = ["192.0.2.10/32"]
   cognito_domain_prefix = "job-jockey-test"
   role_group_mapping    = { operator = ["job-operators"] }

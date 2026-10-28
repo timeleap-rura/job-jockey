@@ -26,10 +26,6 @@ variable "aws_account_id" {
   type = string
 }
 
-variable "vpc_cidr_block" {
-  type = string
-}
-
 variable "allowed_cidrs" {
   type = list(string)
 }
@@ -120,7 +116,6 @@ module "stack" {
   }
 
   env                   = var.env
-  vpc_cidr_block        = var.vpc_cidr_block
   allowed_cidrs         = var.allowed_cidrs
   domain_name           = var.domain_name
   acm_certificate_arn   = var.acm_certificate_arn

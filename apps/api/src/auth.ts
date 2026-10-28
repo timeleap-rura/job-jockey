@@ -55,9 +55,15 @@ export const principalFromClaims = (claims: CognitoAccessTokenPayload): Principa
   };
 };
 
+// Behind CloudFront, the origin access control signs the request to the function URL in
+// Authorization, so the caller's bearer token arrives in this header instead (moved there by the
+// viewer request function, infra/modules/frontend/api-request.js, which also drops a header of
+// this name sent without Authorization).
+export const FORWARDED_AUTHORIZATION = "x-forwarded-authorization";
+
 export const authenticate = (verifier: AccessTokenVerifier) =>
   createMiddleware<AuthEnv>(async (c, next) => {
-    const header = c.req.header("authorization");
+    const header = c.req.header(FORWARDED_AUTHORIZATION) ?? c.req.header("authorization");
     const token = header?.match(/^Bearer\s+(.+)$/i)?.[1];
     if (!token) throw new HTTPException(401, { message: "missing bearer token" });
     let claims: CognitoAccessTokenPayload;

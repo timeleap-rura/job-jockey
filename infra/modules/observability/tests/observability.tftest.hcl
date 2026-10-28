@@ -22,8 +22,7 @@ variables {
   reconciler_function_name = "fn-reconciler"
   dead_letter_queues       = { notifications = "q-notifications-dlq", scheduler = "q-scheduler-dlq" }
   job_runner_arn           = "arn:aws:states:ap-northeast-1:123456789012:stateMachine:job-runner"
-  alb_arn_suffix           = "app/api/123"
-  target_group_arn_suffix  = "targetgroup/api/456"
+  api_function_name        = "fn-api"
   dsql_cluster_identifier  = "db"
   alarm_emails             = ["oncall@example.com"]
   alarm_slack_channels     = { ops = { team_id = "T0123456789", channel_id = "C0123456789" } }

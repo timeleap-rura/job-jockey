@@ -26,44 +26,58 @@ beforeAll(() => {
   process.env.DSQL_ENDPOINT = "abcdefghijklmnopqrstuvwxyz.dsql.ap-northeast-1.on.aws";
 });
 
-const albEvent = (path: string, headers: Record<string, string> = {}) => ({
-  requestContext: {
-    elb: {
-      targetGroupArn:
-        "arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:targetgroup/api/0123456789abcdef",
-    },
+// As CloudFront hands requests to the function URL: signed in Authorization by the origin access
+// control, the caller's token moved to X-Forwarded-Authorization (infra/modules/frontend).
+const functionUrlEvent = (path: string, headers: Record<string, string> = {}) => ({
+  version: "2.0",
+  routeKey: "$default",
+  rawPath: path,
+  rawQueryString: "",
+  headers: {
+    host: "abcdefg.lambda-url.ap-northeast-1.on.aws",
+    authorization: "AWS4-HMAC-SHA256 Credential=ASIA/cloudfront, Signature=0",
+    ...headers,
   },
-  httpMethod: "GET",
-  path,
-  queryStringParameters: {},
-  headers: { host: "internal-api.local", ...headers },
-  body: "",
+  requestContext: {
+    accountId: "anonymous",
+    apiId: "abcdefg",
+    domainName: "abcdefg.lambda-url.ap-northeast-1.on.aws",
+    domainPrefix: "abcdefg",
+    http: { method: "GET", path, protocol: "HTTP/1.1", sourceIp: "203.0.113.1", userAgent: "e2e" },
+    requestId: "r1",
+    routeKey: "$default",
+    stage: "$default",
+    time: "28/Oct/2026:00:00:00 +0000",
+    timeEpoch: 1793145600000,
+  },
   isBase64Encoded: false,
 });
 
 describe("api bundle", () => {
-  it("answers ALB health checks", async () => {
+  it("answers health checks", async () => {
     const handler = await load(bundles.api);
-    const res = await handler(albEvent("/api/v1/health"));
+    const res = await handler(functionUrlEvent("/api/v1/health"));
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(String(res.body))).toEqual({ status: "ok" });
   });
 
-  it("rejects unauthenticated requests without calling Cognito", async () => {
+  it("rejects requests that carry only CloudFront's signature", async () => {
     const handler = await load(bundles.api);
-    const res = await handler(albEvent("/api/v1/me"));
+    const res = await handler(functionUrlEvent("/api/v1/me"));
     expect(res.statusCode).toBe(401);
   });
 
-  it("rejects malformed tokens", async () => {
+  it("rejects malformed forwarded tokens without calling Cognito", async () => {
     const handler = await load(bundles.api);
-    const res = await handler(albEvent("/api/v1/me", { authorization: "Bearer not-a-jwt" }));
+    const res = await handler(
+      functionUrlEvent("/api/v1/me", { "x-forwarded-authorization": "Bearer not-a-jwt" }),
+    );
     expect(res.statusCode).toBe(401);
   });
 
-  it("answers protobuf through the ALB as base64", async () => {
+  it("answers protobuf through the function URL as base64", async () => {
     const handler = await load(bundles.api);
-    const res = await handler(albEvent("/api/v1/me", { accept: PROTOBUF }));
+    const res = await handler(functionUrlEvent("/api/v1/me", { accept: PROTOBUF }));
     expect(res).toMatchObject({ statusCode: 401, isBase64Encoded: true });
     const error = fromBinary(ErrorSchema, Buffer.from(String(res.body), "base64"));
     expect(error.message).toBe("missing bearer token");

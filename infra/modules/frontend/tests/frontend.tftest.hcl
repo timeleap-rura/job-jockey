@@ -6,8 +6,8 @@ mock_provider "aws" {
   mock_resource "aws_cloudfront_function" {
     defaults = { arn = "arn:aws:cloudfront::000000000000:function/mock" }
   }
-  mock_resource "aws_cloudfront_vpc_origin" {
-    defaults = { arn = "arn:aws:cloudfront::000000000000:vpcorigin/mock" }
+  mock_resource "aws_cloudfront_distribution" {
+    defaults = { arn = "arn:aws:cloudfront::000000000000:distribution/MOCK" }
   }
 }
 
@@ -33,10 +33,10 @@ mock_provider "aws" {
 }
 
 variables {
-  name             = "job-jockey-test"
-  api_alb_arn      = "arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:loadbalancer/app/api/0123"
-  api_alb_dns_name = "internal-api.ap-northeast-1.elb.amazonaws.com"
-  allowed_cidrs    = ["192.0.2.10/32", "198.51.100.0/24"]
+  name                    = "job-jockey-test"
+  api_function_name       = "job-jockey-test-api"
+  api_function_url_domain = "abcdefg.lambda-url.ap-northeast-1.on.aws"
+  allowed_cidrs           = ["192.0.2.10/32", "198.51.100.0/24"]
 }
 
 run "waf_blocks_everything_but_allowed_ips" {
@@ -94,7 +94,7 @@ run "api_is_routed_privately_and_never_cached" {
 
   assert {
     condition     = one(aws_cloudfront_distribution.this.ordered_cache_behavior).target_origin_id == "api"
-    error_message = "/api/* must go to the VPC origin."
+    error_message = "/api/* must go to the API origin."
   }
 
   assert {
@@ -108,8 +108,53 @@ run "api_is_routed_privately_and_never_cached" {
   }
 
   assert {
-    condition     = one([for o in aws_cloudfront_distribution.this.origin : length(o.vpc_origin_config) if o.origin_id == "api"]) == 1
-    error_message = "The API origin must be a VPC origin."
+    condition = one([
+      for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"
+      ]).domain_name == "abcdefg.lambda-url.ap-northeast-1.on.aws" && one([
+      for o in aws_cloudfront_distribution.this.origin : one(o.custom_origin_config).origin_protocol_policy if o.origin_id == "api"
+    ]) == "https-only"
+    error_message = "The API origin must be the function URL, over HTTPS."
+  }
+}
+
+run "only_the_distribution_signs_api_requests" {
+  command = apply
+
+  assert {
+    condition = (
+      aws_cloudfront_origin_access_control.api.origin_access_control_origin_type == "lambda" &&
+      aws_cloudfront_origin_access_control.api.signing_behavior == "always" &&
+      one([for o in aws_cloudfront_distribution.this.origin : o.origin_access_control_id if o.origin_id == "api"]) == aws_cloudfront_origin_access_control.api.id
+    )
+    error_message = "CloudFront must sign every request to the function URL."
+  }
+
+  assert {
+    condition = alltrue([
+      for p in [aws_lambda_permission.api_url, aws_lambda_permission.api_invoke] :
+      p.principal == "cloudfront.amazonaws.com" && p.source_arn == aws_cloudfront_distribution.this.arn && p.function_name == "job-jockey-test-api"
+    ])
+    error_message = "Only this distribution may invoke the API."
+  }
+
+  assert {
+    condition     = aws_lambda_permission.api_url.action == "lambda:InvokeFunctionUrl" && aws_lambda_permission.api_url.function_url_auth_type == "AWS_IAM"
+    error_message = "The distribution must be allowed to call the IAM-authenticated function URL."
+  }
+
+  assert {
+    condition     = aws_lambda_permission.api_invoke.action == "lambda:InvokeFunction" && aws_lambda_permission.api_invoke.invoked_via_function_url
+    error_message = "The distribution may invoke the function only through its URL."
+  }
+
+  assert {
+    condition     = aws_cloudfront_function.api_request.code == file("api-request.js")
+    error_message = "The viewer request function must be the file the local stack runs."
+  }
+
+  assert {
+    condition     = one(one(aws_cloudfront_distribution.this.ordered_cache_behavior).function_association).function_arn == aws_cloudfront_function.api_request.arn
+    error_message = "/api/* must move the bearer token out of the way of the origin access control."
   }
 }
 

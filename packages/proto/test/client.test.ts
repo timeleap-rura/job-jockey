@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  CONTENT_SHA256,
   createClient,
   ErrorSchema,
   ExecutionService,
@@ -11,6 +13,7 @@ import {
   PROTOBUF,
   RunJobRequestSchema,
   RunJobResponseSchema,
+  sha256Hex,
 } from "../src/index.ts";
 
 const BASE = "https://jobs.example.com/api/v1";
@@ -58,6 +61,10 @@ describe("createClient", () => {
         "idempotency-key": "k1",
       },
     });
+    const body = init?.body as Uint8Array<ArrayBuffer>;
+    expect((init?.headers as Record<string, string> | undefined)?.[CONTENT_SHA256]).toBe(
+      createHash("sha256").update(body).digest("hex"),
+    );
     expect(fromBinary(RunJobRequestSchema, init?.body as Uint8Array).input).toEqual({
       date: "2026-10-01",
     });
@@ -75,6 +82,7 @@ describe("createClient", () => {
     expect(fetch.mock.calls[0]?.[0]).toBe(`${BASE}/schedules?target=nightly`);
     expect(fetch.mock.calls[0]?.[1]).toMatchObject({ method: "GET", signal });
     expect(fetch.mock.calls[0]?.[1]).not.toHaveProperty("body");
+    expect(fetch.mock.calls[0]?.[1]?.headers).not.toHaveProperty(CONTENT_SHA256);
     expect(res.items.map((s) => s.name)).toEqual(["nightly"]);
   });
 
@@ -133,5 +141,14 @@ describe("createClient", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("hashes JSON bodies as their UTF-8 bytes", async () => {
+    expect(await sha256Hex('{"name":"夜間"}')).toBe(
+      createHash("sha256").update('{"name":"夜間"}', "utf8").digest("hex"),
+    );
+    expect(await sha256Hex("")).toBe(
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
   });
 });

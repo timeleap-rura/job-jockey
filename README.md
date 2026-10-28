@@ -5,7 +5,7 @@
 ## 構成
 
 ```
-apps/api        Hono API (Internal ALB → Lambda)
+apps/api        Hono API (CloudFront → Function URL → Lambda)
 apps/web        React コンソール (S3 + CloudFront)
 apps/workers    Cognito トリガー、DB マイグレーション、config-apply、reconciler、job-runner のステップ、orchestrator、pipeline-starter、retention などの Lambda
 apps/jojo       設定ファイルの validate / diff / apply CLI
@@ -39,7 +39,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 | 役割       | ローカル                                                                                                                   | AWS での実体                    |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
 | コンソール | Vite (`:5173`、HMR)                                                                                                        | S3 + CloudFront                 |
-| API        | `packages/local-stack` (`:8787`)。`apps/api` の変更で自動再起動する                                                        | Internal ALB → Lambda           |
+| API        | `packages/local-stack` (`:8787`)。`apps/api` の変更で自動再起動する                                                        | Function URL → Lambda           |
 | 認証       | モック OIDC プロバイダー (`:4174`)。誰でも即ログインできる                                                                 | Cognito + Google Workspace SAML |
 | DB         | Docker の PostgreSQL 16 (`:54329`)。起動時にマイグレーションを当てる                                                       | Aurora DSQL                     |
 | AWS        | Docker の [MiniStack](https://github.com/ministackorg/ministack) (`:45660`)。`infra/envs/local` を Terraform で apply する | EventBridge Scheduler など      |
@@ -191,7 +191,7 @@ e2e の内訳:
   - CloudFront の代わりのサーバー (`/api/*` を Hono アプリに、それ以外をビルド済みのコンソールに振り分ける)
   - `pnpm dev` と同じ PostgreSQL と MiniStack (`infra/envs/local` とサンプル設定を反映したもの) を、Docker のコンテナで新しく立てる
 - **integration / migrations**: Lambda に同梱されるマイグレーションを、Docker の PostgreSQL 16 (Aurora DSQL の互換バージョン) に適用し、制約と、競合したトランザクションのやり直しを確認する。
-- **integration / bundles**: Terraform が zip するビルド済み Lambda バンドルを読み込み、ALB / Cognito 形式のイベントで呼び出す。
+- **integration / bundles**: Terraform が zip するビルド済み Lambda バンドルを読み込み、Function URL / Cognito 形式のイベントで呼び出す。
 - **integration / aws-adapters**: AWS アダプター (ポートの AWS 実装) を MiniStack に対して動かす。ユニットテストではインメモリ実装に置き換えている部分。
 - **integration / config-sync**: PostgreSQL と、`infra/envs/local` を apply した MiniStack に対して、config-apply / config-plan / reconciler のバンドルと `jojo` CLI を動かす。
 - **integration / job-runner**: 同じ環境で、API から手動実行したジョブが job-runner (MiniStack の中の `runner-steps` バンドル) で動き、結果・リトライ・停止・同時実行の skip・ログが記録されること、スケジュールからの起動、ステータス変更イベント経由の orchestrator、reconciler による補正を確認する。
@@ -205,7 +205,7 @@ e2e の内訳:
 - ECS のジョブの実行 (MiniStack に Docker ソケットを渡さないため。ユニットテストでカバーする)
 - MiniStack と AWS の差 (docs/design.md §2.9 の表)
 - 実際の Cognito / Google SAML
-- CloudFront / WAF / VPC Origin の挙動
+- CloudFront / WAF / OAC の実際の署名検証 (local-stack は viewer request 関数と `x-amz-content-sha256` の検査を再現する)
 - 実際の Slack への投稿 (local-stack の受け口までは確認する)
 - CloudWatch のアラームとダッシュボード (Terraform のテストで設定だけ確認する)
 

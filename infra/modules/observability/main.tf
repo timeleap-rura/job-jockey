@@ -36,11 +36,7 @@ variable "job_runner_arn" {
   type = string
 }
 
-variable "alb_arn_suffix" {
-  type = string
-}
-
-variable "target_group_arn_suffix" {
+variable "api_function_name" {
   type = string
 }
 
@@ -196,9 +192,9 @@ resource "aws_cloudwatch_metric_alarm" "dead_letters" {
 resource "aws_cloudwatch_metric_alarm" "api_5xx" {
   alarm_name          = "${var.name}-api-5xx"
   alarm_description   = "The API answered with server errors (unexpected errors are logged by the API Lambda)."
-  namespace           = "AWS/ApplicationELB"
-  metric_name         = "HTTPCode_Target_5XX_Count"
-  dimensions          = { LoadBalancer = var.alb_arn_suffix, TargetGroup = var.target_group_arn_suffix }
+  namespace           = "AWS/Lambda"
+  metric_name         = "Url5xxCount"
+  dimensions          = { FunctionName = var.api_function_name }
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1
@@ -239,13 +235,13 @@ resource "aws_cloudwatch_dashboard" "this" {
       {
         type = "metric", x = 0, y = 6, width = 12, height = 6
         properties = {
-          title  = "API (ALB)"
+          title  = "API (function URL)"
           region = local.region
           period = 300
           metrics = [
-            ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", var.alb_arn_suffix, "TargetGroup", var.target_group_arn_suffix, { stat = "Sum" }],
-            ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", var.alb_arn_suffix, "TargetGroup", var.target_group_arn_suffix, { stat = "Sum" }],
-            ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", var.alb_arn_suffix, "TargetGroup", var.target_group_arn_suffix, { stat = "p95", yAxis = "right" }],
+            ["AWS/Lambda", "UrlRequestCount", "FunctionName", var.api_function_name, { stat = "Sum" }],
+            ["AWS/Lambda", "Url5xxCount", "FunctionName", var.api_function_name, { stat = "Sum" }],
+            ["AWS/Lambda", "UrlRequestLatency", "FunctionName", var.api_function_name, { stat = "p95", yAxis = "right" }],
           ]
         }
       },
