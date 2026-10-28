@@ -81,6 +81,11 @@ variable "alarm_emails" {
   default = []
 }
 
+variable "alarm_slack_channels" {
+  type    = map(object({ team_id = string, channel_id = string }))
+  default = {}
+}
+
 locals {
   default_tags = { Project = "job-jockey", Env = var.env, ManagedBy = "terraform" }
 }
@@ -123,6 +128,7 @@ module "stack" {
   m2m_clients           = var.m2m_clients
   database              = var.database
   alarm_emails          = var.alarm_emails
+  alarm_slack_channels  = var.alarm_slack_channels
 }
 
 output "console_url" {

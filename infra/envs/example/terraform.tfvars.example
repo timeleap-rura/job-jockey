@@ -33,3 +33,9 @@ database = {
 
 # CloudWatch alarms of the system (infra/modules/observability). TODO: the operators.
 alarm_emails = []
+
+# Slack channels for the alarms, through Amazon Q Developer in chat applications. Authorize the
+# Slack workspace once in its console (that gives team_id) and invite @Amazon Q to the channel.
+# alarm_slack_channels = {
+#   ops = { team_id = "T0123456789", channel_id = "C0123456789" }
+# }

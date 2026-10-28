@@ -54,16 +54,86 @@ variable "alarm_emails" {
   default     = []
 }
 
+variable "alarm_slack_channels" {
+  description = <<-EOT
+    Slack channels the alarms are posted to through Amazon Q Developer in chat applications, by a
+    short name. team_id is the workspace authorized in its console (once per account), channel_id
+    the channel's ID (in Slack: channel details, at the bottom). Invite @Amazon Q to the channel.
+  EOT
+  type        = map(object({ team_id = string, channel_id = string }))
+  default     = {}
+}
+
 data "aws_region" "current" {}
 
+data "aws_caller_identity" "current" {}
+
 locals {
-  region = data.aws_region.current.region
-  alarm  = { alarm_actions = [aws_sns_topic.alarms.arn], ok_actions = [aws_sns_topic.alarms.arn] }
+  region     = data.aws_region.current.region
+  account_id = data.aws_caller_identity.current.account_id
+  alarm      = { alarm_actions = [aws_sns_topic.alarms.arn], ok_actions = [aws_sns_topic.alarms.arn] }
+  # The API of Amazon Q Developer in chat applications is not in every region; its configurations
+  # are global and can subscribe to topics in any region.
+  chatbot_region = "us-west-2"
+}
+
+# CloudWatch alarms cannot publish to a topic encrypted with the AWS managed key (alias/aws/sns),
+# whose policy cannot grant CloudWatch, so the topic has its own key.
+resource "aws_kms_key" "alarms" {
+  description         = "${var.name} alarm topic"
+  enable_key_rotation = true
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "Account"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::${local.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        Sid       = "CloudWatchAlarms"
+        Effect    = "Allow"
+        Principal = { Service = "cloudwatch.amazonaws.com" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey*"]
+        Resource  = "*"
+      },
+    ]
+  })
 }
 
 resource "aws_sns_topic" "alarms" {
   name              = "${var.name}-alarms"
-  kms_master_key_id = "alias/aws/sns"
+  kms_master_key_id = aws_kms_key.alarms.arn
+}
+
+# Assumed by Amazon Q Developer to render notifications; the channel can only read CloudWatch.
+resource "aws_iam_role" "chatbot" {
+  count = length(var.alarm_slack_channels) > 0 ? 1 : 0
+  name  = "${var.name}-chatbot"
+  path  = "/job-jockey/system/"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { Service = "chatbot.amazonaws.com" }, Action = "sts:AssumeRole" }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "chatbot" {
+  count      = length(aws_iam_role.chatbot)
+  role       = aws_iam_role.chatbot[0].name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"
+}
+
+resource "aws_chatbot_slack_channel_configuration" "alarms" {
+  for_each              = var.alarm_slack_channels
+  region                = local.chatbot_region
+  configuration_name    = "${var.name}-alarms-${each.key}"
+  iam_role_arn          = aws_iam_role.chatbot[0].arn
+  slack_team_id         = each.value.team_id
+  slack_channel_id      = each.value.channel_id
+  sns_topic_arns        = [aws_sns_topic.alarms.arn]
+  guardrail_policy_arns = ["arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"]
 }
 
 resource "aws_sns_topic_subscription" "email" {

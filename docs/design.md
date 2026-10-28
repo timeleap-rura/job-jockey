@@ -296,7 +296,7 @@ MiniStack 上の Lambda (`runner-steps`、`orchestrator`、`pipeline-starter`) �
 
 ### 2.10 監視
 
-ジョブの失敗は Slack 通知でジョブの持ち主に届く。CloudWatch のアラームは、このシステム自身の不調を運用者に知らせる (`infra/modules/observability`、SNS トピック → `alarm_emails` のメール)。
+ジョブの失敗は Slack 通知でジョブの持ち主に届く。CloudWatch のアラームは、このシステム自身の不調を運用者に知らせる (`infra/modules/observability`、SNS トピック → `alarm_emails` のメールと、Amazon Q Developer in chat applications 経由の Slack チャンネル `alarm_slack_channels`)。トピックはカスタマーマネージドキーで暗号化する。AWS マネージドキー (`alias/aws/sns`) のキーポリシーは CloudWatch に使わせられず、アラームが publish できないため。Amazon Q Developer の API は東京リージョンにないので、チャンネルの設定は `us-west-2` に作る (設定自体はグローバルで、どのリージョンのトピックも購読できる)。
 
 | アラーム                 | 条件                                                                                                                                            |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |

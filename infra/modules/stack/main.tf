@@ -69,6 +69,12 @@ variable "alarm_emails" {
   default     = []
 }
 
+variable "alarm_slack_channels" {
+  description = "Slack channels that receive the alarms through Amazon Q Developer in chat applications (observability module)."
+  type        = map(object({ team_id = string, channel_id = string }))
+  default     = {}
+}
+
 variable "trace_url_template" {
   description = "The console links executions and pipeline runs to their trace here ({traceId} is replaced by the 32 hex digits, {xrayTraceId} by 1-xxxxxxxx-xxxx… for the X-Ray console). No links when null (docs/design.md §2.11)."
   type        = string
@@ -242,6 +248,7 @@ module "observability" {
   target_group_arn_suffix = module.api.target_group_arn_suffix
   db_cluster_identifier   = module.database.cluster_identifier
   alarm_emails            = var.alarm_emails
+  alarm_slack_channels    = var.alarm_slack_channels
 }
 
 # Runtime config for the console. CI must exclude this key when syncing the build to the bucket.
