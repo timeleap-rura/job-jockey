@@ -28,6 +28,15 @@ variable "github_repository" {
   type = string
 }
 
+# The part of the OIDC token's sub claim before ":environment:..." / ":pull_request". Repositories
+# with immutable subjects (GET /repos/<owner>/<name>/actions/oidc/customization/sub shows
+# use_immutable_subject) carry the IDs, e.g. "repo:<owner>@<owner id>/<name>@<repository id>"
+# (sub_claim_prefix there). null is the default form, "repo:<owner>/<name>".
+variable "github_subject_prefix" {
+  type    = string
+  default = null
+}
+
 provider "aws" {
   region              = "ap-northeast-1"
   allowed_account_ids = [var.aws_account_id]
@@ -86,6 +95,7 @@ data "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
+  github_subject_prefix    = coalesce(var.github_subject_prefix, "repo:${var.github_repository}")
   github_oidc_provider_arn = one(concat(aws_iam_openid_connect_provider.github[*].arn, data.aws_iam_openid_connect_provider.github[*].arn))
 }
 
@@ -106,7 +116,7 @@ data "aws_iam_policy_document" "deploy_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = [for env in var.envs : "repo:${var.github_repository}:environment:${env}"]
+      values   = [for env in var.envs : "${local.github_subject_prefix}:environment:${env}"]
     }
   }
 }
@@ -140,7 +150,7 @@ data "aws_iam_policy_document" "config_plan_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:pull_request"]
+      values   = ["${local.github_subject_prefix}:pull_request"]
     }
   }
 }
