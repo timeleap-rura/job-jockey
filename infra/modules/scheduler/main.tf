@@ -25,9 +25,11 @@ locals {
 # Dedicated to schedules managed from config/ (docs/design.md §4). config-apply and the reconciler
 # delete every schedule in this group that the database does not have, so do not add schedules to it
 # from Terraform (aws_scheduler_schedule) or by hand: they are deleted within 10 minutes. Schedules
-# that are not jobs belong in a group of their own.
+# that are not jobs belong in a group of their own. Schedules cannot be tagged, so the tag on the
+# group is what marks them as managed by job-jockey.
 resource "aws_scheduler_schedule_group" "this" {
   name = var.name
+  tags = { "job-jockey:managed" = "true" }
 }
 
 resource "aws_sqs_queue" "dead_letter" {

@@ -439,7 +439,7 @@ spec:
 - **検証**: 静的な検証 (スキーマ、名前とファイル名の一致、変数の置換、参照、DAG の循環) と、AWS 側の確認 (ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり `job-jockey:managed=true` タグを持つこと、Task Definition のタスクロール・実行ロールが同じアカウントの `/job-jockey/` 配下 (`/job-jockey/system/` を除く) にあること、ECS クラスターと通知先シークレットがあること)。どちらも plan の時点で行うので、PR で分かる。
 - **apply**: `config-apply` Lambda が、`locks` テーブルの `config-apply` 行を FOR UPDATE で取った 1 トランザクションの中で、現在の状態の読み込み → 差分計算 → DB 更新を行う。変更があれば `config_revisions` に git SHA と差分を、`audit_logs` に実行者を記録する。
 - **Scheduler への反映**: DB のコミット後に、DB の状態に Scheduler を合わせる (作成・更新・削除)。DB が正であり、Scheduler の更新に失敗しても DB は戻さない。失敗は apply の結果として返し、次の apply か reconciler (10 分ごと) が直す。変更がない apply でも同期は行う。
-- **Scheduler グループはこのシステム専用**: Terraform が作るのはグループ (`infra/modules/scheduler`) だけで、中のスケジュールは config-apply と reconciler だけが管理する。同期は DB にないスケジュールをグループから削除するので、Terraform (`aws_scheduler_schedule`) や手でこのグループにスケジュールを足すと、10 分以内に消える。ジョブ以外のスケジュールは別のグループに置く。
+- **Scheduler グループはこのシステム専用**: Terraform が作るのはグループ (`infra/modules/scheduler`) だけで、中のスケジュールは config-apply と reconciler だけが管理する。同期は DB にないスケジュールをグループから削除するので、Terraform (`aws_scheduler_schedule`) や手でこのグループにスケジュールを足すと、10 分以内に消える。ジョブ以外のスケジュールは別のグループに置く。スケジュール自体にはタグを付けられないので、job-jockey の管理下であることはグループのタグ `job-jockey:managed=true` で示す。
 - 設定ファイルから消えたリソースは削除扱い (Scheduler も削除、DB は論理削除。通知先は参照されないので物理削除)。
 - Scheduler のスケジュール名は `<job|pipeline>.<名前>.<スケジュール名>`。64 文字を超える場合は切り詰めてハッシュを付ける。スケジュールの入力は id だけで、定義やスケジュールの `input` は実行時に DB から読む。
 - **権限の分離**: 同じコードを 2 つの Lambda としてデプロイする。`config-apply` (deploy ワークフローだけが呼べる) と、`config-plan` (`CONFIG_APPLY_MODE=plan` で apply を拒否し、Scheduler への書き込み権限も持たない)。PR のワークフローが引き受けられるロールは `config-plan` しか呼べないので、PR から設定を反映することはできない。

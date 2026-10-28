@@ -41,6 +41,15 @@ run "scheduler_role_only_starts_the_runners" {
   }
 }
 
+run "group_is_marked_as_managed" {
+  command = apply
+
+  assert {
+    condition     = aws_scheduler_schedule_group.this.tags["job-jockey:managed"] == "true"
+    error_message = "Schedules cannot be tagged, so their group must be tagged as managed by job-jockey."
+  }
+}
+
 run "environment_describes_this_scheduler" {
   command = apply
 
