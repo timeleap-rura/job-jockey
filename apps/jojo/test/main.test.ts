@@ -89,6 +89,14 @@ describe("init", () => {
   test("writes the retention job, which runs each environment's retention Lambda", async () => {
     expect(await jojo("init")).toBe(0);
     expect(out).toBe("config/jobs/job-jockey-retention.yaml: written\n");
+    // People edit it like any other job: no wrapped lines, the cron quoted, comments kept.
+    expect((await retentionFile()).split("\n")).toEqual(
+      expect.arrayContaining([
+        "  description: Archives and deletes old executions and pipeline runs, and old Idempotency-Keys",
+        '      cron: "0 3 * * ? *"',
+        "  # The function's timeout. It stops a minute before, and the next run picks up the rest.",
+      ]),
+    );
     const loaded = loadConfig(
       {
         "envs/dev.yaml": `${ENV("dev")}spec:\n  variables:\n    AWS_ACCOUNT_ID: "123456789012"\n`,
