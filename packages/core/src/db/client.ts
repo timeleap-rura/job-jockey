@@ -76,8 +76,10 @@ export const createPool = (config: DbConfig, sleep?: Sleep): pg.Pool => {
   return pool;
 };
 
+// DsqlSigner does not fall back to the region of the environment (it signs for "undefined"), so
+// the region defaults to the one in the endpoint (<cluster id>.dsql.<region>.on.aws).
 const dsqlPool = ({ endpoint, region }: { endpoint: string; region?: string }) => {
-  const signer = new DsqlSigner({ hostname: endpoint, region });
+  const signer = new DsqlSigner({ hostname: endpoint, region: region ?? endpoint.split(".")[2] });
   return new pg.Pool({
     host: endpoint,
     port: 5432,

@@ -104,7 +104,7 @@ describe("createPool", () => {
     vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE");
     vi.stubEnv("AWS_SECRET_ACCESS_KEY", "secret");
     const endpoint = "abc.dsql.ap-northeast-1.on.aws";
-    const pool = createPool({ driver: "dsql", endpoint, region: "ap-northeast-1" });
+    const pool = createPool({ driver: "dsql", endpoint });
     const options = (pool as unknown as { options: pg.PoolConfig }).options;
     expect(options).toMatchObject({
       host: endpoint,
@@ -117,6 +117,7 @@ describe("createPool", () => {
     const token = await (options.password as () => Promise<string>)();
     expect(token).toMatch(new RegExp(`^${endpoint}/\\?Action=DbConnectAdmin&`));
     expect(token).toContain("X-Amz-Signature=");
+    expect(decodeURIComponent(token)).toContain("/ap-northeast-1/dsql/aws4_request");
     await pool.end();
   });
 
