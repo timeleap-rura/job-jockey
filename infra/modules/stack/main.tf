@@ -63,8 +63,6 @@ variable "m2m_clients" {
 
 variable "database" {
   type = object({
-    min_capacity        = number
-    max_capacity        = number
     deletion_protection = bool
   })
 }
@@ -113,18 +111,12 @@ module "network" {
 module "database" {
   source              = "../database"
   name                = local.name
-  vpc_id              = module.network.vpc_id
-  subnet_ids          = module.network.private_subnet_ids
-  min_capacity        = var.database.min_capacity
-  max_capacity        = var.database.max_capacity
   deletion_protection = var.database.deletion_protection
 }
 
 locals {
   db_environment = {
-    DB_CLUSTER_ARN = module.database.cluster_arn
-    DB_SECRET_ARN  = module.database.secret_arn
-    DB_NAME        = module.database.database_name
+    DSQL_ENDPOINT = module.database.endpoint
   }
 }
 
@@ -136,7 +128,7 @@ module "api" {
   subnet_ids     = module.network.private_subnet_ids
   source_dir     = "${local.repo_root}/apps/api/dist/api"
   policy_jsons = [
-    module.database.data_api_policy_json,
+    module.database.connect_policy_json,
     module.runner.execute_policy_json,
     module.runner.logs_policy_json,
   ]
@@ -179,7 +171,7 @@ module "migrate" {
   name         = "${local.name}-migrate"
   source_dir   = "${local.repo_root}/apps/workers/dist/migrate"
   environment  = local.db_environment
-  policy_jsons = [module.database.data_api_policy_json]
+  policy_jsons = [module.database.connect_policy_json]
   timeout      = 300
 }
 
@@ -202,7 +194,7 @@ module "runner" {
   orchestrator_source_dir     = "${local.repo_root}/apps/workers/dist/orchestrator"
   pipeline_starter_source_dir = "${local.repo_root}/apps/workers/dist/pipeline-starter"
   environment                 = local.db_environment
-  db_policy_jsons             = [module.database.data_api_policy_json]
+  db_policy_jsons             = [module.database.connect_policy_json]
 
   notification_environment  = module.notifications.environment
   notification_policy_jsons = [module.notifications.send_policy_json]
@@ -215,7 +207,7 @@ module "config_sync" {
   config_apply_source_dir = "${local.repo_root}/apps/workers/dist/config-apply"
   reconciler_source_dir   = "${local.repo_root}/apps/workers/dist/reconciler"
   environment             = merge(local.db_environment, module.scheduler.environment)
-  data_api_policy_json    = module.database.data_api_policy_json
+  db_policy_json          = module.database.connect_policy_json
   sync_policy_json        = module.scheduler.sync_policy_json
   inspect_policy_json     = module.scheduler.inspect_policy_json
 
@@ -230,7 +222,7 @@ module "retention" {
   name                     = local.name
   source_dir               = "${local.repo_root}/apps/workers/dist/retention"
   environment              = local.db_environment
-  data_api_policy_json     = module.database.data_api_policy_json
+  db_policy_json           = module.database.connect_policy_json
   execution_retention_days = var.execution_retention_days
   archive_expiration_days  = var.archive_expiration_days
 }
@@ -253,7 +245,7 @@ module "observability" {
   job_runner_arn          = module.runner.job_runner_arn
   alb_arn_suffix          = module.api.alb_arn_suffix
   target_group_arn_suffix = module.api.target_group_arn_suffix
-  db_cluster_identifier   = module.database.cluster_identifier
+  dsql_cluster_identifier = module.database.cluster_identifier
   alarm_emails            = var.alarm_emails
   alarm_slack_channels    = var.alarm_slack_channels
 }

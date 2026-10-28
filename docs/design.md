@@ -21,6 +21,7 @@
 | ログ                        | コンソールと API からジョブのログを参照できる                                                                                       |
 | IaC                         | Terraform                                                                                                                           |
 | API                         | TypeScript + Hono                                                                                                                   |
+| DB                          | Aurora DSQL。node-postgres + IAM 認証で接続する (§2.8)                                                                              |
 | ローカルでの AWS の再現     | ハイブリッド。AWS の呼び出しはポート (インターフェース) の背後に隠し、ローカルでは AWS 実装を MiniStack (MIT) に向けて動かす (§2.9) |
 
 ## 2. アーキテクチャ
@@ -30,11 +31,11 @@
                                                                    └─ /api/* ─▶ VPC Origin ─▶ Internal ALB ─▶ API Lambda (Hono)
                                                                                                                 │
  Cognito User Pool ◀─ SAML ─ Google Workspace                         JWT 検証 (aws-jwt-verify) ◀───────────────┤
-   ├ App client (SPA, PKCE)                                                                                     ├─▶ Aurora Serverless v2 PostgreSQL (RDS Data API)
+   ├ App client (SPA, PKCE)                                                                                     ├─▶ Aurora DSQL (node-postgres + IAM 認証)
    └ App client (M2M, client credentials, scopes)                                                               ├─▶ Step Functions (StartExecution / StopExecution)
                                                                                                                 └─▶ CloudWatch Logs (ジョブログ取得)
 
-GitHub Actions ─(OIDC/IAM)─▶ config-apply Lambda ─▶ Aurora / EventBridge Scheduler   (設定の反映。VPN 不要)
+GitHub Actions ─(OIDC/IAM)─▶ config-apply Lambda ─▶ DSQL / EventBridge Scheduler   (設定の反映。VPN 不要)
 
 EventBridge Scheduler ─▶ Step Functions (Standard) "job-runner"       (ジョブ単体の実行)
                      └─▶ pipeline-starter Lambda                       (パイプラインの実行。ノードは job-runner で動く)
@@ -44,7 +45,7 @@ job-runner: Prepare ─▶ (Choice) ─┬─▶ lambda:invoke    ─┬─▶ F
                                                                            └─▶ 失敗
 
 Step Functions Execution Status Change ─▶ EventBridge Rule ─▶ orchestrator Lambda
-                                                                 ├─▶ Aurora (確定ステータス)
+                                                                 ├─▶ DSQL (確定ステータス)
                                                                  ├─▶ パイプラインの下流ノードの起動 (fan-in 評価)
                                                                  └─▶ SQS ─▶ notifier Lambda ─▶ Slack Incoming Webhook
 
@@ -55,8 +56,8 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 
 - CloudFront VPC Origin で Internal ALB に接続する。ALB はインターネットに出ない。SPA と API が同一オリジンになるので CORS は不要。
 - CloudFront から ALB へは HTTP で接続する。通信は VPC Origin 経由で AWS 内に閉じている。
-- VPC にはプライベートサブネットだけを置き、Internal ALB と Aurora を配置する。CloudFront VPC Origin の要件で Internet Gateway は attach するが、ルートは持たせない。
-- Lambda は VPC にアタッチしない。外部からの入口は Internal ALB だけなので、アクセス経路は閉じたままになる。AWS API (Data API、Step Functions、Logs など) へも直接出られるので、NAT Gateway や VPC Endpoint が不要になる。
+- VPC にはプライベートサブネットだけを置き、Internal ALB を配置する。CloudFront VPC Origin の要件で Internet Gateway は attach するが、ルートは持たせない。
+- Lambda は VPC にアタッチしない。外部からの入口は Internal ALB だけなので、アクセス経路は閉じたままになる。AWS API (Step Functions、Logs など) と Aurora DSQL のエンドポイントへも直接出られるので、NAT Gateway や VPC Endpoint が不要になる。
 - WAF: 社内 egress IP と VPN egress IP の IP set で allow し、それ以外は block。マネージドルール (Common / KnownBadInputs) も付ける。
 - 人の認証: Cognito Managed Login → Google Workspace SAML。SAML の group membership 属性を Pre Token Generation トリガーで `roles` claim に変換する。
   - ロール: `operator` (手動実行・停止) / `viewer`。定義の変更は PR で行うので admin ロールは不要。
@@ -72,7 +73,7 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
     - (b) peer を複数用意し、matrix などで割り当てる
   - 秘密鍵は GitHub Environments の secret に置き、protection rule をかける。
   - 将来的には ephemeral な鍵を発行できる仕組み (Tailscale など) も検討の余地がある。
-- Terraform の plan / apply は AWS API を叩くだけなので VPN は不要。DB マイグレーションも RDS Data API 経由なので不要 (§2.7)。
+- Terraform の plan / apply は AWS API を叩くだけなので VPN は不要。DB マイグレーションも `migrate` Lambda が IAM 認証で DSQL につないで行うので不要 (§2.8)。
 
 ### 2.3 ジョブの実行 (Step Functions)
 
@@ -206,9 +207,15 @@ spec:
 
 ### 2.8 DB
 
-- Aurora Serverless v2 PostgreSQL。dev は min 0 ACU (auto-pause)、prd は min 0.5 ACU 以上。
-- アクセスは RDS Data API + Drizzle ORM (`drizzle-orm/aws-data-api/pg`)。コネクション管理が不要になる。auto-pause から復帰するときのエラーはリトライで吸収する。
-- マイグレーションは Data API 経由で実行する。CI から `migrate` Lambda を Invoke する。
+- Aurora DSQL (PostgreSQL 16 互換のサーバーレス DB、`infra/modules/database`)。課金は使った分 (DPU) とストレージだけで、容量の設定も停止・再開もない。
+- アクセスは node-postgres + Drizzle ORM (`packages/core/src/db/client.ts`)。パスワードの代わりに IAM 認証トークン (`@aws-sdk/dsql-signer`、DB ロール `admin`、IAM の `dsql:DbConnectAdmin`) を使い、公開エンドポイントに TLS でつなぐ。Lambda は VPC の外のままでよい。DSQL は接続を 1 時間で切るので、50 分で張り替える。
+- 同時実行制御は楽観的 (OCC)。競合した側のトランザクションは commit 時に 40001 で失敗するので、`createDb` がトランザクションごと (トランザクションの外の文は文ごと) 最大 8 回までやり直す。そのため、トランザクションのコールバックには DB 以外の副作用 (span の記録、AWS の呼び出し) を書かない。
+  - DSQL は `SELECT ... FOR UPDATE` を書き込みとして扱う。ジョブ行・パイプライン行・`locks` 行による直列化 (§2.4、config-apply) は、後から commit した側が失敗してやり直すことで効く。ローカルの PostgreSQL (read committed) では、行ロックで待たせて同じことをする。repeatable read にすると、ロックを待った後も古いスナップショットのまま進んでしまうので使わない。
+- DSQL にないものは使わない。enum 型は CHECK 付きの text に、`uuidv7()` はアプリで作る id (`db/uuid.ts`) に、advisory lock は `locks` テーブルの行の FOR UPDATE に置き換える。`SKIP LOCKED` とシーケンスも使わない。1 トランザクションで変更できるのは 3,000 行までなので、一括の削除はそれ以下に分ける。
+- マイグレーションは drizzle-kit で生成し、CI から Invoke する `migrate` Lambda が独自のマイグレーター (`packages/core/src/db/migrate.ts`) で当てる。
+  - DSQL は DDL を 1 文ずつ別のトランザクションで実行し、DDL と DML を混ぜられない。そこで 1 文ずつ当てて、どこまで当てたかを `job_jockey_migrations` に記録する。途中で失敗しても、続きから再開できる。
+  - DSQL 向けには、インデックスを `CREATE INDEX ASYNC` にして作り終わるまで待ち (`sys.wait_for_job`)、既存のテーブルへの外部キーは `NOT VALID` で足す。
+  - DSQL が対応していない構文は、ユニットテストですべてのマイグレーションについて検出する。
 - **保持期間**: `retention` Lambda が毎日 (03:00 JST、EventBridge のルール) 次を行う (`packages/core/src/retention`、`infra/modules/retention`)。
   - `idempotency_keys` のうち 7 日 (`IDEMPOTENCY_KEY_RETENTION_DAYS`) より前のものを消す。キーが意味を持つのは同じリクエストの再送の間だけなので、書き出さない。完了しなかったリクエストのキー (`pending`) も同じく消える。
   - 終了してから 180 日 (`EXECUTION_RETENTION_DAYS`、stack の `execution_retention_days`) を過ぎた execution と pipeline run を、アーカイブ用のバケットに書き出してから消す。パイプラインのノードの execution は run と一緒に扱う。
@@ -216,21 +223,21 @@ spec:
   - 書き出し先は `<テーブル>/<yyyy>/<mm>/<dd>/<先頭の行の id>.jsonl.gz` (日付は先頭の行の `created_at`)。1 行が 1 レコードの gzip した JSON Lines で、列名は Drizzle のプロパティ名 (camelCase)。書き出した後に消せなかったときは、次の回に同じ行を同じキーへ書き直す。Athena などで読むときは `id` で重複を除く。
   - バケットは非公開。30 日後に Glacier Instant Retrieval に移す。既定では消さない (stack の `archive_expiration_days` で期限を付けられる)。
   - 消えた execution / run は、API が 404 ではなく 410 を返し、コンソールは「Archived」と表示する。API も保持期間 (`EXECUTION_RETENTION_DAYS`) を受け取り、DB にない id のうち、UUIDv7 に入っている作成時刻が保持期間より前のものをアーカイブ済みとみなす (作成より前に終わることはないので、期限より後に作られたものは消えていない)。存在しなかった id でも、その時刻が古ければアーカイブ済みと答える。監査ログの `resource_id` はそのまま残る。
-  - Data API は 1 回の応答が 1 MiB までなので、execution は 10 行ずつ読む。Lambda のタイムアウト (15 分) の 1 分前になったら新しいまとまりを始めずに終わり、残りは次の回に回す。
+  - execution は 1 行が大きくなりうるので 10 行ずつ読む。DSQL の 3,000 行の上限に収めるため、Idempotency-Key は 1,000 件ずつ、run のまとまりは行数が収まる数ずつ消す (1 つのまとまりだけで超えるときはエラーにする。分けて消すと、半分だけアーカイブされた状態になるため)。Lambda のタイムアウト (15 分) の 1 分前になったら新しいまとまりを始めずに終わり、残りは次の回に回す。
   - ローカルでは定期実行せず、`pnpm dev:retention` で同じ処理を動かす (MiniStack のバケット `job-jockey-local-archive`)。
 
 ### 2.9 ローカル開発環境
 
 AWS アカウントなしで開発できることを必須とする。`pnpm dev` で次をまとめて起動する。
 
-| 役割       | ローカル                                                                                           | AWS                                 |
-| ---------- | -------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| コンソール | Vite (HMR)                                                                                         | S3 + CloudFront                     |
-| API        | `packages/local-stack` (Node.js、`--watch` で自動再起動)                                           | Internal ALB → Lambda               |
-| 認証       | モック OIDC。Cognito のアクセストークンと同じ形の claim を発行し、ユーザーとロールを切り替えられる | Cognito + Google SAML               |
-| DB         | Docker Compose の PostgreSQL 18 (node-postgres)                                                    | Aurora Serverless v2 (RDS Data API) |
-| AWS        | Docker Compose の MiniStack。`infra/envs/local` を Terraform で apply する (下記)                  | 各サービス                          |
-| 設定       | `packages/local-stack/config` のサンプル設定を `jojo --local` で反映する                           | `config/` を config-apply で反映    |
+| 役割       | ローカル                                                                                           | AWS                               |
+| ---------- | -------------------------------------------------------------------------------------------------- | --------------------------------- |
+| コンソール | Vite (HMR)                                                                                         | S3 + CloudFront                   |
+| API        | `packages/local-stack` (Node.js、`--watch` で自動再起動)                                           | Internal ALB → Lambda             |
+| 認証       | モック OIDC。Cognito のアクセストークンと同じ形の claim を発行し、ユーザーとロールを切り替えられる | Cognito + Google SAML             |
+| DB         | Docker Compose の PostgreSQL 16 (node-postgres)                                                    | Aurora DSQL (node-postgres + IAM) |
+| AWS        | Docker Compose の MiniStack。`infra/envs/local` を Terraform で apply する (下記)                  | 各サービス                        |
+| 設定       | `packages/local-stack/config` のサンプル設定を `jojo --local` で反映する                           | `config/` を config-apply で反映  |
 - DB ドライバーは `DATABASE_URL` の有無で切り替える (`packages/core/src/db/client.ts`)。アプリのコードは共通の `Db` 型だけに依存させる。
 - `infra/envs/local` は、本番と同じ `scheduler` モジュール (Scheduler グループ、ロール、DLQ) と `runner` モジュール (job-runner ステートマシン、`runner-steps`・`orchestrator`・`pipeline-starter` の Lambda、イベントルール)、`notifications` モジュール (キュー、DLQ、notifier) に、サンプルのジョブ用 Lambda とシークレットを加えたもの。Lambda のバンドルは `pnpm dev` が先にビルドする。config-apply などの Lambda はデプロイせず、`jojo --local` が同じコード (`packages/core` の config サービス) をプロセス内で動かす。
 - ローカルの API (local-stack) は、AWS アダプターを MiniStack に向けて手動実行・停止・ログ取得を行う。サンプル設定のジョブ `extract` は 5 分ごとにスケジュールで実行される。パイプライン `sample-etl` (2 つの `extract` が `load` に fan-in) は手動実行できる。
@@ -256,7 +263,7 @@ EventBridge Scheduler / Step Functions / CloudWatch Logs / SQS / Secrets Manager
 
 エミュレーターを使わないもの:
 - 認証: 引き続きモック OIDC を使う (Google SAML はどのエミュレーターでも再現できないため)。
-- DB: 引き続き PostgreSQL を使う (Data API の再現は不要)。
+- DB: PostgreSQL 16 (DSQL の互換バージョン) を使う。DSQL のエミュレーターはないので、DSQL との違い (OCC、非同期のインデックス、使えない構文) は、マイグレーターとユニットテストで吸収・検出する (§2.8)。
 
 エミュレーターの選定: LocalStack は 2026.03 以降 auth token が必須になり、無料プランは非商用に限られるため採用しない。無料の代替のうち MiniStack を採用する (MIT、利用者が最も多い、Node.js の Lambda を Docker なしで実行できる)。
 
@@ -304,9 +311,8 @@ MiniStack 上の Lambda (`runner-steps`、`orchestrator`、`pipeline-starter`) �
 | `reconciler-not-running` | reconciler が 3 周期 (30 分) 呼ばれていない (データがないことも異常とみなす)                                                                    |
 | `<role>-dead-letters`    | 通知・Scheduler の DLQ にメッセージがある                                                                                                       |
 | `api-5xx`                | ALB のターゲットの 5xx が 5 分で 5 件以上 (API は想定外のエラーを 500 で返すので Lambda のエラーにならない)                                     |
-| `db-capacity`            | Aurora の `ACUUtilization` が 15 分 90% 超                                                                                                      |
 
-ダッシュボード (環境名と同じ名前) には、ジョブの実行数 (job-runner の Started / Succeeded / Failed / TimedOut / Aborted)、Lambda のエラーと p95 時間、API のリクエスト・5xx・p95 応答時間、DLQ、Aurora の容量を並べる。
+ダッシュボード (環境名と同じ名前) には、ジョブの実行数 (job-runner の Started / Succeeded / Failed / TimedOut / Aborted)、Lambda のエラーと p95 時間、API のリクエスト・5xx・p95 応答時間、DLQ、DSQL の DPU・トランザクション数・OCC の競合数を並べる。DSQL には容量の上限がないので、容量のアラームは置かない。競合はやり直しで吸収され、やり直しきれなかったときだけ Lambda のエラーとしてアラームになる。
 
 ### 2.11 トレース (OpenTelemetry)
 
@@ -325,7 +331,7 @@ Step Functions・EventBridge・SQS をまたぐと、W3C Trace Context は自動
 | execution (ノード)     | `x(run の id)` (run のトレースに入る) | `h("execution", executionId)`、親は run の span              |
 | 試行                   | execution と同じ                      | `h("attempt", executionId, attempt)`、親は execution の span |
 - `h(...)` は、引数を `:` でつないだ文字列の SHA-256 の先頭 8 バイト。
-- id は UUIDv7 (先頭 48 ビットが作成時刻のミリ秒で、作成順に並ぶ)。PostgreSQL 18 の組み込みの `uuidv7()` を各テーブルの `id` のデフォルトにしている。
+- id は UUIDv7 (先頭 48 ビットが作成時刻のミリ秒で、作成順に並ぶ)。アプリ (`packages/core/src/db/uuid.ts`) で作って各テーブルの `id` にする (DSQL に `uuidv7()` はない)。同じミリ秒の中ではカウンターで順序を保つ。
 - trace ID は X-Ray の形式 (先頭 4 バイトが epoch 秒、残り 12 バイトが乱数) にする。X-Ray の OTLP エンドポイント (§7) が受け付けるため。`x(id)` は、id の作成時刻の epoch 秒 4 バイトに、id の下位 12 バイトをつないだもの。下位 12 バイトにはミリ秒の下位 16 ビットが残るので、秒と合わせると id に戻せる (trace ID と id は 1 対 1)。id から計算しない trace ID (API のリクエスト、reconciler の周期) も、epoch 秒 4 バイトと乱数 12 バイトで作る。
 - 右 7 バイトは乱数のままなので、W3C の random フラグの要件も満たす。trace ID で決める確率サンプリング (`TraceIdRatioBased`) は、どの Lambda でも同じ判定になる。
 - 失敗したノードからの再実行 (§2.5) で作った run は新しいトレースにし、`retry_of` の run の span への span link を張る。引き継いだ `SUCCEEDED` のノードの span は元の run のトレースに残す。
@@ -428,7 +434,7 @@ spec:
   - その環境の最後に成功したデプロイから `config/` しか変わっていなければ、Terraform・マイグレーション・コンソールは飛ばし、`jojo apply` だけを行う。ほかにも変わっていれば、従来どおり全体をデプロイして最後に設定を反映する (マイグレーションの後に反映するため)。入力 `full` で全体のデプロイを強制できる。
 - `jojo` は `config/` の YAML を読んで Lambda に送るだけで、検証と反映はサーバー側で行う。クライアントを信用しないため。
 - **検証**: 静的な検証 (スキーマ、名前とファイル名の一致、変数の置換、参照、DAG の循環) と、AWS 側の確認 (ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり `job-jockey:managed=true` タグを持つこと、Task Definition のタスクロール・実行ロールが同じアカウントの `/job-jockey/` 配下 (`/job-jockey/system/` を除く) にあること、ECS クラスターと通知先シークレットがあること)。どちらも plan の時点で行うので、PR で分かる。
-- **apply**: `config-apply` Lambda が、advisory lock を取った 1 トランザクションの中で、現在の状態の読み込み → 差分計算 → DB 更新を行う。変更があれば `config_revisions` に git SHA と差分を、`audit_logs` に実行者を記録する。
+- **apply**: `config-apply` Lambda が、`locks` テーブルの `config-apply` 行を FOR UPDATE で取った 1 トランザクションの中で、現在の状態の読み込み → 差分計算 → DB 更新を行う。変更があれば `config_revisions` に git SHA と差分を、`audit_logs` に実行者を記録する。
 - **Scheduler への反映**: DB のコミット後に、DB の状態に Scheduler を合わせる (作成・更新・削除)。DB が正であり、Scheduler の更新に失敗しても DB は戻さない。失敗は apply の結果として返し、次の apply か reconciler (10 分ごと) が直す。変更がない apply でも同期は行う。
 - **Scheduler グループはこのシステム専用**: Terraform が作るのはグループ (`infra/modules/scheduler`) だけで、中のスケジュールは config-apply と reconciler だけが管理する。同期は DB にないスケジュールをグループから削除するので、Terraform (`aws_scheduler_schedule`) や手でこのグループにスケジュールを足すと、10 分以内に消える。ジョブ以外のスケジュールは別のグループに置く。
 - 設定ファイルから消えたリソースは削除扱い (Scheduler も削除、DB は論理削除。通知先は参照されないので物理削除)。
@@ -525,7 +531,7 @@ docs/
 
 ## 8. マイルストーン
 
-1. **基盤**: bootstrap, network, Aurora, Cognito (SAML + M2M), API の骨組み (Hono + JWT 認証), フロントエンド配信 (S3 + CloudFront + WAF + VPC Origin), CI, マイグレーション
+1. **基盤**: bootstrap, network, DB, Cognito (SAML + M2M), API の骨組み (Hono + JWT 認証), フロントエンド配信 (S3 + CloudFront + WAF + VPC Origin), CI, マイグレーション
 2. **設定と同期**: 設定スキーマ、`jojo` (validate / diff)、`config-apply`、Scheduler との同期、reconciler
 3. **ジョブの実行**: job-runner ステートマシン、手動実行 (override) と停止、実行の記録、同時実行制御 (allow / skip)、ログ取得
 4. **パイプライン**: DAG の検証、orchestrator、fan-out / fan-in、`triggerRule`

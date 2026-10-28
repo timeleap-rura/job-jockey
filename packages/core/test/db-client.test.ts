@@ -1,138 +1,153 @@
-import { DatabaseResumingException, ExecuteStatementCommand } from "@aws-sdk/client-rds-data";
-import { describe, expect, it, vi } from "vitest";
+import pg from "pg";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createDb,
-  createRdsDataClient,
+  createPool,
+  type Db,
   dbConfigFromEnv,
-  retryDatabaseResuming,
+  retryOnConflict,
+  withConflictRetry,
 } from "../src/db/client.ts";
 
-const resuming = () => new DatabaseResumingException({ message: "resuming", $metadata: {} });
+const conflict = () =>
+  Object.assign(new Error("change conflicts with another transaction (OC000)"), { code: "40001" });
 
-const run = (next: (args: unknown) => Promise<unknown>, sleep = vi.fn(async () => {})) => {
-  // biome-ignore lint/suspicious/noExplicitAny: middleware plumbing is irrelevant here
-  const handler = retryDatabaseResuming(sleep)(next as any, {} as any);
-  // biome-ignore lint/suspicious/noExplicitAny: same as above
-  return { result: handler({ input: {} } as any), sleep };
-};
+const noSleep = () => vi.fn(async (_ms: number) => {});
 
-describe("retryDatabaseResuming", () => {
-  it("retries while the cluster is resuming, with backoff", async () => {
-    const next = vi
-      .fn()
-      .mockRejectedValueOnce(resuming())
-      .mockRejectedValueOnce(resuming())
-      .mockResolvedValue({ output: "ok" });
-    const { result, sleep } = run(next);
-    await expect(result).resolves.toEqual({ output: "ok" });
-    expect(next).toHaveBeenCalledTimes(3);
-    expect(sleep.mock.calls).toEqual([[1000], [2000]]);
-  });
-
-  it("gives up after the last delay", async () => {
-    const next = vi.fn().mockRejectedValue(resuming());
-    const { result, sleep } = run(next);
-    await expect(result).rejects.toBeInstanceOf(DatabaseResumingException);
-    expect(sleep).toHaveBeenCalledTimes(6);
-    expect(next).toHaveBeenCalledTimes(7);
-  });
-
-  it("does not retry other errors", async () => {
-    const next = vi.fn().mockRejectedValue(new Error("syntax error"));
-    const { result, sleep } = run(next);
-    await expect(result).rejects.toThrow("syntax error");
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(sleep).not.toHaveBeenCalled();
-  });
-
-  it("is installed on the client", async () => {
-    const sleep = vi.fn(async () => {});
-    const client = createRdsDataClient(sleep);
-    let calls = 0;
-    client.middlewareStack.add(
-      () => async () => {
-        calls++;
-        if (calls === 1) throw resuming();
-        return { output: { $metadata: {} }, response: {} };
-      },
-      { step: "initialize", priority: "low", name: "fakeTransport" },
-    );
-    await client.send(
-      new ExecuteStatementCommand({ resourceArn: "arn", secretArn: "arn", sql: "select 1" }),
-    );
-    expect(calls).toBe(2);
-    expect(sleep).toHaveBeenCalledOnce();
-  });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("dbConfigFromEnv", () => {
-  it("reads the Data API settings", () => {
-    expect(
-      dbConfigFromEnv({ DB_CLUSTER_ARN: "cluster", DB_SECRET_ARN: "secret", DB_NAME: "db" }),
-    ).toEqual({ driver: "data-api", resourceArn: "cluster", secretArn: "secret", database: "db" });
+  it("reads the Aurora DSQL endpoint", () => {
+    expect(dbConfigFromEnv({ DSQL_ENDPOINT: "abc.dsql.ap-northeast-1.on.aws" })).toEqual({
+      driver: "dsql",
+      endpoint: "abc.dsql.ap-northeast-1.on.aws",
+    });
   });
 
   it("prefers a direct PostgreSQL connection when DATABASE_URL is set", () => {
     expect(
-      dbConfigFromEnv({ DATABASE_URL: "postgres://localhost/db", DB_CLUSTER_ARN: "x" }),
+      dbConfigFromEnv({ DATABASE_URL: "postgres://localhost/db", DSQL_ENDPOINT: "x" }),
     ).toEqual({ driver: "postgres", url: "postgres://localhost/db" });
   });
 
-  it("fails fast when a setting is missing", () => {
-    expect(() => dbConfigFromEnv({ DB_CLUSTER_ARN: "cluster" })).toThrow(/must be set/);
+  it("fails fast when nothing is set", () => {
+    expect(() => dbConfigFromEnv({})).toThrow(/must be set/);
   });
 });
 
-describe("createDb", () => {
-  it("builds a Data API instance bound to the cluster", () => {
-    const rdsData = vi.fn(() => createRdsDataClient());
-    const db = createDb(
-      { driver: "data-api", resourceArn: "cluster", secretArn: "secret", database: "db" },
-      rdsData,
-    );
-    expect(db.query.jobs).toBeDefined();
-    expect(rdsData).toHaveBeenCalledOnce();
+describe("retryOnConflict", () => {
+  it("retries conflicts, with backoff", async () => {
+    const run = vi
+      .fn()
+      .mockRejectedValueOnce(conflict())
+      .mockRejectedValueOnce(conflict())
+      .mockResolvedValue("ok");
+    const sleep = noSleep();
+    await expect(retryOnConflict(run, sleep)).resolves.toBe("ok");
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(sleep).toHaveBeenCalledTimes(2);
+    for (const [ms] of sleep.mock.calls) expect(ms).toBeLessThanOrEqual(1_000);
   });
 
-  it("builds a node-postgres instance without connecting", () => {
-    const rdsData = vi.fn(() => createRdsDataClient());
-    const db = createDb({ driver: "postgres", url: "postgres://localhost:1/db" }, rdsData);
-    expect(db.query.jobs).toBeDefined();
-    expect(rdsData).not.toHaveBeenCalled();
+  it("finds the conflict behind the error drizzle wraps it in", async () => {
+    const wrapped = new Error("Failed query: commit", { cause: conflict() });
+    const run = vi.fn().mockRejectedValueOnce(wrapped).mockResolvedValue("ok");
+    await expect(retryOnConflict(run, noSleep())).resolves.toBe("ok");
   });
 
-  it("survives idle connections being closed by the server", () => {
-    const db = createDb({ driver: "postgres", url: "postgres://localhost:1/db" });
-    const pool = (db as unknown as { $client: import("pg").Pool }).$client;
+  it("gives up after the last try", async () => {
+    const run = vi.fn().mockRejectedValue(conflict());
+    await expect(retryOnConflict(run, noSleep())).rejects.toMatchObject({ code: "40001" });
+    expect(run).toHaveBeenCalledTimes(8);
+  });
+
+  it("does not retry other errors", async () => {
+    const run = vi.fn().mockRejectedValue(Object.assign(new Error("dup"), { code: "23505" }));
+    await expect(retryOnConflict(run, noSleep())).rejects.toThrow("dup");
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("waits with real timers by default", async () => {
+    vi.useFakeTimers();
+    try {
+      const run = vi.fn().mockRejectedValueOnce(conflict()).mockResolvedValue("ok");
+      const result = retryOnConflict(run);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(result).resolves.toBe("ok");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("withConflictRetry", () => {
+  it("runs a conflicting transaction again from the start", async () => {
+    const body = vi.fn(async () => "done");
+    let tries = 0;
+    const db = {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+        const result = await fn({});
+        if (++tries === 1) throw conflict();
+        return result;
+      },
+    } as unknown as Db;
+    await expect(withConflictRetry(db, noSleep()).transaction(body)).resolves.toBe("done");
+    expect(body).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("createPool", () => {
+  it("connects to Aurora DSQL as admin with an IAM auth token", async () => {
+    vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE");
+    vi.stubEnv("AWS_SECRET_ACCESS_KEY", "secret");
+    const endpoint = "abc.dsql.ap-northeast-1.on.aws";
+    const pool = createPool({ driver: "dsql", endpoint, region: "ap-northeast-1" });
+    const options = (pool as unknown as { options: pg.PoolConfig }).options;
+    expect(options).toMatchObject({
+      host: endpoint,
+      port: 5432,
+      database: "postgres",
+      user: "admin",
+      ssl: true,
+    });
+    expect(options.maxLifetimeSeconds).toBeLessThan(3600);
+    const token = await (options.password as () => Promise<string>)();
+    expect(token).toMatch(new RegExp(`^${endpoint}/\\?Action=DbConnectAdmin&`));
+    expect(token).toContain("X-Amz-Signature=");
+    await pool.end();
+  });
+
+  it("retries statements outside a transaction on conflicts", async () => {
+    const query = vi
+      .spyOn(pg.Pool.prototype, "query")
+      .mockRejectedValueOnce(conflict() as never)
+      .mockResolvedValue({ rows: [{ ok: 1 }] } as never);
+    const sleep = noSleep();
+    const pool = createPool({ driver: "postgres", url: "postgres://localhost:1/db" }, sleep);
+    await expect(pool.query("select 1 as ok")).resolves.toEqual({ rows: [{ ok: 1 }] });
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledOnce();
+    await pool.end();
+  });
+
+  it("survives idle connections being closed by the server", async () => {
+    const pool = createPool({ driver: "postgres", url: "postgres://localhost:1/db" });
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     // Without a listener, EventEmitter throws on "error".
     pool.emit("error", new Error("terminating connection due to administrator command"));
     expect(log).toHaveBeenCalledWith(
       "idle database connection failed: terminating connection due to administrator command",
     );
-    log.mockRestore();
+    await pool.end();
   });
+});
 
-  it("waits with real timers by default", async () => {
-    vi.useFakeTimers();
-    try {
-      const client = createRdsDataClient();
-      let calls = 0;
-      client.middlewareStack.add(
-        () => async () => {
-          if (++calls === 1) throw resuming();
-          return { output: { $metadata: {} }, response: {} };
-        },
-        { step: "initialize", priority: "low", name: "fakeTransport" },
-      );
-      const sent = client.send(
-        new ExecuteStatementCommand({ resourceArn: "arn", secretArn: "arn", sql: "select 1" }),
-      );
-      await vi.advanceTimersByTimeAsync(1000);
-      await sent;
-      expect(calls).toBe(2);
-    } finally {
-      vi.useRealTimers();
-    }
+describe("createDb", () => {
+  it("builds a node-postgres instance without connecting", () => {
+    const db = createDb({ driver: "postgres", url: "postgres://localhost:1/db" });
+    expect(db.query.jobs).toBeDefined();
   });
 });

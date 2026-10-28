@@ -27,7 +27,7 @@ let bucket: string;
 beforeAll(async () => {
   let endpoint: string;
   [postgres, { container: ministack, endpoint }] = await Promise.all([
-    new PostgreSqlContainer("postgres:18-alpine").start(),
+    new PostgreSqlContainer("postgres:16-alpine").start(),
     startMiniStack(),
   ]);
   await runMigrations(

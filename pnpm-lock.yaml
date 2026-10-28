@@ -376,9 +376,6 @@ importers:
       '@aws-sdk/client-lambda':
         specifier: ^3.1156.0
         version: 3.1157.0
-      '@aws-sdk/client-rds-data':
-        specifier: ^3.1155.0
-        version: 3.1157.0
       '@aws-sdk/client-s3':
         specifier: ^3.1157.0
         version: 3.1157.0
@@ -393,6 +390,9 @@ importers:
         version: 3.1157.0
       '@aws-sdk/client-sqs':
         specifier: ^3.1156.0
+        version: 3.1157.0
+      '@aws-sdk/dsql-signer':
+        specifier: ^3.1157.0
         version: 3.1157.0
       '@opentelemetry/api':
         specifier: ^1.9.1
@@ -425,9 +425,6 @@ importers:
       '@electric-sql/pglite':
         specifier: ^0.5.11
         version: 0.5.12
-      '@smithy/types':
-        specifier: ^4.19.0
-        version: 4.19.0
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
@@ -554,6 +551,10 @@ packages:
 
   '@aws-sdk/credential-provider-web-identity@3.972.83':
     resolution: {integrity: sha512-iekYilmo2Re51fC7gMkEfZ7jFDXwehSCmXjDESaYQsdgYhsLQFG7rTYr3GBvRIyj+Fkda2NxbZX7hAZDaFD0JQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/dsql-signer@3.1157.0':
+    resolution: {integrity: sha512-AU/wZ+dAoqIk2LoHi0u6+W4UNWqxhVI0e80Wrk/uw7lK1o2LVkDV5loajDK0pCmq+8foHoXQcflvY/zzEA52sg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/middleware-sdk-s3@3.972.82':
@@ -2936,6 +2937,7 @@ snapshots:
       '@smithy/node-http-handler': 4.13.0
       '@smithy/types': 4.19.0
       tslib: 2.8.1
+    optional: true
 
   '@aws-sdk/client-s3@3.1157.0':
     dependencies:
@@ -3088,6 +3090,15 @@ snapshots:
       '@aws-sdk/nested-clients': 3.997.51
       '@aws-sdk/types': 3.975.0
       '@smithy/core': 3.37.0
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
+  '@aws-sdk/dsql-signer@3.1157.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.6
+      '@aws-sdk/credential-provider-node': 3.972.89
+      '@smithy/core': 3.37.0
+      '@smithy/signature-v4': 5.7.4
       '@smithy/types': 4.19.0
       tslib: 2.8.1
 

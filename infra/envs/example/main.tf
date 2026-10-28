@@ -75,8 +75,6 @@ variable "m2m_clients" {
 
 variable "database" {
   type = object({
-    min_capacity        = number
-    max_capacity        = number
     deletion_protection = bool
   })
 }

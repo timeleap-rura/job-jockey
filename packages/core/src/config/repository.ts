@@ -5,6 +5,7 @@ import {
   auditLogs,
   configRevisions,
   jobs,
+  locks,
   notificationDestinations,
   pipelines,
   schedules,
@@ -16,11 +17,13 @@ import { schedulerNameFor } from "./scheduler-name.ts";
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Queryable = Db | Tx;
 
-// Serializes concurrent applies (e.g. two merges deploying at once).
-const APPLY_LOCK_KEY = 7_315_204_811;
-
+// Serializes concurrent applies (e.g. two merges deploying at once). On Aurora DSQL the later one
+// fails at commit and is retried from the start (db/client.ts), so it plans against what the
+// first one wrote.
 export async function lockForApply(tx: Tx) {
-  await tx.execute(sql`select pg_advisory_xact_lock(${APPLY_LOCK_KEY})`);
+  const [lock] = await tx.select().from(locks).where(eq(locks.name, "config-apply")).for("update");
+  if (!lock)
+    throw new Error('the "config-apply" lock row is missing (it is made by the migrations)');
 }
 
 export async function loadCurrentState(db: Queryable): Promise<CurrentState> {

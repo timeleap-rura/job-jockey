@@ -1,2 +1,0 @@
-ALTER TABLE "pipeline_runs" ADD COLUMN "retry_of" uuid;--> statement-breakpoint
-ALTER TABLE "pipeline_runs" ADD CONSTRAINT "pipeline_runs_retry_of_pipeline_runs_id_fk" FOREIGN KEY ("retry_of") REFERENCES "public"."pipeline_runs"("id") ON DELETE no action ON UPDATE no action;

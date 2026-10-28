@@ -36,14 +36,14 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 
 `pnpm dev` は次をまとめて起動する。
 
-| 役割       | ローカル                                                                                                                   | AWS での実体                        |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| コンソール | Vite (`:5173`、HMR)                                                                                                        | S3 + CloudFront                     |
-| API        | `packages/local-stack` (`:8787`)。`apps/api` の変更で自動再起動する                                                        | Internal ALB → Lambda               |
-| 認証       | モック OIDC プロバイダー (`:4174`)。誰でも即ログインできる                                                                 | Cognito + Google Workspace SAML     |
-| DB         | Docker の PostgreSQL 18 (`:54329`)。起動時にマイグレーションを当てる                                                       | Aurora Serverless v2 (RDS Data API) |
-| AWS        | Docker の [MiniStack](https://github.com/ministackorg/ministack) (`:45660`)。`infra/envs/local` を Terraform で apply する | EventBridge Scheduler など          |
-| 設定       | `packages/local-stack/config` のサンプル設定を反映する                                                                     | `config/`                           |
+| 役割       | ローカル                                                                                                                   | AWS での実体                    |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| コンソール | Vite (`:5173`、HMR)                                                                                                        | S3 + CloudFront                 |
+| API        | `packages/local-stack` (`:8787`)。`apps/api` の変更で自動再起動する                                                        | Internal ALB → Lambda           |
+| 認証       | モック OIDC プロバイダー (`:4174`)。誰でも即ログインできる                                                                 | Cognito + Google Workspace SAML |
+| DB         | Docker の PostgreSQL 16 (`:54329`)。起動時にマイグレーションを当てる                                                       | Aurora DSQL                     |
+| AWS        | Docker の [MiniStack](https://github.com/ministackorg/ministack) (`:45660`)。`infra/envs/local` を Terraform で apply する | EventBridge Scheduler など      |
+| 設定       | `packages/local-stack/config` のサンプル設定を反映する                                                                     | `config/`                       |
 - コンソール (`http://localhost:5173`) では、ジョブ・パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run のグラフと再実行、ログ、監査ログを見られる (画面の一覧は docs/design.md §4)。
 - Slack 通知は local-stack が受ける (サンプルのジョブ `extract` は失敗すると `local-alerts` に通知する)。届いたものは local-stack のログ (`Slack ...`) と `curl -s localhost:8787/__dev/slack` で見られる。
 - Vite が `/api`、`/config.json`、`/__dev` を local-stack に proxy するので、CloudFront と同じく同一オリジンで動く。
@@ -190,7 +190,7 @@ e2e の内訳:
   - Cognito の代わりのモック OIDC プロバイダー
   - CloudFront の代わりのサーバー (`/api/*` を Hono アプリに、それ以外をビルド済みのコンソールに振り分ける)
   - `pnpm dev` と同じ PostgreSQL と MiniStack (`infra/envs/local` とサンプル設定を反映したもの) を、Docker のコンテナで新しく立てる
-- **integration / migrations**: Lambda に同梱されるマイグレーションを、Docker の PostgreSQL 18 (Aurora と同じメジャーバージョン) に適用し、制約を確認する。
+- **integration / migrations**: Lambda に同梱されるマイグレーションを、Docker の PostgreSQL 16 (Aurora DSQL の互換バージョン) に適用し、制約と、競合したトランザクションのやり直しを確認する。
 - **integration / bundles**: Terraform が zip するビルド済み Lambda バンドルを読み込み、ALB / Cognito 形式のイベントで呼び出す。
 - **integration / aws-adapters**: AWS アダプター (ポートの AWS 実装) を MiniStack に対して動かす。ユニットテストではインメモリ実装に置き換えている部分。
 - **integration / config-sync**: PostgreSQL と、`infra/envs/local` を apply した MiniStack に対して、config-apply / config-plan / reconciler のバンドルと `jojo` CLI を動かす。
@@ -200,7 +200,7 @@ e2e の内訳:
 - **integration / retention**: PostgreSQL と MiniStack に対して retention のバンドルを動かし、古い実行・パイプライン run が S3 に書き出されてから消えること、古い Idempotency-Key が消えることを確認する。
 
 ローカルでは再現できず、カバーしていないもの:
-- RDS Data API ドライバーの挙動
+- Aurora DSQL 固有の挙動 (OCC による競合、非同期のインデックス作成、IAM 認証。DSQL 向けの SQL の変換と、使えない構文の検出はユニットテストでカバーする)
 - ジョブのタイムアウト (MiniStack は `TimeoutSecondsPath` を守らない。記録の処理はユニットテストでカバーする)
 - ECS のジョブの実行 (MiniStack に Docker ソケットを渡さないため。ユニットテストでカバーする)
 - MiniStack と AWS の差 (docs/design.md §2.9 の表)

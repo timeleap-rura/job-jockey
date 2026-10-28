@@ -28,9 +28,8 @@ m2m_clients = {
   github-actions = ["read", "execute"]
 }
 
+# Aurora DSQL (billed by use; nothing to size).
 database = {
-  min_capacity        = 0 # auto-pause
-  max_capacity        = 2
   deletion_protection = false
 }
 

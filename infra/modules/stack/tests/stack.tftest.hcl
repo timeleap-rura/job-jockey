@@ -45,10 +45,10 @@ mock_provider "aws" {
   mock_resource "aws_cloudwatch_event_rule" {
     defaults = { arn = "arn:aws:events:ap-northeast-1:000000000000:rule/mock" }
   }
-  mock_resource "aws_rds_cluster" {
+  mock_resource "aws_dsql_cluster" {
     defaults = {
-      arn                = "arn:aws:rds:ap-northeast-1:000000000000:cluster:job-jockey-test"
-      master_user_secret = [{ secret_arn = "arn:aws:secretsmanager:ap-northeast-1:000000000000:secret:db" }]
+      arn        = "arn:aws:dsql:ap-northeast-1:000000000000:cluster/abcdefghijklmnopqrstuvwxyz"
+      identifier = "abcdefghijklmnopqrstuvwxyz"
     }
   }
   mock_resource "aws_cloudfront_distribution" {
@@ -153,8 +153,6 @@ variables {
   cognito_domain_prefix = "job-jockey-test"
   role_group_mapping    = { operator = ["job-operators"] }
   database = {
-    min_capacity        = 0
-    max_capacity        = 2
     deletion_protection = false
   }
 }
@@ -285,5 +283,25 @@ run "the_api_knows_what_retention_archived" {
   assert {
     condition     = module.api.environment.EXECUTION_RETENTION_DAYS == "90"
     error_message = "The API must answer executions older than the retention period as archived."
+  }
+}
+
+run "the_lambdas_reach_the_dsql_cluster" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in [module.api.environment, module.migrate.environment, module.runner.orchestrator_environment, module.config_sync.reconciler_environment] :
+      env.DSQL_ENDPOINT == "abcdefghijklmnopqrstuvwxyz.dsql.ap-northeast-1.on.aws"
+    ])
+    error_message = "The Lambdas must connect to the stack's DSQL cluster."
+  }
+
+  assert {
+    condition = alltrue([
+      for jsons in [module.api.policy_jsons, module.migrate.policy_jsons, module.runner.orchestrator_policy_jsons, module.config_sync.reconciler_policy_jsons] :
+      contains(jsons, module.database.connect_policy_json)
+    ])
+    error_message = "The Lambdas must be allowed to connect to the cluster."
   }
 }

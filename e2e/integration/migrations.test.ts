@@ -1,13 +1,12 @@
 // Applies the migrations exactly as bundled into the migrate Lambda, through the same
-// runMigrations() it calls, to a real PostgreSQL with the same major version as the Aurora cluster.
-// In AWS the driver is the RDS Data API, which has no local equivalent; locally (and here) it is
-// node-postgres, but the SQL and the journal are the same files.
+// runMigrations() it calls, to a real PostgreSQL of the version Aurora DSQL is compatible with.
+// Aurora DSQL has no local equivalent; here the statements are applied as they are, where DSQL gets
+// them in its own form (toDsql in db/migrate.ts, checked by the unit tests), one at a time either way.
 import { readFileSync } from "node:fs";
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runMigrations } from "@job-jockey/core/db";
+import { createDb, MIGRATIONS_TABLE, runMigrations, schema } from "@job-jockey/core/db";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { eq, sql } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bundles } from "../support/paths.ts";
@@ -18,7 +17,7 @@ let container: StartedPostgreSqlContainer;
 let pool: pg.Pool;
 
 beforeAll(async () => {
-  container = await new PostgreSqlContainer("postgres:18-alpine").start();
+  container = await new PostgreSqlContainer("postgres:16-alpine").start();
   pool = new pg.Pool({ connectionString: container.getConnectionUri() });
 });
 
@@ -48,7 +47,9 @@ describe("database migrations", () => {
       "config_revisions",
       "executions",
       "idempotency_keys",
+      MIGRATIONS_TABLE,
       "jobs",
+      "locks",
       "notification_destinations",
       "pipeline_run_nodes",
       "pipeline_runs",
@@ -63,7 +64,7 @@ describe("database migrations", () => {
       migrationsFolder,
     );
     const [{ count }] = (await query<{ count: string }>(
-      "select count(*) from drizzle.__drizzle_migrations",
+      `select count(*) from ${MIGRATIONS_TABLE} where finished_at is not null`,
     )) as [{ count: string }];
     const journal = JSON.parse(
       readFileSync(join(migrationsFolder, "meta/_journal.json"), "utf8"),
@@ -94,7 +95,7 @@ describe("database migrations", () => {
       `insert into jobs (name, owner_team, runner, target, timeout_sec, concurrency)
        values ('x', 'team', 'k8s', '{}', 60, '{}')`,
       [],
-      "22P02", // invalid_text_representation
+      "23514", // check_violation
     );
   });
 
@@ -124,54 +125,41 @@ describe("database migrations", () => {
     await expectViolation(insert, [job.id, null], "23505");
   });
 
-  it("do not notify runs that finished before notifications existed", async () => {
-    // A database migrated up to just before notifications, with a finished execution in it.
-    await query("create database before_notifications");
-    const url = container.getConnectionUri().replace(/\/[^/]+$/, "/before_notifications");
-    const partial = await mkdtemp(join(tmpdir(), "migrations-"));
-    await cp(migrationsFolder, partial, { recursive: true });
-    const journalPath = join(partial, "meta/_journal.json");
-    const journal = JSON.parse(await readFile(journalPath, "utf8")) as {
-      entries: { tag: string }[];
-    };
-    const index = journal.entries.findIndex((e) => e.tag.endsWith("_notifications"));
-    expect(index).toBeGreaterThan(0);
-    await writeFile(
-      journalPath,
-      JSON.stringify({ ...journal, entries: journal.entries.slice(0, index) }),
-    );
-    await runMigrations({ driver: "postgres", url }, partial);
-    const before = new pg.Pool({ connectionString: url });
-    try {
-      const [job] = (
-        await before.query(
-          `insert into jobs (name, owner_team, runner, target, timeout_sec, concurrency)
-           values ('old', 't', 'lambda', '{}', 60, '{}') returning id`,
-        )
-      ).rows as [{ id: string }];
-      await before.query(
-        `insert into executions (job_id, trigger, triggered_by, status, finished_at)
-         values ($1, 'manual', 'alice', 'FAILED', now()), ($1, 'manual', 'alice', 'RUNNING', null)`,
-        [job.id],
-      );
-      await runMigrations({ driver: "postgres", url }, migrationsFolder);
-      const rows = (
-        await before.query("select status, notified_at from executions order by status::text")
-      ).rows as { status: string; notified_at: Date | null }[];
-      expect(rows.map((r) => [r.status, r.notified_at instanceof Date])).toEqual([
-        ["FAILED", true],
-        ["RUNNING", false],
-      ]);
-    } finally {
-      await before.end();
-    }
-  });
-
   it("scope idempotency keys per principal", async () => {
     const insert = `insert into idempotency_keys (principal, key, request_hash, response)
                     values ($1, 'k1', 'h', '{}')`;
     await query(insert, ["alice"]);
     await query(insert, ["bob"]);
     await expectViolation(insert, ["alice"], "23505");
+  });
+
+  it("retry transactions that conflict, as Aurora DSQL makes them", async () => {
+    // Repeatable read (DSQL's only isolation level) fails the later of two transactions that
+    // change the same row with a serialization failure, as DSQL does; createDb runs them again.
+    const db = createDb({ driver: "postgres", url: container.getConnectionUri() });
+    const [job] = (await insertJob("contended")) as [{ id: string }];
+    const bump = () =>
+      db.transaction(
+        async (tx) => {
+          const [row] = await tx
+            .select({ timeoutSec: schema.jobs.timeoutSec })
+            .from(schema.jobs)
+            .where(eq(schema.jobs.id, job.id))
+            .for("update");
+          await tx.execute(sql`select pg_sleep(0.05)`);
+          await tx
+            .update(schema.jobs)
+            .set({ timeoutSec: (row?.timeoutSec ?? 0) + 1 })
+            .where(eq(schema.jobs.id, job.id));
+        },
+        { isolationLevel: "repeatable read" },
+      );
+    await Promise.all(Array.from({ length: 5 }, bump));
+    const [{ timeout_sec }] = (await query<{ timeout_sec: number }>(
+      "select timeout_sec from jobs where id = $1",
+      [job.id],
+    )) as [{ timeout_sec: number }];
+    expect(timeout_sec).toBe(60 + 5);
+    await (db as unknown as { $client: pg.Pool }).$client.end();
   });
 });

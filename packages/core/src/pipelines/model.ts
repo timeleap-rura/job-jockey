@@ -3,10 +3,10 @@
 // finish (docs/design.md §2.5).
 import { z } from "zod";
 import type { PipelineNode } from "../config/model.ts";
-import type { pipelineNodeStatus } from "../db/schema.ts";
+import type { pipelineNodeStatuses } from "../db/schema.ts";
 import type { ExecutionStatus } from "../executions/model.ts";
 
-export type NodeStatus = (typeof pipelineNodeStatus.enumValues)[number];
+export type NodeStatus = (typeof pipelineNodeStatuses)[number];
 
 // Input of the pipeline-starter Lambda, from EventBridge Scheduler (config/sync.ts).
 export const starterInputSchema = z.object({

@@ -2,9 +2,9 @@
 // recorded about each run (docs/design.md §2.3).
 import { z } from "zod";
 import type { EcsTarget, LambdaTarget } from "../config/schema.ts";
-import type { executionStatus } from "../db/schema.ts";
+import type { executionStatuses } from "../db/schema.ts";
 
-export type ExecutionStatus = (typeof executionStatus.enumValues)[number];
+export type ExecutionStatus = (typeof executionStatuses)[number];
 
 export const ACTIVE_STATUSES = ["PENDING", "RUNNING"] as const satisfies ExecutionStatus[];
 export const isActive = (status: ExecutionStatus) =>

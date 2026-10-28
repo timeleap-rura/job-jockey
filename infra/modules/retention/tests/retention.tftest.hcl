@@ -26,10 +26,10 @@ override_data {
 }
 
 variables {
-  name                 = "job-jockey-test"
-  source_dir           = "dist/retention"
-  environment          = { DATABASE_URL = "postgres://test" }
-  data_api_policy_json = "{\"Statement\":\"data-api\"}"
+  name           = "job-jockey-test"
+  source_dir     = "dist/retention"
+  environment    = { DATABASE_URL = "postgres://test" }
+  db_policy_json = "{\"Statement\":\"db\"}"
 }
 
 run "retention_writes_to_its_archive_bucket" {
@@ -46,7 +46,7 @@ run "retention_writes_to_its_archive_bucket" {
   }
 
   assert {
-    condition     = contains(module.function.policy_jsons, var.data_api_policy_json) && length(module.function.policy_jsons) == 2
+    condition     = contains(module.function.policy_jsons, var.db_policy_json) && length(module.function.policy_jsons) == 2
     error_message = "The function only needs the database and to write archived objects."
   }
 

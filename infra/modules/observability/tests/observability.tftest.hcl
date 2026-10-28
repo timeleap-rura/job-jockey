@@ -24,7 +24,7 @@ variables {
   job_runner_arn           = "arn:aws:states:ap-northeast-1:123456789012:stateMachine:job-runner"
   alb_arn_suffix           = "app/api/123"
   target_group_arn_suffix  = "targetgroup/api/456"
-  db_cluster_identifier    = "db"
+  dsql_cluster_identifier  = "db"
   alarm_emails             = ["oncall@example.com"]
   alarm_slack_channels     = { ops = { team_id = "T0123456789", channel_id = "C0123456789" } }
 }
@@ -46,7 +46,7 @@ run "every_system_lambda_and_dead_letter_queue_is_alarmed" {
     condition = alltrue(concat(
       [for a in values(aws_cloudwatch_metric_alarm.lambda_errors) : a.alarm_actions == toset([aws_sns_topic.alarms.arn])],
       [for a in values(aws_cloudwatch_metric_alarm.dead_letters) : a.alarm_actions == toset([aws_sns_topic.alarms.arn])],
-      [for a in [aws_cloudwatch_metric_alarm.api_5xx, aws_cloudwatch_metric_alarm.db_capacity, aws_cloudwatch_metric_alarm.reconciler_not_running] : a.alarm_actions == toset([aws_sns_topic.alarms.arn])],
+      [for a in [aws_cloudwatch_metric_alarm.api_5xx, aws_cloudwatch_metric_alarm.reconciler_not_running] : a.alarm_actions == toset([aws_sns_topic.alarms.arn])],
     ))
     error_message = "Every alarm must notify the alarm topic."
   }

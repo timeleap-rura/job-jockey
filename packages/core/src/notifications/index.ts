@@ -156,6 +156,9 @@ async function messagesFor(
 }
 
 // Queues the notifications of finished executions and pipeline runs that are not notified yet.
+// Claiming is a conditional UPDATE: of two sweeps at once, the later one claims nothing again
+// (PostgreSQL re-checks notified_at once the first commits; Aurora DSQL rejects it at commit, and
+// the statement is retried, db/client.ts).
 export async function queueFinishedNotifications(
   deps: NotificationDeps,
   { now = new Date(), limit = 100 }: { now?: Date; limit?: number } = {},
@@ -165,15 +168,17 @@ export async function queueFinishedNotifications(
     .update(executions)
     .set({ notifiedAt: now })
     .where(
-      inArray(
-        executions.id,
-        db
-          .select({ id: executions.id })
-          .from(executions)
-          .where(and(isNull(executions.notifiedAt), isNotNull(executions.finishedAt)))
-          .orderBy(asc(executions.finishedAt))
-          .limit(limit)
-          .for("update", { skipLocked: true }),
+      and(
+        inArray(
+          executions.id,
+          db
+            .select({ id: executions.id })
+            .from(executions)
+            .where(and(isNull(executions.notifiedAt), isNotNull(executions.finishedAt)))
+            .orderBy(asc(executions.finishedAt))
+            .limit(limit),
+        ),
+        isNull(executions.notifiedAt),
       ),
     )
     .returning({ id: executions.id });
@@ -181,15 +186,17 @@ export async function queueFinishedNotifications(
     .update(pipelineRuns)
     .set({ notifiedAt: now })
     .where(
-      inArray(
-        pipelineRuns.id,
-        db
-          .select({ id: pipelineRuns.id })
-          .from(pipelineRuns)
-          .where(and(isNull(pipelineRuns.notifiedAt), isNotNull(pipelineRuns.finishedAt)))
-          .orderBy(asc(pipelineRuns.finishedAt))
-          .limit(limit)
-          .for("update", { skipLocked: true }),
+      and(
+        inArray(
+          pipelineRuns.id,
+          db
+            .select({ id: pipelineRuns.id })
+            .from(pipelineRuns)
+            .where(and(isNull(pipelineRuns.notifiedAt), isNotNull(pipelineRuns.finishedAt)))
+            .orderBy(asc(pipelineRuns.finishedAt))
+            .limit(limit),
+        ),
+        isNull(pipelineRuns.notifiedAt),
       ),
     )
     .returning({ id: pipelineRuns.id });

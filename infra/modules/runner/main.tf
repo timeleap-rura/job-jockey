@@ -25,7 +25,7 @@ variable "pipeline_starter_source_dir" {
 }
 
 variable "environment" {
-  description = "Database settings for the Lambdas (DB_* for the Data API, or DATABASE_URL locally)."
+  description = "Database settings for the Lambdas (DSQL_ENDPOINT, or DATABASE_URL locally)."
   type        = map(string)
 }
 
@@ -47,7 +47,7 @@ variable "notification_policy_jsons" {
 }
 
 variable "db_policy_jsons" {
-  description = "Policies the Lambdas need to reach the database (the Data API policy; none locally)."
+  description = "Policies the Lambdas need to reach the database (connecting to the DSQL cluster; none locally)."
   type        = list(string)
   default     = []
 }

@@ -128,7 +128,8 @@ export async function finishAttempt(
   now: Date = new Date(),
 ): Promise<RunState> {
   const attempt = event.attempt ?? 1;
-  return db.transaction(async (tx) => {
+  // The transaction is tried again on conflicts (db/client.ts), so the span is recorded after it.
+  const { state, trace } = await db.transaction(async (tx) => {
     const [row] = await tx
       .select()
       .from(executions)
@@ -141,7 +142,7 @@ export async function finishAttempt(
     // A retried step, or an execution that something else (a stop) already finished: decide from
     // what is recorded.
     const recorded = attempts.find((a) => a.attempt === attempt);
-    if (recorded || row.status !== "RUNNING") return decide(row, recorded, attempt);
+    if (recorded || row.status !== "RUNNING") return { state: decide(row, recorded, attempt) };
 
     const result = interpret(event, snapshot);
     const entry: Attempt = {
@@ -171,9 +172,13 @@ export async function finishAttempt(
       })
       .where(and(eq(executions.id, row.id), eq(executions.status, "RUNNING")))
       .returning();
-    if (updated) traceAttempt(row, snapshot, entry, now);
-    return decide(updated ?? row, entry, attempt);
+    return {
+      state: decide(updated ?? row, entry, attempt),
+      trace: updated ? () => traceAttempt(row, snapshot, entry, now) : undefined,
+    };
   });
+  trace?.();
+  return state;
 }
 
 // The attempt's span has the id the job received as the parent of its own spans.

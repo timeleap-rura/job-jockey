@@ -2,10 +2,10 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   boolean,
+  check,
   index,
   integer,
   jsonb,
-  pgEnum,
   pgTable,
   primaryKey,
   text,
@@ -13,17 +13,27 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { uuidv7 } from "./uuid.ts";
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 };
 
-export const runnerType = pgEnum("runner_type", ["lambda", "ecs"]);
-export const scheduleTargetType = pgEnum("schedule_target_type", ["job", "pipeline"]);
-export const triggerType = pgEnum("trigger_type", ["scheduled", "manual", "pipeline"]);
-export const actorType = pgEnum("actor_type", ["user", "client", "ci", "system"]);
-export const executionStatus = pgEnum("execution_status", [
+// UUIDv7 made by the application (Aurora DSQL has no uuidv7()). The database default only covers
+// rows inserted by hand.
+const id = () =>
+  uuid("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`)
+    .$defaultFn(() => uuidv7());
+
+// Aurora DSQL has no enum types (CREATE TYPE), so these are text columns with a CHECK constraint.
+export const runnerTypes = ["lambda", "ecs"] as const;
+export const scheduleTargetTypes = ["job", "pipeline"] as const;
+export const triggerTypes = ["scheduled", "manual", "pipeline"] as const;
+export const actorTypes = ["user", "client", "ci", "system"] as const;
+export const executionStatuses = [
   "PENDING",
   "RUNNING",
   "SUCCEEDED",
@@ -31,20 +41,20 @@ export const executionStatus = pgEnum("execution_status", [
   "TIMED_OUT",
   "ABORTED",
   "SKIPPED",
-]);
-export const pipelineNodeStatus = pgEnum("pipeline_node_status", [
-  "PENDING",
-  "RUNNING",
-  "SUCCEEDED",
-  "FAILED",
-  "TIMED_OUT",
-  "ABORTED",
-  "SKIPPED",
-  "UPSTREAM_FAILED",
-]);
+] as const;
+export const pipelineNodeStatuses = [...executionStatuses, "UPSTREAM_FAILED"] as const;
+
+const oneOf = (name: string, column: AnyPgColumn, values: readonly string[]) =>
+  check(
+    name,
+    sql`${column} in (${sql.join(
+      values.map((v) => sql.raw(`'${v}'`)),
+      sql`, `,
+    )})`,
+  );
 
 export const configRevisions = pgTable("config_revisions", {
-  id: uuid("id").primaryKey().default(sql`uuidv7()`),
+  id: id(),
   gitSha: text("git_sha").notNull(),
   appliedBy: text("applied_by").notNull(),
   appliedAt: timestamp("applied_at", { withTimezone: true }).notNull().defaultNow(),
@@ -54,11 +64,11 @@ export const configRevisions = pgTable("config_revisions", {
 export const jobs = pgTable(
   "jobs",
   {
-    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    id: id(),
     name: text("name").notNull(),
     description: text("description"),
     ownerTeam: text("owner_team").notNull(),
-    runner: runnerType("runner").notNull(),
+    runner: text("runner", { enum: runnerTypes }).notNull(),
     target: jsonb("target").notNull(),
     defaultInput: jsonb("default_input").notNull().default({}),
     timeoutSec: integer("timeout_sec").notNull(),
@@ -71,13 +81,16 @@ export const jobs = pgTable(
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [uniqueIndex("jobs_name_active_uq").on(t.name).where(sql`${t.deletedAt} is null`)],
+  (t) => [
+    uniqueIndex("jobs_name_active_uq").on(t.name).where(sql`${t.deletedAt} is null`),
+    oneOf("jobs_runner_check", t.runner, runnerTypes),
+  ],
 );
 
 export const pipelines = pgTable(
   "pipelines",
   {
-    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    id: id(),
     name: text("name").notNull(),
     description: text("description"),
     ownerTeam: text("owner_team").notNull(),
@@ -96,8 +109,8 @@ export const pipelines = pgTable(
 export const schedules = pgTable(
   "schedules",
   {
-    id: uuid("id").primaryKey().default(sql`uuidv7()`),
-    targetType: scheduleTargetType("target_type").notNull(),
+    id: id(),
+    targetType: text("target_type", { enum: scheduleTargetTypes }).notNull(),
     targetId: uuid("target_id").notNull(),
     name: text("name").notNull(),
     description: text("description"),
@@ -119,11 +132,12 @@ export const schedules = pgTable(
     uniqueIndex("schedules_scheduler_name_active_uq")
       .on(t.schedulerName)
       .where(sql`${t.deletedAt} is null`),
+    oneOf("schedules_target_type_check", t.targetType, scheduleTargetTypes),
   ],
 );
 
 export const notificationDestinations = pgTable("notification_destinations", {
-  id: uuid("id").primaryKey().default(sql`uuidv7()`),
+  id: id(),
   name: text("name").notNull().unique(),
   type: text("type").notNull(),
   secretName: text("secret_name").notNull(),
@@ -134,15 +148,15 @@ export const notificationDestinations = pgTable("notification_destinations", {
 export const pipelineRuns = pgTable(
   "pipeline_runs",
   {
-    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    id: id(),
     pipelineId: uuid("pipeline_id")
       .notNull()
       .references(() => pipelines.id),
     scheduleId: uuid("schedule_id").references(() => schedules.id),
-    trigger: triggerType("trigger").notNull(),
+    trigger: text("trigger", { enum: triggerTypes }).notNull(),
     triggeredBy: text("triggered_by").notNull(),
     override: jsonb("override"),
-    status: executionStatus("status").notNull(),
+    status: text("status", { enum: executionStatuses }).notNull(),
     pipelineSnapshot: jsonb("pipeline_snapshot").notNull(),
     // The run this one retries from its failed nodes (POST /pipeline-runs/{id}/retry).
     retryOf: uuid("retry_of").references((): AnyPgColumn => pipelineRuns.id),
@@ -168,24 +182,26 @@ export const pipelineRuns = pgTable(
     uniqueIndex("pipeline_runs_schedule_time_uq")
       .on(t.scheduleId, t.scheduledAt)
       .where(sql`${t.scheduleId} is not null and ${t.scheduledAt} is not null`),
+    oneOf("pipeline_runs_trigger_check", t.trigger, triggerTypes),
+    oneOf("pipeline_runs_status_check", t.status, executionStatuses),
   ],
 );
 
 export const executions = pgTable(
   "executions",
   {
-    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    id: id(),
     jobId: uuid("job_id")
       .notNull()
       .references(() => jobs.id),
     scheduleId: uuid("schedule_id").references(() => schedules.id),
-    trigger: triggerType("trigger").notNull(),
+    trigger: text("trigger", { enum: triggerTypes }).notNull(),
     triggeredBy: text("triggered_by").notNull(),
     pipelineRunId: uuid("pipeline_run_id").references(() => pipelineRuns.id),
     nodeId: text("node_id"),
     override: jsonb("override"),
     sfnExecutionArn: text("sfn_execution_arn").unique(),
-    status: executionStatus("status").notNull(),
+    status: text("status", { enum: executionStatuses }).notNull(),
     jobSnapshot: jsonb("job_snapshot"),
     error: jsonb("error"),
     // What the job returned (Lambda payload), and each try of the run with what is needed to find
@@ -214,6 +230,8 @@ export const executions = pgTable(
     index("executions_unnotified_idx")
       .on(t.finishedAt)
       .where(sql`${t.notifiedAt} is null and ${t.finishedAt} is not null`),
+    oneOf("executions_trigger_check", t.trigger, triggerTypes),
+    oneOf("executions_status_check", t.status, executionStatuses),
   ],
 );
 
@@ -224,26 +242,32 @@ export const pipelineRunNodes = pgTable(
       .notNull()
       .references(() => pipelineRuns.id),
     nodeId: text("node_id").notNull(),
-    status: pipelineNodeStatus("status").notNull(),
+    status: text("status", { enum: pipelineNodeStatuses }).notNull(),
     executionId: uuid("execution_id").references(() => executions.id),
     ...timestamps,
   },
-  (t) => [primaryKey({ columns: [t.pipelineRunId, t.nodeId] })],
+  (t) => [
+    primaryKey({ columns: [t.pipelineRunId, t.nodeId] }),
+    oneOf("pipeline_run_nodes_status_check", t.status, pipelineNodeStatuses),
+  ],
 );
 
 export const auditLogs = pgTable(
   "audit_logs",
   {
-    id: uuid("id").primaryKey().default(sql`uuidv7()`),
+    id: id(),
     actor: text("actor").notNull(),
-    actorType: actorType("actor_type").notNull(),
+    actorType: text("actor_type", { enum: actorTypes }).notNull(),
     action: text("action").notNull(),
     resourceType: text("resource_type").notNull(),
     resourceId: text("resource_id"),
     detail: jsonb("detail"),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("audit_logs_at_idx").on(t.at)],
+  (t) => [
+    index("audit_logs_at_idx").on(t.at),
+    oneOf("audit_logs_actor_type_check", t.actorType, actorTypes),
+  ],
 );
 
 // Idempotency-Key for manual runs (POST /jobs/{name}/runs, /pipelines/{name}/runs).
@@ -258,3 +282,10 @@ export const idempotencyKeys = pgTable(
   },
   (t) => [primaryKey({ columns: [t.principal, t.key] })],
 );
+
+// Rows that transactions select FOR UPDATE to run one at a time (Aurora DSQL has no advisory locks).
+// Under optimistic concurrency the later one fails at commit and is retried (db/client.ts). The
+// rows are inserted by the migrations.
+export const locks = pgTable("locks", {
+  name: text("name").primaryKey(),
+});

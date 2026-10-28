@@ -1,7 +1,7 @@
 # Dashboard and alarms for the system itself (docs/design.md §2.10). Failures of jobs are reported
 # to their owners through Slack notifications; these alarms are about the scheduler: its Lambdas
-# failing, messages it could not deliver, the API answering with errors, the reconciler not
-# running, and the database running out of capacity.
+# failing, messages it could not deliver, the API answering with errors, and the reconciler not
+# running. The database (Aurora DSQL) has no capacity to run out of; its use is on the dashboard.
 terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
@@ -44,7 +44,7 @@ variable "target_group_arn_suffix" {
   type = string
 }
 
-variable "db_cluster_identifier" {
+variable "dsql_cluster_identifier" {
   type = string
 }
 
@@ -209,22 +209,6 @@ resource "aws_cloudwatch_metric_alarm" "api_5xx" {
   ok_actions          = local.alarm.ok_actions
 }
 
-resource "aws_cloudwatch_metric_alarm" "db_capacity" {
-  alarm_name          = "${var.name}-db-capacity"
-  alarm_description   = "Aurora Serverless is near its maximum capacity (ACUUtilization); raise max_capacity."
-  namespace           = "AWS/RDS"
-  metric_name         = "ACUUtilization"
-  dimensions          = { DBClusterIdentifier = var.db_cluster_identifier }
-  statistic           = "Average"
-  period              = 300
-  evaluation_periods  = 3
-  threshold           = 90
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "notBreaching"
-  alarm_actions       = local.alarm.alarm_actions
-  ok_actions          = local.alarm.ok_actions
-}
-
 resource "aws_cloudwatch_dashboard" "this" {
   dashboard_name = var.name
   dashboard_body = jsonencode({
@@ -278,12 +262,16 @@ resource "aws_cloudwatch_dashboard" "this" {
       {
         type = "metric", x = 0, y = 12, width = 12, height = 6
         properties = {
-          title  = "Database (Aurora Serverless v2)"
+          # DPUs are what the cluster is billed by; conflicts are retried (db/client.ts), and only
+          # fail a Lambda when they keep happening.
+          title  = "Database (Aurora DSQL)"
           region = local.region
           period = 300
+          stat   = "Sum"
           metrics = [
-            ["AWS/RDS", "ServerlessDatabaseCapacity", "DBClusterIdentifier", var.db_cluster_identifier, { stat = "Average" }],
-            ["AWS/RDS", "ACUUtilization", "DBClusterIdentifier", var.db_cluster_identifier, { stat = "Average", yAxis = "right" }],
+            ["AWS/AuroraDSQL", "TotalDPU", "ResourceId", var.dsql_cluster_identifier],
+            ["AWS/AuroraDSQL", "TotalTransactions", "ResourceId", var.dsql_cluster_identifier, { yAxis = "right" }],
+            ["AWS/AuroraDSQL", "OccConflicts", "ResourceId", var.dsql_cluster_identifier, { yAxis = "right" }],
           ]
         }
       },

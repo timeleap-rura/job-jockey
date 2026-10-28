@@ -1,5 +1,5 @@
 {
-  "id": "ee1d5103-00c4-4d1e-b7dc-18e31962f1cc",
+  "id": "9f7aac11-9d4f-4f2d-9056-3b591e26bde4",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -23,8 +23,7 @@
         },
         "actor_type": {
           "name": "actor_type",
-          "type": "actor_type",
-          "typeSchema": "public",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -81,7 +80,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "audit_logs_actor_type_check": {
+          "name": "audit_logs_actor_type_check",
+          "value": "\"audit_logs\".\"actor_type\" in ('user', 'client', 'ci', 'system')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.config_revisions": {
@@ -154,8 +158,7 @@
         },
         "trigger": {
           "name": "trigger",
-          "type": "trigger_type",
-          "typeSchema": "public",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -191,8 +194,7 @@
         },
         "status": {
           "name": "status",
-          "type": "execution_status",
-          "typeSchema": "public",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -208,17 +210,43 @@
           "primaryKey": false,
           "notNull": false
         },
-        "log_ref": {
-          "name": "log_ref",
+        "output": {
+          "name": "output",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "scheduled_at": {
           "name": "scheduled_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "queued_at": {
+          "name": "queued_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notified_at": {
+          "name": "notified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "long_running_notified": {
+          "name": "long_running_notified",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "started_at": {
           "name": "started_at",
@@ -284,6 +312,27 @@
           "method": "btree",
           "with": {}
         },
+        "executions_job_status_idx": {
+          "name": "executions_job_status_idx",
+          "columns": [
+            {
+              "expression": "job_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "executions_pipeline_run_idx": {
           "name": "executions_pipeline_run_idx",
           "columns": [
@@ -295,6 +344,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "executions_unnotified_idx": {
+          "name": "executions_unnotified_idx",
+          "columns": [
+            {
+              "expression": "finished_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"executions\".\"notified_at\" is null and \"executions\".\"finished_at\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -352,7 +417,16 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "executions_trigger_check": {
+          "name": "executions_trigger_check",
+          "value": "\"executions\".\"trigger\" in ('scheduled', 'manual', 'pipeline')"
+        },
+        "executions_status_check": {
+          "name": "executions_status_check",
+          "value": "\"executions\".\"status\" in ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMED_OUT', 'ABORTED', 'SKIPPED')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.idempotency_keys": {
@@ -438,8 +512,7 @@
         },
         "runner": {
           "name": "runner",
-          "type": "runner_type",
-          "typeSchema": "public",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -558,6 +631,30 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
+      "checkConstraints": {
+        "jobs_runner_check": {
+          "name": "jobs_runner_check",
+          "value": "\"jobs\".\"runner\" in ('lambda', 'ecs')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.locks": {
+      "name": "locks",
+      "schema": "",
+      "columns": {
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
     },
@@ -645,8 +742,7 @@
         },
         "status": {
           "name": "status",
-          "type": "pipeline_node_status",
-          "typeSchema": "public",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -711,7 +807,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "pipeline_run_nodes_status_check": {
+          "name": "pipeline_run_nodes_status_check",
+          "value": "\"pipeline_run_nodes\".\"status\" in ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMED_OUT', 'ABORTED', 'SKIPPED', 'UPSTREAM_FAILED')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.pipeline_runs": {
@@ -739,8 +840,7 @@
         },
         "trigger": {
           "name": "trigger",
-          "type": "trigger_type",
-          "typeSchema": "public",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -758,8 +858,7 @@
         },
         "status": {
           "name": "status",
-          "type": "execution_status",
-          "typeSchema": "public",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -768,6 +867,31 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "retry_of": {
+          "name": "retry_of",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notified_at": {
+          "name": "notified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "long_running_notified": {
+          "name": "long_running_notified",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "scheduled_at": {
           "name": "scheduled_at",
@@ -823,6 +947,80 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "pipeline_runs_pipeline_status_idx": {
+          "name": "pipeline_runs_pipeline_status_idx",
+          "columns": [
+            {
+              "expression": "pipeline_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pipeline_runs_status_idx": {
+          "name": "pipeline_runs_status_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pipeline_runs_unnotified_idx": {
+          "name": "pipeline_runs_unnotified_idx",
+          "columns": [
+            {
+              "expression": "finished_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"pipeline_runs\".\"notified_at\" is null and \"pipeline_runs\".\"finished_at\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pipeline_runs_schedule_time_uq": {
+          "name": "pipeline_runs_schedule_time_uq",
+          "columns": [
+            {
+              "expression": "schedule_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "scheduled_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"pipeline_runs\".\"schedule_id\" is not null and \"pipeline_runs\".\"scheduled_at\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -851,12 +1049,34 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "pipeline_runs_retry_of_pipeline_runs_id_fk": {
+          "name": "pipeline_runs_retry_of_pipeline_runs_id_fk",
+          "tableFrom": "pipeline_runs",
+          "tableTo": "pipeline_runs",
+          "columnsFrom": [
+            "retry_of"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "pipeline_runs_trigger_check": {
+          "name": "pipeline_runs_trigger_check",
+          "value": "\"pipeline_runs\".\"trigger\" in ('scheduled', 'manual', 'pipeline')"
+        },
+        "pipeline_runs_status_check": {
+          "name": "pipeline_runs_status_check",
+          "value": "\"pipeline_runs\".\"status\" in ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMED_OUT', 'ABORTED', 'SKIPPED')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.pipelines": {
@@ -999,8 +1219,7 @@
         },
         "target_type": {
           "name": "target_type",
-          "type": "schedule_target_type",
-          "typeSchema": "public",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -1015,6 +1234,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "expression": {
           "name": "expression",
@@ -1060,6 +1285,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1076,8 +1307,8 @@
         }
       },
       "indexes": {
-        "schedules_target_name_uq": {
-          "name": "schedules_target_name_uq",
+        "schedules_target_name_active_uq": {
+          "name": "schedules_target_name_active_uq",
           "columns": [
             {
               "expression": "target_type",
@@ -1099,12 +1330,13 @@
             }
           ],
           "isUnique": true,
+          "where": "\"schedules\".\"deleted_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
         },
-        "schedules_scheduler_name_uq": {
-          "name": "schedules_scheduler_name_uq",
+        "schedules_scheduler_name_active_uq": {
+          "name": "schedules_scheduler_name_active_uq",
           "columns": [
             {
               "expression": "scheduler_name",
@@ -1114,6 +1346,7 @@
             }
           ],
           "isUnique": true,
+          "where": "\"schedules\".\"deleted_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1123,74 +1356,16 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "schedules_target_type_check": {
+          "name": "schedules_target_type_check",
+          "value": "\"schedules\".\"target_type\" in ('job', 'pipeline')"
+        }
+      },
       "isRLSEnabled": false
     }
   },
-  "enums": {
-    "public.actor_type": {
-      "name": "actor_type",
-      "schema": "public",
-      "values": [
-        "user",
-        "client",
-        "ci",
-        "system"
-      ]
-    },
-    "public.execution_status": {
-      "name": "execution_status",
-      "schema": "public",
-      "values": [
-        "PENDING",
-        "RUNNING",
-        "SUCCEEDED",
-        "FAILED",
-        "TIMED_OUT",
-        "ABORTED",
-        "SKIPPED"
-      ]
-    },
-    "public.pipeline_node_status": {
-      "name": "pipeline_node_status",
-      "schema": "public",
-      "values": [
-        "PENDING",
-        "RUNNING",
-        "SUCCEEDED",
-        "FAILED",
-        "TIMED_OUT",
-        "ABORTED",
-        "SKIPPED",
-        "UPSTREAM_FAILED"
-      ]
-    },
-    "public.runner_type": {
-      "name": "runner_type",
-      "schema": "public",
-      "values": [
-        "lambda",
-        "ecs"
-      ]
-    },
-    "public.schedule_target_type": {
-      "name": "schedule_target_type",
-      "schema": "public",
-      "values": [
-        "job",
-        "pipeline"
-      ]
-    },
-    "public.trigger_type": {
-      "name": "trigger_type",
-      "schema": "public",
-      "values": [
-        "scheduled",
-        "manual",
-        "pipeline"
-      ]
-    }
-  },
+  "enums": {},
   "schemas": {},
   "sequences": {},
   "roles": {},

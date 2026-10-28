@@ -40,8 +40,8 @@ resource "aws_internet_gateway" "this" {
   tags   = { Name = var.name }
 }
 
-# Private subnets only: the internal ALB and Aurora live here. Lambdas run outside the VPC and
-# reach AWS APIs (RDS Data API, Step Functions, ...) directly, so no NAT gateway is needed.
+# Private subnets only: the internal ALB lives here. Lambdas run outside the VPC and reach AWS
+# APIs (Step Functions, ...) and the Aurora DSQL endpoint directly, so no NAT gateway is needed.
 resource "aws_subnet" "private" {
   count             = length(local.azs)
   vpc_id            = aws_vpc.this.id

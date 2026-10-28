@@ -2,7 +2,7 @@
 // executions and pipeline runs that finished long ago. Those are written to S3 first, as gzipped
 // JSON Lines (one row per line, as Drizzle reads it), and deleted once the objects are written.
 import { gzipSync } from "node:zlib";
-import { and, asc, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, count, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { executions, idempotencyKeys, pipelineRunNodes, pipelineRuns } from "../db/schema.ts";
 import type { ArchiveStore } from "../ports/index.ts";
@@ -33,9 +33,12 @@ export type RetentionResult = ArchiveResult & { idempotencyKeys: number };
 // Executions (standalone) or pipeline runs (whole retry families) archived and deleted at a time.
 const EXECUTION_BATCH = 200;
 const FAMILY_BATCH = 20;
-// Rows read per query: the Data API returns at most 1 MiB, and an execution may carry 64 KiB of
-// output besides its job snapshot and attempts.
+// Rows read per query: an execution may carry 64 KiB of output besides its job snapshot and
+// attempts.
 const FETCH = 10;
+// Aurora DSQL modifies at most 3,000 rows in a transaction.
+const MAX_TRANSACTION_ROWS = 3_000;
+const KEY_DELETE_BATCH = 1_000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const daysBefore = (now: Date, days: number) => new Date(now.getTime() - days * DAY_MS);
@@ -68,11 +71,19 @@ export function wasArchived(id: string, now: Date, executionRetentionDays: numbe
 // A key only answers retries of the same request, which come within minutes. Keys of requests
 // that never completed (`pending`) are deleted too.
 export async function purgeIdempotencyKeys(db: Db, before: Date): Promise<number> {
-  const deleted = await db
-    .delete(idempotencyKeys)
-    .where(lt(idempotencyKeys.createdAt, before))
-    .returning({ key: idempotencyKeys.key });
-  return deleted.length;
+  for (let total = 0; ; ) {
+    const batch = db
+      .select({ principal: idempotencyKeys.principal, key: idempotencyKeys.key })
+      .from(idempotencyKeys)
+      .where(lt(idempotencyKeys.createdAt, before))
+      .limit(KEY_DELETE_BATCH);
+    const deleted = await db
+      .delete(idempotencyKeys)
+      .where(sql`(${idempotencyKeys.principal}, ${idempotencyKeys.key}) in (${batch})`)
+      .returning({ key: idempotencyKeys.key });
+    total += deleted.length;
+    if (deleted.length < KEY_DELETE_BATCH) return total;
+  }
 }
 
 // Archives and deletes the pipeline runs and executions that finished before `before`. A pipeline
@@ -122,14 +133,9 @@ async function archiveFamilies(
   { db, archive }: RetentionDeps,
   before: Date,
 ): Promise<Batch | null> {
-  const runIds = (
-    await db
-      .select({ id: pipelineRuns.id })
-      .from(pipelineRuns)
-      .where(sql`${pipelineRuns.id} in (${archivableFamilies(before, FAMILY_BATCH)})`)
-      .orderBy(asc(pipelineRuns.id))
-  ).map((r) => r.id);
-  if (runIds.length === 0) return null;
+  const picked = await pickFamilies(db, before);
+  if (!picked) return null;
+  const { runIds, executionIds } = picked;
   const runs = await fetchInChunks(runIds, (ids) =>
     db
       .select()
@@ -142,13 +148,6 @@ async function archiveFamilies(
     .from(pipelineRunNodes)
     .where(inArray(pipelineRunNodes.pipelineRunId, runIds))
     .orderBy(asc(pipelineRunNodes.pipelineRunId), asc(pipelineRunNodes.nodeId));
-  const executionIds = (
-    await db
-      .select({ id: executions.id })
-      .from(executions)
-      .where(inArray(executions.pipelineRunId, runIds))
-      .orderBy(asc(executions.id))
-  ).map((r) => r.id);
   const nodeExecutions = await fetchExecutions(db, executionIds);
   const objects =
     (await put(archive, "pipeline_runs", runs)) +
@@ -164,6 +163,40 @@ async function archiveFamilies(
     executions: executionIds.length,
     objects,
   };
+}
+
+// The runs of as many families (up to FAMILY_BATCH) as can be deleted in one transaction, and
+// their executions. A single family too big for that is an error: deleting it in parts would leave
+// it half archived.
+async function pickFamilies(db: Db, before: Date) {
+  for (let limit = FAMILY_BATCH; ; limit = Math.ceil(limit / 2)) {
+    const runIds = (
+      await db
+        .select({ id: pipelineRuns.id })
+        .from(pipelineRuns)
+        .where(sql`${pipelineRuns.id} in (${archivableFamilies(before, limit)})`)
+        .orderBy(asc(pipelineRuns.id))
+    ).map((r) => r.id);
+    if (runIds.length === 0) return null;
+    const executionIds = (
+      await db
+        .select({ id: executions.id })
+        .from(executions)
+        .where(inArray(executions.pipelineRunId, runIds))
+        .orderBy(asc(executions.id))
+    ).map((r) => r.id);
+    const [nodes] = await db
+      .select({ count: count() })
+      .from(pipelineRunNodes)
+      .where(inArray(pipelineRunNodes.pipelineRunId, runIds));
+    const rows = runIds.length + executionIds.length + (nodes?.count ?? 0);
+    if (rows <= MAX_TRANSACTION_ROWS) return { runIds, executionIds };
+    if (limit === 1) {
+      throw new Error(
+        `the pipeline runs retried from or as ${runIds[0]} have ${rows} rows, more than one transaction can delete (${MAX_TRANSACTION_ROWS})`,
+      );
+    }
+  }
 }
 
 // The ids of the runs in up to `limit` retry families (the run that is not a retry, and the runs

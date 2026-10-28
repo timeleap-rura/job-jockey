@@ -112,7 +112,59 @@ describe("purgeIdempotencyKeys", () => {
     expect(await purgeIdempotencyKeys(db, cutoff)).toBe(2);
     expect((await db.select().from(idempotencyKeys)).map((k) => k.key)).toEqual(["new"]);
   });
+
+  test("deletes in batches that fit in an Aurora DSQL transaction", async () => {
+    await db.insert(idempotencyKeys).values(
+      Array.from({ length: 2_500 }, (_, i) => ({
+        principal: "u",
+        key: `k${i}`,
+        requestHash: "h",
+        response: {},
+        createdAt: old,
+      })),
+    );
+    expect(await purgeIdempotencyKeys(db, cutoff)).toBe(2_500);
+    expect(await db.select().from(idempotencyKeys)).toEqual([]);
+  });
 });
+
+// A finished run with `width` nodes, each with its own execution.
+async function insertWideRun(width: number) {
+  const [run] = await db
+    .insert(pipelineRuns)
+    .values({
+      pipelineId: pipeline.id,
+      trigger: "manual",
+      triggeredBy: "user:alice",
+      pipelineSnapshot: { nodes: [] },
+      ...finished(old),
+    })
+    .returning({ id: pipelineRuns.id });
+  const runId = (run as { id: string }).id;
+  const nodeIds = Array.from({ length: width }, (_, i) => `n${i}`);
+  const rows = await db
+    .insert(executions)
+    .values(
+      nodeIds.map((nodeId) => ({
+        jobId: job.id,
+        trigger: "pipeline" as const,
+        triggeredBy: "pipeline",
+        pipelineRunId: runId,
+        nodeId,
+        ...finished(old),
+      })),
+    )
+    .returning({ id: executions.id, nodeId: executions.nodeId });
+  await db.insert(pipelineRunNodes).values(
+    rows.map((r) => ({
+      pipelineRunId: runId,
+      nodeId: r.nodeId as string,
+      status: "SUCCEEDED" as const,
+      executionId: r.id,
+    })),
+  );
+  return runId;
+}
 
 describe("archiveExecutions", () => {
   test("archives and deletes standalone executions that finished before the cutoff", async () => {
@@ -179,6 +231,27 @@ describe("archiveExecutions", () => {
     await expect(archiveExecutions({ db, archive }, cutoff)).rejects.toThrow("denied");
     expect(await db.select().from(pipelineRuns)).toHaveLength(1);
     expect(await db.select().from(executions)).toHaveLength(2);
+  });
+
+  test("deletes fewer families at a time when theirs are more rows than a transaction allows", async () => {
+    // 2,001 rows each, so not both in one transaction (3,000 rows on Aurora DSQL).
+    await insertWideRun(1_000);
+    await insertWideRun(1_000);
+    expect(await archiveExecutions({ db, archive }, cutoff)).toEqual({
+      pipelineRuns: 2,
+      executions: 2_000,
+      objects: 6,
+      done: true,
+    });
+    expect(await db.select().from(executions)).toEqual([]);
+  });
+
+  test("fails on a family too big for one transaction, deleting none of it", async () => {
+    const runId = await insertWideRun(1_500);
+    await expect(archiveExecutions({ db, archive }, cutoff)).rejects.toThrow(
+      `the pipeline runs retried from or as ${runId} have 3001 rows, more than one transaction can delete (3000)`,
+    );
+    expect(await db.select().from(pipelineRunNodes)).toHaveLength(1_500);
   });
 
   test("stops between batches when asked to, leaving the rest for the next run", async () => {

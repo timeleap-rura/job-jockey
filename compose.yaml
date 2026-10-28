@@ -3,8 +3,9 @@ name: job-jockey
 
 services:
   postgres:
-    # Same major version as the Aurora cluster (infra/modules/database).
-    image: postgres:18-alpine
+    # The PostgreSQL version Aurora DSQL is compatible with (infra/modules/database), so that what
+    # newer versions add (uuidv7(), for one) is not used by accident.
+    image: postgres:16-alpine
     environment:
       POSTGRES_USER: job_jockey
       POSTGRES_PASSWORD: job_jockey
@@ -12,7 +13,7 @@ services:
     ports:
       - "54329:5432"
     volumes:
-      - postgres18:/var/lib/postgresql
+      - postgres16:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U job_jockey -d job_jockey"]
       interval: 2s
@@ -49,4 +50,4 @@ services:
       - "16686:16686"
 
 volumes:
-  postgres18:
+  postgres16:

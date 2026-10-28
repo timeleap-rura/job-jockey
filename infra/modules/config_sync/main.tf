@@ -28,7 +28,7 @@ variable "environment" {
   type        = map(string)
 }
 
-variable "data_api_policy_json" {
+variable "db_policy_json" {
   type = string
 }
 
@@ -70,7 +70,7 @@ module "config_apply" {
   name         = "${var.name}-config-apply"
   source_dir   = var.config_apply_source_dir
   environment  = local.environment
-  policy_jsons = [var.data_api_policy_json, var.inspect_policy_json, var.sync_policy_json]
+  policy_jsons = [var.db_policy_json, var.inspect_policy_json, var.sync_policy_json]
   timeout      = 300
 }
 
@@ -80,7 +80,7 @@ module "config_plan" {
   name         = "${var.name}-config-plan"
   source_dir   = var.config_apply_source_dir
   environment  = merge(local.environment, { CONFIG_APPLY_MODE = "plan" })
-  policy_jsons = [var.data_api_policy_json, var.inspect_policy_json]
+  policy_jsons = [var.db_policy_json, var.inspect_policy_json]
   timeout      = 300
 }
 
@@ -89,7 +89,7 @@ module "reconciler" {
   name         = "${var.name}-reconciler"
   source_dir   = var.reconciler_source_dir
   environment  = merge(local.environment, var.notification_environment)
-  policy_jsons = concat([var.data_api_policy_json, var.sync_policy_json, var.executions_policy_json], var.notification_policy_jsons)
+  policy_jsons = concat([var.db_policy_json, var.sync_policy_json, var.executions_policy_json], var.notification_policy_jsons)
   timeout      = 300
 }
 

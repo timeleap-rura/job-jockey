@@ -40,7 +40,7 @@ variables {
   config_apply_source_dir = "dist/config-apply"
   reconciler_source_dir   = "dist/reconciler"
   environment             = { DATABASE_URL = "postgres://test", SCHEDULE_GROUP = "job-jockey-test" }
-  data_api_policy_json    = "{\"Statement\":\"data-api\"}"
+  db_policy_json          = "{\"Statement\":\"db\"}"
   sync_policy_json        = "{\"Statement\":\"sync\"}"
   inspect_policy_json     = "{\"Statement\":\"inspect\"}"
 
@@ -56,7 +56,7 @@ run "config_plan_cannot_apply_or_write_schedules" {
   }
 
   assert {
-    condition     = toset(module.config_plan.policy_jsons) == toset([var.data_api_policy_json, var.inspect_policy_json])
+    condition     = toset(module.config_plan.policy_jsons) == toset([var.db_policy_json, var.inspect_policy_json])
     error_message = "config-plan must not be able to write schedules."
   }
 }
@@ -67,13 +67,13 @@ run "config_apply_and_reconciler_can_sync" {
   assert {
     condition = (
       !can(module.config_apply.environment.CONFIG_APPLY_MODE) &&
-      toset(module.config_apply.policy_jsons) == toset([var.data_api_policy_json, var.inspect_policy_json, var.sync_policy_json])
+      toset(module.config_apply.policy_jsons) == toset([var.db_policy_json, var.inspect_policy_json, var.sync_policy_json])
     )
     error_message = "config-apply must apply, check job targets and write schedules."
   }
 
   assert {
-    condition     = toset(module.reconciler.policy_jsons) == toset([var.data_api_policy_json, var.sync_policy_json, var.executions_policy_json])
+    condition     = toset(module.reconciler.policy_jsons) == toset([var.db_policy_json, var.sync_policy_json, var.executions_policy_json])
     error_message = "The reconciler only needs the database, the schedules and to describe executions."
   }
 

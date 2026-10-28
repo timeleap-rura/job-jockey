@@ -50,7 +50,7 @@
       enabled: false,
     },
     {
-      // Same major version as the Aurora cluster (infra/modules/database).
+      // The PostgreSQL version Aurora DSQL is compatible with (compose.yaml).
       matchDatasources: ["docker"],
       matchPackageNames: ["postgres"],
       matchUpdateTypes: ["major"],

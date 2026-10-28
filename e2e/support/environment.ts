@@ -30,7 +30,7 @@ const DB = { user: "job_jockey", password: "job_jockey", name: "job_jockey" };
 export async function startLocalEnvironment(): Promise<LocalEnvironment> {
   const network = await new Network().start();
   const [postgres, ministack, jaeger] = await Promise.all([
-    new PostgreSqlContainer("postgres:18-alpine")
+    new PostgreSqlContainer("postgres:16-alpine")
       .withNetwork(network)
       .withNetworkAliases("postgres")
       .withUsername(DB.user)

@@ -19,7 +19,7 @@ variable "environment" {
   type        = map(string)
 }
 
-variable "data_api_policy_json" {
+variable "db_policy_json" {
   type = string
 }
 
@@ -104,7 +104,7 @@ module "function" {
     EXECUTION_RETENTION_DAYS       = tostring(var.execution_retention_days)
     IDEMPOTENCY_KEY_RETENTION_DAYS = tostring(var.idempotency_key_retention_days)
   })
-  policy_jsons = [var.data_api_policy_json, data.aws_iam_policy_document.write_archive.json]
+  policy_jsons = [var.db_policy_json, data.aws_iam_policy_document.write_archive.json]
   # It stops starting batches a minute before this; a backlog is worked off over several days.
   timeout = 900
 }

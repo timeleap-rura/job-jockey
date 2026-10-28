@@ -137,7 +137,8 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
   if (!parsed.success) throw new Error(`invalid job-runner input: ${parsed.error.message}`);
   const input = parsed.data;
 
-  return db.transaction(async (tx) => {
+  // The transaction is tried again on conflicts (db/client.ts), so the spans are recorded after it.
+  const { state, trace } = await db.transaction(async (tx) => {
     // Step Functions retries this step on errors, so an execution that was already prepared is
     // returned as it is. A queued one (still PENDING) comes back here after each wait.
     const [prepared] = await tx
@@ -145,13 +146,15 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
       .from(executions)
       .where(eq(executions.sfnExecutionArn, event.executionArn));
     if (prepared && prepared.status !== "PENDING") {
-      return runStateFor(prepared, nextAttempt(prepared));
+      return { state: runStateFor(prepared, nextAttempt(prepared)) };
     }
 
     const claimId = prepared?.id ?? (input.trigger !== "scheduled" ? input.executionId : undefined);
     const claimed = claimId ? await claim(tx, claimId) : undefined;
     // Stopped before it started, for example.
-    if (claimed && claimed.status !== "PENDING") return runStateFor(claimed, nextAttempt(claimed));
+    if (claimed && claimed.status !== "PENDING") {
+      return { state: runStateFor(claimed, nextAttempt(claimed)) };
+    }
 
     const jobId = claimed?.jobId ?? (input as { jobId: string }).jobId;
     const locking = Date.now();
@@ -166,12 +169,17 @@ export async function prepareRun(db: Db, event: PrepareEvent): Promise<RunState>
     const row = claimed
       ? await updateExecution(tx, claimed.id, values)
       : await insertExecution(tx, values, job, input, event);
-    tracePrepare(row, claimed, decision, { began, lockWaitMs });
+    const trace = () => tracePrepare(row, claimed, decision, { began, lockWaitMs });
     if (decision.action === "wait") {
-      return { executionId: row.id, action: "wait", waitSeconds: QUEUE_POLL_SECONDS };
+      return {
+        state: { executionId: row.id, action: "wait", waitSeconds: QUEUE_POLL_SECONDS } as const,
+        trace,
+      };
     }
-    return runStateFor(row, 1);
+    return { state: runStateFor(row, 1), trace };
   });
+  trace?.();
+  return state;
 }
 
 async function claim(tx: Tx, executionId: string): Promise<ExecutionRow> {
