@@ -91,7 +91,7 @@ run "spa_client_with_saml_uses_google_only" {
   }
 
   assert {
-    condition     = aws_cognito_user_pool_client.spa.supported_identity_providers == toset(["Google"])
+    condition     = aws_cognito_user_pool_client.spa.supported_identity_providers == toset(["GoogleWorkspace"])
     error_message = "With SAML configured the SPA client must only use Google."
   }
 
@@ -101,7 +101,7 @@ run "spa_client_with_saml_uses_google_only" {
   }
 
   assert {
-    condition     = output.identity_provider == "Google"
+    condition     = output.identity_provider == "GoogleWorkspace"
     error_message = "The console must be told to go straight to Google."
   }
 }

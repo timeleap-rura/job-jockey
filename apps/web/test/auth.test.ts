@@ -6,7 +6,7 @@ const config = {
   authority: "https://cognito-idp.ap-northeast-1.amazonaws.com/pool",
   clientId: "spa",
   cognitoDomain: "https://jobs.auth.ap-northeast-1.amazoncognito.com",
-  identityProvider: "Google",
+  identityProvider: "GoogleWorkspace",
 };
 
 afterEach(() => vi.restoreAllMocks());

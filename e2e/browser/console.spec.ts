@@ -26,7 +26,7 @@ test.describe("console sign-in", () => {
     expect(url.searchParams.get("response_type")).toBe("code");
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(url.searchParams.get("redirect_uri")).toBe(`${CONSOLE_URL}/auth/callback`);
-    expect(url.searchParams.get("identity_provider")).toBe("Google");
+    expect(url.searchParams.get("identity_provider")).toBe("GoogleWorkspace");
 
     await expect(signedIn(page)).toHaveText("google_alice");
     await expect(page.getByText("(operator)")).toBeVisible();

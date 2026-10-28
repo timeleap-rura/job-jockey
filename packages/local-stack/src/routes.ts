@@ -40,7 +40,7 @@ export const createLocalRoutes = (idp: MockIdp, executions: () => ExecutionServi
         authority: idp.issuer,
         clientId: SPA_CLIENT_ID,
         cognitoDomain: idp.issuer,
-        identityProvider: "Google",
+        identityProvider: "GoogleWorkspace",
         traceUrlTemplate: LOCAL_TRACE_URL_TEMPLATE,
       }),
     )

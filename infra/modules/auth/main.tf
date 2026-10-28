@@ -56,7 +56,7 @@ variable "deletion_protection" {
 data "aws_region" "current" {}
 
 locals {
-  saml_provider_name = "Google"
+  saml_provider_name = "GoogleWorkspace"
   saml_enabled       = var.saml_metadata_xml != null
   scopes             = ["read", "execute"]
 }
