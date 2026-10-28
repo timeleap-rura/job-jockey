@@ -7,6 +7,7 @@ import {
   planConfig,
   syncFromDatabase,
 } from "../src/config/service.ts";
+import { RETENTION_JOB_FILE, retentionJobFile } from "../src/config/system.ts";
 import {
   auditLogs,
   configRevisions,
@@ -21,7 +22,7 @@ import {
   MemorySecretStore,
 } from "../src/ports/memory.ts";
 import { createTestDb } from "../src/testing/db.ts";
-import { ACCOUNT, baseFiles, functionArn, jobFile, REGION } from "./support/config.ts";
+import { ACCOUNT, baseFiles, envFile, functionArn, jobFile, REGION } from "./support/config.ts";
 
 const info = { gitSha: "abc123", actor: "github:octocat" };
 
@@ -102,32 +103,50 @@ describe("planConfig", () => {
 
 describe("system jobs", () => {
   const retentionArn = functionArn("job-jockey-dev-retention");
+  const withRetention = () => ({ ...baseFiles(), [RETENTION_JOB_FILE]: retentionJobFile() });
 
-  test("runs retention as a job of job-jockey itself without anything in config/", async () => {
+  beforeEach(() => {
     deps.inspector.add(retentionArn, { [MANAGED_TAG]: "true" });
     deps.systemJobs = { retentionFunctionArn: retentionArn };
-    const result = await applyConfig(deps, baseFiles(), info);
+  });
+
+  test("applies the retention job that jojo init writes", async () => {
+    const result = await applyConfig(deps, withRetention(), info);
     expect(result).toMatchObject({ ok: true, errors: [] });
     expect(result.sync?.created).toContain("job.job-jockey-retention.daily");
     const retention = (await activeJobs()).find((j) => j.name === "job-jockey-retention");
-    expect(retention).toMatchObject({
-      runner: "lambda",
-      target: { functionArn: retentionArn },
-      ownerTeam: "job-jockey",
-      timeoutSec: 900,
-    });
+    expect(retention).toMatchObject({ target: { functionArn: retentionArn }, timeoutSec: 900 });
   });
 
-  test("the retention Lambda must be tagged like any other job", async () => {
-    deps.inspector.add(retentionArn, {});
-    deps.systemJobs = { retentionFunctionArn: retentionArn };
-    const result = await planConfig(deps, baseFiles());
-    expect(result.errors).toEqual([
-      expect.objectContaining({
-        file: "jobs/job-jockey-retention.yaml",
-        message: `${retentionArn} must have the tag ${MANAGED_TAG}=true`,
-      }),
-    ]);
+  test("refuses a config where no job runs retention, without writing", async () => {
+    const error = {
+      file: RETENTION_JOB_FILE,
+      path: "",
+      message: expect.stringContaining(`no job runs the retention Lambda ${retentionArn}`),
+    };
+    expect((await planConfig(deps, baseFiles())).errors).toEqual([error]);
+    const disabled = {
+      ...withRetention(),
+      "envs/dev.yaml": envFile(
+        "dev",
+        `variables:\n  AWS_ACCOUNT_ID: "${ACCOUNT}"\njobs:\n  job-jockey-retention:\n    enabled: false`,
+      ),
+    };
+    expect(await applyConfig(deps, disabled, info)).toMatchObject({ ok: false, errors: [error] });
+    expect(await activeJobs()).toEqual([]);
+  });
+
+  test("any job may run retention, and nothing is required where it is not deployed", async () => {
+    const renamed = {
+      ...baseFiles(),
+      "jobs/archive.yaml": retentionJobFile().replace(
+        "name: job-jockey-retention",
+        "name: archive",
+      ),
+    };
+    expect((await planConfig(deps, renamed)).ok).toBe(true);
+    deps.systemJobs = { retentionFunctionArn: null };
+    expect((await planConfig(deps, baseFiles())).ok).toBe(true);
   });
 });
 

@@ -91,7 +91,7 @@ run "config_apply_and_reconciler_can_sync" {
       for f in [module.config_apply, module.config_plan] :
       f.environment.RETENTION_FUNCTION_ARN == var.retention_function_arn
     ])
-    error_message = "config-apply and config-plan add the retention job, so they must know the function."
+    error_message = "config-apply and config-plan check that a job runs retention, so they must know the function."
   }
 }
 

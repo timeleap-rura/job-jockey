@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ConfigResult } from "@job-jockey/core/config";
+import { type ConfigResult, loadConfig } from "@job-jockey/core/config";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { readConfigDir } from "../src/files.ts";
 import { render, run, type TransportFactory, USAGE } from "../src/main.ts";
@@ -81,6 +81,51 @@ beforeEach(async () => {
       sync: { created: ["job.hello.daily"], updated: [], deleted: [], failed: [] },
     }),
   );
+});
+
+describe("init", () => {
+  const retentionFile = () => readFile(join(cwd, "config/jobs/job-jockey-retention.yaml"), "utf8");
+
+  test("writes the retention job, which runs each environment's retention Lambda", async () => {
+    expect(await jojo("init")).toBe(0);
+    expect(out).toBe("config/jobs/job-jockey-retention.yaml: written\n");
+    const loaded = loadConfig(
+      {
+        "envs/dev.yaml": `${ENV("dev")}spec:\n  variables:\n    AWS_ACCOUNT_ID: "123456789012"\n`,
+        "jobs/job-jockey-retention.yaml": await retentionFile(),
+      },
+      "dev",
+    );
+    expect(loaded.errors).toEqual([]);
+    expect(loaded.state?.jobs).toEqual([
+      expect.objectContaining({
+        name: "job-jockey-retention",
+        target: {
+          functionArn:
+            "arn:aws:lambda:ap-northeast-1:123456789012:function:job-jockey-dev-retention",
+        },
+        timeoutSec: 900,
+        schedules: [expect.objectContaining({ expression: "cron(0 3 * * ? *)" })],
+      }),
+    ]);
+  });
+
+  test.each([".yaml", ".yml"])("leaves an existing %s file as it is", async (extension) => {
+    const root = await configDir({ [`jobs/job-jockey-retention${extension}`]: "mine" });
+    cwd = root;
+    expect(await jojo("init")).toBe(0);
+    expect(out).toBe(`config/jobs/job-jockey-retention${extension}: exists, left as it is\n`);
+    expect(
+      await readFile(join(root, "config/jobs", `job-jockey-retention${extension}`), "utf8"),
+    ).toBe("mine");
+  });
+
+  test("creates the config directory", async () => {
+    expect(await jojo("init", "--config-dir", "new/config")).toBe(0);
+    expect(
+      await readFile(join(cwd, "new/config/jobs/job-jockey-retention.yaml"), "utf8"),
+    ).toContain("job-jockey-retention");
+  });
 });
 
 describe("validate", () => {

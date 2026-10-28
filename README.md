@@ -253,6 +253,7 @@ config/                     ジョブ / パイプライン / 通知先 / 環境�
    - 運用リポジトリの変数 `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` に、output `config_plan_role_arn` を設定する。PR に `jojo diff` をコメントするのに使う。設定されていない環境は飛ばされる。
 3. 運用リポジトリの `infra/envs/<env>/terraform.tfvars` と `config/envs/<env>.yaml` を埋める (アカウント ID、許可する IP、ドメイン、グループ名、アラームの宛先など)。
    - 独自ドメインは、そのドメインの Route 53 ホストゾーンが同じアカウントにあれば `domain_name` と `route53_zone_id` を書く。us-east-1 の ACM 証明書 (DNS 検証) と、CloudFront に向くレコードが作られる。ゾーンが別のアカウントにある場合は、us-east-1 の証明書を `acm_certificate_arn` に渡し、レコードは手で作る。
+   - 運用リポジトリのルートで `pnpm -C job-jockey jojo init --config-dir ../config` を実行し、書き出された `config/jobs/job-jockey-retention.yaml` (古い実行履歴を片付ける retention のジョブ。docs/config.md) をコミットする。これがないと `jojo diff` / `jojo apply` がエラーになる。
 4. デプロイする。`dev` は運用リポジトリの main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。
 5. Google Workspace で SAML アプリを作る。
    - ACS URL と Entity ID には `terraform output saml_sp_settings` の値を入れる。

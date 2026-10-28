@@ -1,5 +1,5 @@
-import { stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   type ConfigFiles,
@@ -7,13 +7,18 @@ import {
   type Format,
   listEnvironments,
   loadConfig,
+  RETENTION_JOB_FILE,
   renderErrors,
   renderPlan,
+  retentionJobFile,
 } from "@job-jockey/core/config";
 import { readConfigDir } from "./files.ts";
 import { LambdaTransport, LocalTransport, type Transport } from "./transport.ts";
 
 export const USAGE = `Usage:
+  jojo init
+      Write the files of job-jockey's own jobs (the retention job) into the config directory, where
+      they are missing. Commit them: diff and apply fail without them.
   jojo validate [--env <env>]
       Check the config files without contacting AWS. Checks every environment by default.
   jojo diff --env <env> [--format text|markdown|json]
@@ -109,6 +114,7 @@ async function dispatch(
     throw new UsageError(`unknown format "${format}"`);
 
   const configDir = resolve(io.cwd, values["config-dir"]);
+  if (command === "init") return init(configDir, io);
   if (!(await isDirectory(configDir)))
     throw new UsageError(`config directory not found: ${configDir}`);
   const files = await readConfigDir(configDir);
@@ -117,6 +123,20 @@ async function dispatch(
   if (command !== "diff" && command !== "apply")
     throw new UsageError(`unknown command "${command}"`);
   return planOrApply(command, files, values, format, io, createTransport);
+}
+
+async function init(configDir: string, io: Io): Promise<number> {
+  const path = join(configDir, RETENTION_JOB_FILE);
+  for (const existing of [path, path.replace(/\.yaml$/, ".yml")]) {
+    if (await exists(existing)) {
+      io.stdout(`${relative(io.cwd, existing)}: exists, left as it is\n`);
+      return 0;
+    }
+  }
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, retentionJobFile());
+  io.stdout(`${relative(io.cwd, path)}: written\n`);
+  return 0;
 }
 
 function validate(files: ConfigFiles, only: string | undefined, io: Io): number {
@@ -196,6 +216,12 @@ export function render(result: ConfigResult, format: Format): string {
   }
   return `${parts.join("\n\n")}\n`;
 }
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
 
 const isDirectory = (path: string) =>
   stat(path).then(

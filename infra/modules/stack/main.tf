@@ -285,7 +285,7 @@ output "m2m_clients" {
   sensitive = true
 }
 
-# config-apply runs it as the job job-jockey-retention (docs/design.md §2.8).
+# config/ must have a job that runs it (`jojo init` writes one; docs/design.md §2.8).
 output "retention_function_arn" {
   value = module.retention.function_arn
 }

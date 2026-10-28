@@ -216,8 +216,9 @@ spec:
   - DSQL は DDL を 1 文ずつ別のトランザクションで実行し、DDL と DML を混ぜられない。そこで 1 文ずつ当てて、どこまで当てたかを `job_jockey_migrations` に記録する。途中で失敗しても、続きから再開できる。
   - DSQL 向けには、インデックスを `CREATE INDEX ASYNC IF NOT EXISTS` にして作り終わるまで待ち (`CALL sys.wait_for_job`。記録する前に失敗した試行で作られていれば、有効かを確かめて先に進む)、既存のテーブルへの外部キーは `NOT VALID` で足す。
   - DSQL が対応していない構文は、ユニットテストですべてのマイグレーションについて検出する。
-- **保持期間**: `retention` Lambda が次を行う (`packages/core/src/retention`、`infra/modules/retention`)。job-jockey 自身のジョブ `job-jockey-retention` として毎日 03:00 JST に動く。config-apply が、受け取った `config/` に既定の定義を足す (`packages/core/src/config/system.ts`。関数の ARN は Terraform が `RETENTION_FUNCTION_ARN` で渡す) ので、初回のデプロイから動き、`config/` には何も要らない。実行の履歴・手動実行はほかのジョブと同じようにコンソールで扱える。関数にはタグ `job-jockey:managed=true` を付け、EventBridge のルールは持たない。
-  - スケジュールや通知を変えるときは、運用リポジトリに `config/jobs/job-jockey-retention.yaml` を置く。同じ名前のファイルがあれば既定の定義は使わず、そのファイルだけで定義する (docs/config.md)。
+- **保持期間**: `retention` Lambda が次を行う (`packages/core/src/retention`、`infra/modules/retention`)。job-jockey 自身のジョブ `job-jockey-retention` として毎日 03:00 JST に動く。関数にはタグ `job-jockey:managed=true` を付け、EventBridge のルールは持たない。実行の履歴・手動実行はほかのジョブと同じようにコンソールで扱える。
+  - 定義はほかのジョブと同じく運用リポジトリの `config/` に置く。動いているものはすべて `config/` にある状態を保つため、暗黙に足すことはしない。`jojo init` がファイルを書き出し (`packages/core/src/config/system.ts`)、運用リポジトリにコミットする。
+  - 載せ忘れると実行履歴が溜まり続けるので、config-apply / config-plan は retention 関数 (Terraform が `RETENTION_FUNCTION_ARN` で渡す) を動かすジョブがない config をエラーにする。名前は問わない。`jojo validate` は AWS に触れず関数を知らないので、この検査はしない (PR の `jojo diff` で分かる)。
   - reconciler は job-jockey 自身から起動しない。スケジューラや job-runner が壊れたときに直す役なので、それらに頼ると一緒に止まる (EventBridge のルールのまま)。
   - `idempotency_keys` のうち 7 日 (`IDEMPOTENCY_KEY_RETENTION_DAYS`) より前のものを消す。キーが意味を持つのは同じリクエストの再送の間だけなので、書き出さない。完了しなかったリクエストのキー (`pending`) も同じく消える。
   - 終了してから 180 日 (`EXECUTION_RETENTION_DAYS`、stack の `execution_retention_days`) を過ぎた execution と pipeline run を、アーカイブ用のバケットに書き出してから消す。パイプラインのノードの execution は run と一緒に扱う。

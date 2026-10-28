@@ -2,6 +2,8 @@
 // bundles run against PostgreSQL (migrated by the migrate bundle's migrations) and MiniStack with
 // infra/envs/local applied by Terraform. Also runs the jojo CLI against the same stack.
 import { execFile } from "node:child_process";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -327,34 +329,43 @@ describe("jojo", () => {
 });
 
 describe("job-jockey's own jobs", () => {
-  it("config-apply runs retention as a job without anything in config/", async () => {
+  it("config-apply refuses a config without the retention job that jojo init writes", async () => {
     // The local stack does not deploy the retention Lambda; any managed function stands in for it.
+    // The sample jobs run that function too, so they are left out.
     const retentionArn = `arn:aws:lambda:ap-northeast-1:${ACCOUNT_ID}:function:sample-job`;
+    const withoutJobs = Object.fromEntries(
+      Object.entries(files).filter(([path]) => !/^(jobs|pipelines)\//.test(path)),
+    );
     process.env.RETENTION_FUNCTION_ARN = retentionArn;
     try {
       const configApply = await load(bundles.configApply, "system-jobs");
-      const result = await configApply({
-        mode: "apply",
-        files,
-        gitSha: "mno345",
-        actor: "github:e2e",
-      });
-      expect(result).toMatchObject({ ok: true, errors: [] });
-      expect(result.plan?.changes.map((c) => `${c.action} ${c.kind} ${c.name}`)).toEqual([
-        "create job job-jockey-retention",
-        "create schedule job/job-jockey-retention/daily",
+      const apply = (config: Record<string, string>) =>
+        configApply({ mode: "apply", files: config, gitSha: "mno345", actor: "github:e2e" });
+
+      const refused = await apply(withoutJobs);
+      expect(refused).toMatchObject({ ok: false, revisionId: null });
+      expect(refused.errors).toEqual([
+        expect.objectContaining({
+          file: "jobs/job-jockey-retention.yaml",
+          message: expect.stringContaining(`no job runs the retention Lambda ${retentionArn}`),
+        }),
       ]);
-      expect(result.sync?.created).toEqual(["job.job-jockey-retention.daily"]);
-      expect(
-        await query(
-          "select owner_team, target, timeout_sec from jobs where name = 'job-jockey-retention'",
+
+      const dir = await mkdtemp(join(tmpdir(), "jojo-init-"));
+      await execFileAsync("node", [join(repoRoot, "apps/jojo/src/cli.ts"), "init"], { cwd: dir });
+      const written = await readFile(join(dir, "config/jobs/job-jockey-retention.yaml"), "utf8");
+      const applied = await apply({
+        ...withoutJobs,
+        "jobs/job-jockey-retention.yaml": written.replace(
+          "job-jockey-${ENV}-retention",
+          "sample-job",
         ),
-      ).toEqual([
-        { owner_team: "job-jockey", target: { functionArn: retentionArn }, timeout_sec: 900 },
-      ]);
-      expect((await registry().list()).map((s) => s.name)).toContain(
-        "job.job-jockey-retention.daily",
-      );
+      });
+      expect(applied).toMatchObject({ ok: true, errors: [] });
+      expect(applied.sync?.created).toEqual(["job.job-jockey-retention.daily"]);
+      expect(
+        await query("select target, timeout_sec from jobs where name = 'job-jockey-retention'"),
+      ).toEqual([{ target: { functionArn: retentionArn }, timeout_sec: 900 }]);
     } finally {
       delete process.env.RETENTION_FUNCTION_ARN;
     }

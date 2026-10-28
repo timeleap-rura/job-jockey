@@ -128,7 +128,7 @@ spec:
 
 ### job-jockey 自身のジョブ
 
-`job-jockey-retention` (古い実行履歴のアーカイブと削除、[design.md](design.md) §2.8) は、`config/` に書かなくても毎日 03:00 JST に動く。config-apply が次の定義を足す。
+`job-jockey-retention` (古い実行履歴のアーカイブと削除、[design.md](design.md) §2.8) は、ほかのジョブと同じく `config/jobs/` に置く。`jojo init` が次の内容で書き出すので、コミットする (すでにあれば何もしない)。
 
 ```yaml
 apiVersion: job-jockey/v1
@@ -148,8 +148,8 @@ spec:
       timezone: Asia/Tokyo
 ```
 
-- 変えるとき (時刻、通知、環境ごとの `enabled: false` など) は、この内容を元に `config/jobs/job-jockey-retention.yaml` を書く。ファイルがあれば既定の定義は使わない。
-- 止めると、実行履歴が DB に溜まり続ける。
+- 時刻や通知などは、ほかのジョブと同じように書き換えてよい。名前を変えてもよい。
+- `jojo diff` / `jojo apply` (config-plan / config-apply) は、その環境の retention 関数を動かすジョブがないとエラーにする。止めると実行履歴が DB に溜まり続けるためで、ファイルを消すことも、環境ファイルで `enabled: false` にすることもできない。一時的に止めるときは、スケジュールの `enabled: false` にする。
 
 ## Pipeline
 

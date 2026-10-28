@@ -57,7 +57,7 @@ variable "notification_policy_jsons" {
 }
 
 variable "retention_function_arn" {
-  description = "config-apply adds a job that runs it daily unless config/ defines one (docs/design.md §2.8)."
+  description = "config-apply and config-plan refuse a config without a job that runs it (docs/design.md §2.8)."
   type        = string
 }
 
