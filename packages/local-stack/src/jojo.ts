@@ -1,10 +1,10 @@
-// `pnpm dev:jobctl <command> [options]`: jobctl against the local environment (docker compose
+// `pnpm dev:jojo <command> [options]`: jojo against the local environment (docker compose
 // PostgreSQL + MiniStack), in-process. Uses the sample config in packages/local-stack/config unless
-// --config-dir is given. `pnpm dev:apply` is `pnpm dev:jobctl apply`.
+// --config-dir is given. `pnpm dev:apply` is `pnpm dev:jojo apply`.
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { run } from "@job-jockey/jobctl";
+import { run } from "@job-jockey/jojo";
 import { localAwsEnv, repoRoot } from "./aws-env.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));

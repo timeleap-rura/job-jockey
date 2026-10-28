@@ -216,7 +216,7 @@ importers:
         specifier: ^0.45.4
         version: 0.45.4(@aws-sdk/client-rds-data@3.1155.0)(@electric-sql/pglite@0.5.11)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1)
 
-  apps/jobctl:
+  apps/jojo:
     dependencies:
       '@aws-sdk/client-lambda':
         specifier: ^3.1156.0
@@ -440,9 +440,9 @@ importers:
       '@job-jockey/core':
         specifier: workspace:*
         version: link:../core
-      '@job-jockey/jobctl':
+      '@job-jockey/jojo':
         specifier: workspace:*
-        version: link:../../apps/jobctl
+        version: link:../../apps/jojo
       aws-jwt-verify:
         specifier: ^5.2.1
         version: 5.2.1

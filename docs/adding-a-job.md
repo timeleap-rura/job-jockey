@@ -52,7 +52,7 @@ job-jockey はジョブ本体を作らない。Lambda / Task Definition は、�
 - Task Definition にタグ `job-jockey:managed=true` を付ける。クラスターにはタグは要らないが、存在している必要がある。
 - タスクロールと実行ロールは、IAM パス `/job-jockey/` の下に作る (例: `arn:aws:iam::<account>:role/job-jockey/etl-task`)。それ以外のパスのロールは渡せない。`/job-jockey/system/` はこのシステム自身のロール用なので使えない。
   - Task Definition にロールの ARN ではなく名前だけを書くと、パス `/` のロールになり、条件を満たさない。
-  - この条件は `jobctl diff` で確かめるので、PR で分かる。
+  - この条件は `jojo diff` で確かめるので、PR で分かる。
 - 入力はコンテナ `containerName` の環境変数で渡る: `JOB_INPUT` (JSON)、`JOB_EXECUTION_ID`、`JOB_NAME`、`JOB_TRIGGER`、`JOB_SCHEDULED_AT` (手動実行では空)、`JOB_ATTEMPT`、`JOB_PIPELINE_RUN_ID` / `JOB_PIPELINE_NODE_ID` (パイプラインのノードのときだけ)、`TRACEPARENT` (この試行の span。Lambda の `context.traceparent` と同じ)。
 - 終了コードが 0 なら成功、それ以外は失敗。
 - コンソールでログを見るには、コンテナに `awslogs` ログドライバーを、`awslogs-group` と `awslogs-stream-prefix` を付けて設定する。
@@ -126,14 +126,14 @@ spec:
 ## 4. 手元で validate する
 
 ```sh
-pnpm jobctl validate
+pnpm jojo validate
 ```
 
 構文、名前とファイル名の一致、変数の置換、参照 (通知先やジョブの名前) を、全環境について確かめる。AWS には触れないので、認証情報は要らない。CI でも同じものが動く。
 
 ## 5. PR を出す
 
-`config/` を変える PR では、CI が環境ごとに `jobctl diff` を実行し、何が変わるかを PR にコメントする。`diff` は各環境のアカウントも確かめるので、ジョブをまだデプロイしていない環境があると、ここでエラーになる。
+`config/` を変える PR では、CI が環境ごとに `jojo diff` を実行し、何が変わるかを PR にコメントする。`diff` は各環境のアカウントも確かめるので、ジョブをまだデプロイしていない環境があると、ここでエラーになる。
 
 よくあるエラー:
 

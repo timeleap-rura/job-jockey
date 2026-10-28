@@ -221,9 +221,9 @@ AWS アカウントなしで開発できることを必須とする。`pnpm dev`
 | 認証       | モック OIDC。Cognito のアクセストークンと同じ形の claim を発行し、ユーザーとロールを切り替えられる | Cognito + Google SAML               |
 | DB         | Docker Compose の PostgreSQL 18 (node-postgres)                                                    | Aurora Serverless v2 (RDS Data API) |
 | AWS        | Docker Compose の MiniStack。`infra/envs/local` を Terraform で apply する (下記)                  | 各サービス                          |
-| 設定       | `packages/local-stack/config` のサンプル設定を `jobctl --local` で反映する                         | `config/` を config-apply で反映    |
+| 設定       | `packages/local-stack/config` のサンプル設定を `jojo --local` で反映する                           | `config/` を config-apply で反映    |
 - DB ドライバーは `DATABASE_URL` の有無で切り替える (`packages/core/src/db/client.ts`)。アプリのコードは共通の `Db` 型だけに依存させる。
-- `infra/envs/local` は、本番と同じ `scheduler` モジュール (Scheduler グループ、ロール、DLQ) と `runner` モジュール (job-runner ステートマシン、`runner-steps`・`orchestrator`・`pipeline-starter` の Lambda、イベントルール)、`notifications` モジュール (キュー、DLQ、notifier) に、サンプルのジョブ用 Lambda とシークレットを加えたもの。Lambda のバンドルは `pnpm dev` が先にビルドする。config-apply などの Lambda はデプロイせず、`jobctl --local` が同じコード (`packages/core` の config サービス) をプロセス内で動かす。
+- `infra/envs/local` は、本番と同じ `scheduler` モジュール (Scheduler グループ、ロール、DLQ) と `runner` モジュール (job-runner ステートマシン、`runner-steps`・`orchestrator`・`pipeline-starter` の Lambda、イベントルール)、`notifications` モジュール (キュー、DLQ、notifier) に、サンプルのジョブ用 Lambda とシークレットを加えたもの。Lambda のバンドルは `pnpm dev` が先にビルドする。config-apply などの Lambda はデプロイせず、`jojo --local` が同じコード (`packages/core` の config サービス) をプロセス内で動かす。
 - ローカルの API (local-stack) は、AWS アダプターを MiniStack に向けて手動実行・停止・ログ取得を行う。サンプル設定のジョブ `extract` は 5 分ごとにスケジュールで実行される。パイプライン `sample-etl` (2 つの `extract` が `load` に fan-in) は手動実行できる。
 - e2e (`e2e/`) も同じ local-stack を使う。CI では、ブラウザ e2e を開発環境 (`pnpm dev`) に対しても実行し、開発環境が壊れていないことを担保する。
 
@@ -414,10 +414,10 @@ spec:
 
 ### 反映フロー
 
-- PR: CI が `jobctl validate` (全環境の静的な検証) を実行する。`config/` を変える PR では、`jobctl diff --env dev|stg|prd` の結果を環境ごとに PR にコメントする (`.github/workflows/config.yml`)。
+- PR: CI が `jojo validate` (全環境の静的な検証) を実行する。`config/` を変える PR では、`jojo diff --env dev|stg|prd` の結果を環境ごとに PR にコメントする (`.github/workflows/config.yml`)。
 - main へのマージ: dev に自動で apply する。stg / prd は GitHub Environments の承認を経て apply する (`deploy` ワークフロー)。
-  - その環境の最後に成功したデプロイから `config/` しか変わっていなければ、Terraform・マイグレーション・コンソールは飛ばし、`jobctl apply` だけを行う。ほかにも変わっていれば、従来どおり全体をデプロイして最後に設定を反映する (マイグレーションの後に反映するため)。入力 `full` で全体のデプロイを強制できる。
-- `jobctl` は `config/` の YAML を読んで Lambda に送るだけで、検証と反映はサーバー側で行う。クライアントを信用しないため。
+  - その環境の最後に成功したデプロイから `config/` しか変わっていなければ、Terraform・マイグレーション・コンソールは飛ばし、`jojo apply` だけを行う。ほかにも変わっていれば、従来どおり全体をデプロイして最後に設定を反映する (マイグレーションの後に反映するため)。入力 `full` で全体のデプロイを強制できる。
+- `jojo` は `config/` の YAML を読んで Lambda に送るだけで、検証と反映はサーバー側で行う。クライアントを信用しないため。
 - **検証**: 静的な検証 (スキーマ、名前とファイル名の一致、変数の置換、参照、DAG の循環) と、AWS 側の確認 (ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり `job-jockey:managed=true` タグを持つこと、Task Definition のタスクロール・実行ロールが同じアカウントの `/job-jockey/` 配下 (`/job-jockey/system/` を除く) にあること、ECS クラスターと通知先シークレットがあること)。どちらも plan の時点で行うので、PR で分かる。
 - **apply**: `config-apply` Lambda が、advisory lock を取った 1 トランザクションの中で、現在の状態の読み込み → 差分計算 → DB 更新を行う。変更があれば `config_revisions` に git SHA と差分を、`audit_logs` に実行者を記録する。
 - **Scheduler への反映**: DB のコミット後に、DB の状態に Scheduler を合わせる (作成・更新・削除)。DB が正であり、Scheduler の更新に失敗しても DB は戻さない。失敗は apply の結果として返し、次の apply か reconciler (10 分ごと) が直す。変更がない apply でも同期は行う。
@@ -491,7 +491,7 @@ apps/
   web/              React + Vite + TanStack Query/Router
   api/              Hono (ALB → Lambda)。packages/proto の RPC を HTTP で提供
   workers/          config-apply, migrate, reconciler, runner-steps (job-runner の Prepare / FinishAttempt), orchestrator, pipeline-starter, notifier
-  jobctl/           設定ファイルの validate / diff / apply CLI
+  jojo/             設定ファイルの validate / diff / apply CLI
 packages/
   proto/            API の .proto と生成コード, HTTP の送受信, 型付きクライアント
   core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), 通知, 監査ログ, ポートと AWS アダプター
@@ -518,7 +518,7 @@ docs/
 ## 8. マイルストーン
 
 1. **基盤**: bootstrap, network, Aurora, Cognito (SAML + M2M), API の骨組み (Hono + JWT 認証), フロントエンド配信 (S3 + CloudFront + WAF + VPC Origin), CI, マイグレーション
-2. **設定と同期**: 設定スキーマ、`jobctl` (validate / diff)、`config-apply`、Scheduler との同期、reconciler
+2. **設定と同期**: 設定スキーマ、`jojo` (validate / diff)、`config-apply`、Scheduler との同期、reconciler
 3. **ジョブの実行**: job-runner ステートマシン、手動実行 (override) と停止、実行の記録、同時実行制御 (allow / skip)、ログ取得
 4. **パイプライン**: DAG の検証、orchestrator、fan-out / fan-in、`triggerRule`
 5. **コンソール**: ジョブ / パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run の可視化、ログビューア

@@ -1,4 +1,4 @@
-// Compares the desired state with what is in the database. The plan is shown on PRs (`jobctl diff`),
+// Compares the desired state with what is in the database. The plan is shown on PRs (`jojo diff`),
 // recorded in config_revisions, and drives the database writes in apply.
 import type {
   DesiredDestination,

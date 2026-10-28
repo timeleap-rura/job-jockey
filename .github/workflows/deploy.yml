@@ -8,7 +8,7 @@ name: deploy
 #   TFSTATE_BUCKET       output tfstate_bucket of infra/bootstrap
 #
 # Only config/ applied: when nothing outside config/ changed since the last successful deploy of
-# the environment, Terraform, migrations and the console are skipped and only `jobctl apply` runs.
+# the environment, Terraform, migrations and the console are skipped and only `jojo apply` runs.
 # Without such a deploy (the first one, or one before run-name was set), everything is deployed.
 # The input `full` forces a full deploy.
 
@@ -97,7 +97,7 @@ jobs:
       # Applies config/ (docs/design.md §4) after the migrations it may depend on.
       - name: apply config
         run: |
-          pnpm --silent jobctl apply --env "${{ inputs.env || 'dev' }}" \
+          pnpm --silent jojo apply --env "${{ inputs.env || 'dev' }}" \
             --function "${{ steps.tf.outputs.config_apply_function_name }}" \
             --git-sha "$GITHUB_SHA" --actor "github:$GITHUB_ACTOR" --format markdown | tee config-apply.md
           cat config-apply.md >> "$GITHUB_STEP_SUMMARY"

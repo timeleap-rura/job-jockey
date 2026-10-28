@@ -17,7 +17,7 @@ import { AwsSecretStore } from "./secrets.ts";
 import { AwsWorkflowEngine } from "./workflow.ts";
 
 // AWS SDK client settings from `env`. The SDK would read process.env by itself, but `env` may be a
-// different object (jobctl --local). AWS_ENDPOINT_URL points every client at an emulator.
+// different object (jojo --local). AWS_ENDPOINT_URL points every client at an emulator.
 export function awsClientConfig(env: NodeJS.ProcessEnv) {
   const {
     AWS_REGION,

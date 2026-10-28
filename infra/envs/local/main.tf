@@ -2,7 +2,7 @@
 # Uses the same scheduler and runner modules as the AWS environments, so schedules start the real
 # job-runner state machine and pipeline-starter, whose Lambdas (bundles from `pnpm build`) run
 # inside MiniStack. The
-# Lambdas of config_sync are not deployed: `jobctl --local` runs the same code in-process instead.
+# Lambdas of config_sync are not deployed: `jojo --local` runs the same code in-process instead.
 terraform {
   required_version = ">= 1.10"
 
@@ -129,7 +129,7 @@ resource "aws_secretsmanager_secret_version" "local_alerts" {
   secret_string = var.slack_webhook_url
 }
 
-# Read by packages/local-stack (jobctl and the API) and the e2e suite.
+# Read by packages/local-stack (jojo and the API) and the e2e suite.
 output "environment" {
   value = merge(
     module.scheduler.environment,

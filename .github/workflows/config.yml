@@ -1,6 +1,6 @@
 name: config
 
-# Previews what merging a change to config/ would do in each environment (`jobctl diff`) and posts it
+# Previews what merging a change to config/ would do in each environment (`jojo diff`) and posts it
 # on the pull request. The diff also checks job targets and secrets in that environment's account.
 #
 # Repository variables (outputs config_plan_role_arn of infra/bootstrap for each account):
@@ -65,17 +65,17 @@ jobs:
       - id: diff
         run: |
           set +e
-          { printf '### %s\n\n' "\`jobctl diff --env $ENV\`"; pnpm --silent jobctl diff --env "$ENV" --format markdown; } > diff.md
+          { printf '### %s\n\n' "\`jojo diff --env $ENV\`"; pnpm --silent jojo diff --env "$ENV" --format markdown; } > diff.md
           echo "code=$?" >> "$GITHUB_OUTPUT"
           cat diff.md
 
       # One comment per environment, updated in place on later pushes.
       - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
         with:
-          header: jobctl-diff-${{ matrix.env }}
+          header: jojo-diff-${{ matrix.env }}
           path: diff.md
 
       - if: steps.diff.outputs.code != '0'
         run: |
-          echo "::error::jobctl diff failed for $ENV (see the comment on the pull request)"
+          echo "::error::jojo diff failed for $ENV (see the comment on the pull request)"
           exit 1

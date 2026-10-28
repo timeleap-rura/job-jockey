@@ -17,10 +17,10 @@ config/
 ## 確認と反映
 
 ```sh
-pnpm jobctl validate                  # 構文と参照の検証 (AWS には触れない)。CI で全環境について実行する
+pnpm jojo validate                    # 構文と参照の検証 (AWS には触れない)。CI で全環境について実行する
 ```
 
-PR では CI が `jobctl diff` を環境ごとに実行し、差分を PR にコメントする。`diff` は AWS 側の確認もする:
+PR では CI が `jojo diff` を環境ごとに実行し、差分を PR にコメントする。`diff` は AWS 側の確認もする:
 - ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり、タグ `job-jockey:managed=true` が付いていること
 - ECS のタスクロール・実行ロールが、同じアカウントの IAM パス `/job-jockey/` の下にあること (`/job-jockey/system/` は不可)
 - ECS のクラスターがあること
@@ -30,7 +30,7 @@ PR では CI が `jobctl diff` を環境ごとに実行し、差分を PR にコ
 
 スケジュールは、Terraform が作る EventBridge Scheduler のグループ (このシステム専用) に入る。このグループに Terraform や手でスケジュールを足すと、DB にないものとして消される。
 
-ローカルでは `pnpm dev:jobctl diff --config-dir config` のように、MiniStack に対して試せる (README の「ローカル開発環境」を参照)。
+ローカルでは `pnpm dev:jojo diff --config-dir config` のように、MiniStack に対して試せる (README の「ローカル開発環境」を参照)。
 
 ## Job
 

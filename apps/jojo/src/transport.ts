@@ -1,4 +1,4 @@
-// How `jobctl diff` / `apply` reach the config service: by invoking the config-plan / config-apply
+// How `jojo diff` / `apply` reach the config service: by invoking the config-plan / config-apply
 // Lambda (CI), or in-process against DATABASE_URL and AWS_ENDPOINT_URL (local development).
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { configServiceFromEnv } from "@job-jockey/core/aws";

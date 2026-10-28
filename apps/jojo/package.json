@@ -1,12 +1,12 @@
 {
-  "name": "@job-jockey/jobctl",
+  "name": "@job-jockey/jojo",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/main.ts"
   },
   "bin": {
-    "jobctl": "./src/cli.ts"
+    "jojo": "./src/cli.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

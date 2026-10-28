@@ -1,6 +1,6 @@
 // Config apply end to end, as in an AWS environment: the config-apply / config-plan / reconciler
 // bundles run against PostgreSQL (migrated by the migrate bundle's migrations) and MiniStack with
-// infra/envs/local applied by Terraform. Also runs the jobctl CLI against the same stack.
+// infra/envs/local applied by Terraform. Also runs the jojo CLI against the same stack.
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -268,9 +268,9 @@ describe("config sync", () => {
   });
 });
 
-describe("jobctl", () => {
-  const jobctl = (...args: string[]) =>
-    execFileAsync("node", [join(repoRoot, "apps/jobctl/src/cli.ts"), ...args], {
+describe("jojo", () => {
+  const jojo = (...args: string[]) =>
+    execFileAsync("node", [join(repoRoot, "apps/jojo/src/cli.ts"), ...args], {
       cwd: repoRoot,
       env: { ...process.env, ...env },
     }).then(
@@ -279,24 +279,24 @@ describe("jobctl", () => {
     );
 
   it("validates the repository's config and the local sample config", async () => {
-    expect(await jobctl("validate")).toMatchObject({
+    expect(await jojo("validate")).toMatchObject({
       code: 0,
       stdout: expect.stringContaining("dev: ok"),
     });
-    expect(await jobctl("validate", "--config-dir", localConfigDir)).toEqual({
+    expect(await jojo("validate", "--config-dir", localConfigDir)).toEqual({
       code: 0,
       stdout: "local: ok (2 jobs, 1 pipelines, 1 notification destinations)\n",
     });
   });
 
   it("diffs and applies in-process with --local", async () => {
-    const diff = await jobctl("diff", "--env", "local", "--local", "--config-dir", localConfigDir);
+    const diff = await jojo("diff", "--env", "local", "--local", "--config-dir", localConfigDir);
     expect(diff).toEqual({
       code: 0,
       stdout:
         "+ pipeline sample-etl\n+ schedule pipeline/sample-etl/nightly\n\nPlan: 2 to create, 0 to update, 0 to delete.\n",
     });
-    const apply = await jobctl(
+    const apply = await jojo(
       "apply",
       "--env",
       "local",
@@ -311,12 +311,12 @@ describe("jobctl", () => {
     expect(apply.code).toBe(0);
     expect(apply.stdout).toContain("Scheduler: 1 created, 0 updated, 0 deleted, 0 failed.");
     expect(
-      (await jobctl("diff", "--env", "local", "--local", "--config-dir", localConfigDir)).stdout,
+      (await jojo("diff", "--env", "local", "--local", "--config-dir", localConfigDir)).stdout,
     ).toBe("No changes.\n");
   });
 
   it("exits with 1 on config errors", async () => {
-    const result = await jobctl("diff", "--env", "prd", "--local", "--config-dir", localConfigDir);
+    const result = await jojo("diff", "--env", "prd", "--local", "--config-dir", localConfigDir);
     expect(result).toEqual({
       code: 1,
       stdout: 'error: envs/prd.yaml: environment "prd" is not defined\n',

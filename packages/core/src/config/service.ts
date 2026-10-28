@@ -1,4 +1,4 @@
-// What config-apply (and `jobctl --local`) runs: load and check the config, compute the plan, write
+// What config-apply (and `jojo --local`) runs: load and check the config, compute the plan, write
 // it to the database in one transaction, then sync EventBridge Scheduler.
 import type { Db } from "../db/client.ts";
 import type { ResourceInspector, ScheduleRegistry, SecretStore } from "../ports/index.ts";

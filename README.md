@@ -8,7 +8,7 @@
 apps/api        Hono API (Internal ALB → Lambda)
 apps/web        React コンソール (S3 + CloudFront)
 apps/workers    Cognito トリガー、DB マイグレーション、config-apply、reconciler、job-runner のステップ、orchestrator、pipeline-starter などの Lambda
-apps/jobctl     設定ファイルの validate / diff / apply CLI
+apps/jojo       設定ファイルの validate / diff / apply CLI
 packages/core   共有ドメインロジック、Drizzle スキーマ、マイグレーション、設定の検証と反映、ジョブの実行、ポートと AWS アダプター
 packages/local-stack  ローカル開発・e2e 用のモック IdP、ローカルルーティング、サンプル設定
 config/         ジョブ / パイプライン / 通知先の定義 (書き方は config/README.md)
@@ -85,11 +85,11 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
   ```
 
 - job-runner とパイプラインの Lambda (`apps/workers` の `runner-steps`、`orchestrator`、`pipeline-starter`) は MiniStack の中で動く。変更したら `pnpm dev:infra` でビルドしてデプロイし直す (`pnpm dev` も最初にこれを行う)。
-- 設定の反映は `jobctl` をローカル向けに動かして行う。MiniStack 上の Scheduler にスケジュールが登録される。
+- 設定の反映は `jojo` をローカル向けに動かして行う。MiniStack 上の Scheduler にスケジュールが登録される。
 
   ```sh
   pnpm dev:apply                              # サンプル設定を反映する (pnpm dev も最初に実行する)
-  pnpm dev:jobctl diff                        # 差分だけ見る
+  pnpm dev:jojo diff                          # 差分だけ見る
   ```
 
 - MiniStack には AWS CLI で入れる: `AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws --endpoint-url http://localhost:45660 --region ap-northeast-1 scheduler list-schedules --group-name job-jockey-local`
@@ -100,8 +100,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 
 ローカルでは ECS のジョブは実行しない (docs/design.md §2.9 の 5.)。ただし、設定の反映とコンソールでの表示は試せる。
 
-`jobctl` は、クラスターと Task Definition が MiniStack にあることを確かめる。MiniStack は再起動すると状態を失うので、これらは CLI で手作業で作るのではなく、`infra/envs/local/main.tf` に書く。そうすれば `pnpm dev` (`pnpm dev:infra`) のたびに作り直される。
-
+`jojo` は、クラスターと Task Definition が MiniStack にあることを確かめる。MiniStack は再起動すると状態を失うので、これらは CLI で手作業で作るのではなく、`infra/envs/local/main.tf` に書く。そうすれば `pnpm dev` (`pnpm dev:infra`) のたびに作り直される。
 1. `infra/envs/local/main.tf` にクラスター、ロール、Task Definition を足す。ロールは `/job-jockey/` パスの下に置き、Task Definition にはタグ `job-jockey:managed=true` を付ける (docs/adding-a-job.md と同じ条件)。
 
    ```hcl
@@ -194,7 +193,7 @@ e2e の内訳:
 - **integration / migrations**: Lambda に同梱されるマイグレーションを、Docker の PostgreSQL 18 (Aurora と同じメジャーバージョン) に適用し、制約を確認する。
 - **integration / bundles**: Terraform が zip するビルド済み Lambda バンドルを読み込み、ALB / Cognito 形式のイベントで呼び出す。
 - **integration / aws-adapters**: AWS アダプター (ポートの AWS 実装) を MiniStack に対して動かす。ユニットテストではインメモリ実装に置き換えている部分。
-- **integration / config-sync**: PostgreSQL と、`infra/envs/local` を apply した MiniStack に対して、config-apply / config-plan / reconciler のバンドルと `jobctl` CLI を動かす。
+- **integration / config-sync**: PostgreSQL と、`infra/envs/local` を apply した MiniStack に対して、config-apply / config-plan / reconciler のバンドルと `jojo` CLI を動かす。
 - **integration / job-runner**: 同じ環境で、API から手動実行したジョブが job-runner (MiniStack の中の `runner-steps` バンドル) で動き、結果・リトライ・停止・同時実行の skip・ログが記録されること、スケジュールからの起動、ステータス変更イベント経由の orchestrator、reconciler による補正を確認する。
 - **integration / job-runner** (続き): queue ポリシーで待った実行が空きを得て動くこと、失敗と long_running の通知が SQS と MiniStack の中の notifier を経て Slack の代わりの受け口に届くこと。
 - **integration / pipelines**: 同じ環境で、パイプラインの run が fan-out / fan-in の順にノードを動かすこと (下流は MiniStack の中の orchestrator が起動する)、`triggerRule` による失敗の伝播と `one_failed`、停止、スケジュールからの起動 (pipeline-starter)、reconciler によるタイムアウト、同時に前進しても下流を 1 回しか起動しないこと (行ロック)、失敗したノードからの再実行を確認する。
@@ -230,7 +229,7 @@ pnpm --filter @job-jockey/core db:generate --name <change>
    ```
 
 2. GitHub の environment (`dev` / `stg` / `prd`) を作り、変数 `AWS_DEPLOY_ROLE_ARN` と `TFSTATE_BUCKET` に bootstrap の output を設定する。`stg` と `prd` には required reviewers を付ける。
-   - リポジトリの変数 `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` に、output `config_plan_role_arn` を設定する。PR に `jobctl diff` をコメントするのに使う。設定されていない環境は飛ばされる。
+   - リポジトリの変数 `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` に、output `config_plan_role_arn` を設定する。PR に `jojo diff` をコメントするのに使う。設定されていない環境は飛ばされる。
 3. `infra/envs/<env>/terraform.tfvars` と `config/envs/<env>.yaml` の TODO を埋める (アカウント ID、許可する IP、ドメイン、グループ名、アラームの宛先など)。
 4. デプロイする。`dev` は main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。前回のデプロイから `config/` しか変わっていなければ、設定の反映だけが行われる。
 5. Google Workspace で SAML アプリを作る。

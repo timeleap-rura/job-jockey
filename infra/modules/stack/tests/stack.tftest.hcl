@@ -182,7 +182,7 @@ run "console_config_points_at_this_stack" {
       output.config_apply_function_name == "job-jockey-test-config-apply" &&
       output.config_plan_function_name == "job-jockey-test-config-plan"
     )
-    error_message = "jobctl derives these function names from the environment name."
+    error_message = "jojo derives these function names from the environment name."
   }
 }
 

@@ -14,11 +14,11 @@ import { readConfigDir } from "./files.ts";
 import { LambdaTransport, LocalTransport, type Transport } from "./transport.ts";
 
 export const USAGE = `Usage:
-  jobctl validate [--env <env>]
+  jojo validate [--env <env>]
       Check the config files without contacting AWS. Checks every environment by default.
-  jobctl diff --env <env> [--format text|markdown|json]
+  jojo diff --env <env> [--format text|markdown|json]
       Show what apply would change, including checks against the AWS account.
-  jobctl apply --env <env> --git-sha <sha> --actor <actor> [--format text|markdown|json]
+  jojo apply --env <env> --git-sha <sha> --actor <actor> [--format text|markdown|json]
       Apply the config to the environment.
 
 Options:

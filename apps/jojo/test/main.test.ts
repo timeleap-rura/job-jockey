@@ -23,7 +23,7 @@ spec:
 `;
 
 async function configDir(files: Record<string, string>) {
-  const root = await mkdtemp(join(tmpdir(), "jobctl-"));
+  const root = await mkdtemp(join(tmpdir(), "jojo-"));
   for (const [path, content] of Object.entries(files)) {
     await mkdir(dirname(join(root, "config", path)), { recursive: true });
     await writeFile(join(root, "config", path), content);
@@ -48,7 +48,7 @@ let cwd: string;
 const transport = { plan: vi.fn(), apply: vi.fn() };
 const createTransport = vi.fn<TransportFactory>(() => transport);
 
-const jobctl = (...argv: string[]) =>
+const jojo = (...argv: string[]) =>
   run(
     argv,
     {
@@ -85,7 +85,7 @@ beforeEach(async () => {
 
 describe("validate", () => {
   test("checks every environment", async () => {
-    expect(await jobctl("validate")).toBe(0);
+    expect(await jojo("validate")).toBe(0);
     expect(out).toBe(
       "dev: ok (1 jobs, 0 pipelines, 0 notification destinations)\nprd: ok (1 jobs, 0 pipelines, 0 notification destinations)\n",
     );
@@ -97,19 +97,19 @@ describe("validate", () => {
       "envs/dev.yaml": ENV("dev"),
       "jobs/hello.yaml": JOB.replace("runner: lambda", "runner: k8s"),
     });
-    expect(await jobctl("validate", "--env", "dev")).toBe(1);
+    expect(await jojo("validate", "--env", "dev")).toBe(1);
     expect(out).toMatch(/^dev: 1 error\(s\)\nerror: jobs\/hello\.yaml \(spec\.runner\): /);
   });
 
   test("uses --config-dir and fails without environments", async () => {
-    expect(await jobctl("validate", "--config-dir", "config/jobs")).toBe(1);
+    expect(await jojo("validate", "--config-dir", "config/jobs")).toBe(1);
     expect(err).toBe("error: no environments found under envs/\n");
   });
 });
 
 describe("diff", () => {
   test("invokes the config-plan Lambda of the environment and prints the plan", async () => {
-    expect(await jobctl("diff", "--env", "dev")).toBe(0);
+    expect(await jojo("diff", "--env", "dev")).toBe(0);
     expect(createTransport).toHaveBeenCalledWith({
       local: false,
       functionName: "job-jockey-dev-config-plan",
@@ -124,13 +124,13 @@ describe("diff", () => {
   });
 
   test("supports Markdown, JSON, --function and --local", async () => {
-    await jobctl("diff", "--env", "dev", "--format", "markdown", "--function", "custom");
+    await jojo("diff", "--env", "dev", "--format", "markdown", "--function", "custom");
     expect(createTransport).toHaveBeenLastCalledWith(
       expect.objectContaining({ functionName: "custom" }),
     );
     expect(out).toContain("**Plan: 1 to create, 0 to update, 0 to delete**");
     out = "";
-    await jobctl("diff", "--env", "dev", "--format", "json", "--local");
+    await jojo("diff", "--env", "dev", "--format", "json", "--local");
     expect(createTransport).toHaveBeenLastCalledWith(expect.objectContaining({ local: true }));
     expect(JSON.parse(out)).toEqual(result());
   });
@@ -143,15 +143,15 @@ describe("diff", () => {
         errors: [{ file: "jobs/hello.yaml", path: "", message: "nope" }],
       }),
     );
-    expect(await jobctl("diff", "--env", "dev")).toBe(1);
+    expect(await jojo("diff", "--env", "dev")).toBe(1);
     expect(out).toBe("error: jobs/hello.yaml: nope\n");
-    expect(await jobctl("diff", "--env", "dev", "--format", "markdown")).toBe(1);
+    expect(await jojo("diff", "--env", "dev", "--format", "markdown")).toBe(1);
     expect(out).toContain("**1 error**\n\n- `jobs/hello.yaml`: nope\n");
   });
 
   test("refuses a service that serves another environment", async () => {
     transport.plan.mockResolvedValue(result({ env: "prd" }));
-    await expect(jobctl("diff", "--env", "dev")).rejects.toThrow(
+    await expect(jojo("diff", "--env", "dev")).rejects.toThrow(
       'the config service serves "prd", not "dev"',
     );
   });
@@ -167,9 +167,7 @@ describe("apply", () => {
         sync: { created: [], updated: [], deleted: [], failed: [] },
       }),
     );
-    expect(await jobctl("apply", "--env", "prd", "--git-sha", "abc", "--actor", "github:me")).toBe(
-      0,
-    );
+    expect(await jojo("apply", "--env", "prd", "--git-sha", "abc", "--actor", "github:me")).toBe(0);
     expect(out).toContain("Applied as revision rev-1.");
     expect(createTransport).toHaveBeenCalledWith(
       expect.objectContaining({ functionName: "job-jockey-prd-config-apply" }),
@@ -181,7 +179,7 @@ describe("apply", () => {
   });
 
   test("requires --git-sha and --actor", async () => {
-    expect(await jobctl("apply", "--env", "dev", "--git-sha", "abc")).toBe(2);
+    expect(await jojo("apply", "--env", "dev", "--git-sha", "abc")).toBe(2);
     expect(err).toContain("apply requires --git-sha and --actor");
     expect(transport.apply).not.toHaveBeenCalled();
   });
@@ -237,20 +235,20 @@ describe("usage", () => {
     [["validate", "--config-dir", "missing"], "config directory not found: "],
     [["validate", "--config-dir", "config/envs/dev.yaml"], "config directory not found: "],
   ])("%j fails with %s", async (argv, message) => {
-    expect(await jobctl(...argv)).toBe(2);
+    expect(await jojo(...argv)).toBe(2);
     expect(err).toContain(message);
     expect(err).toContain(USAGE);
   });
 
   test("prints help", async () => {
-    expect(await jobctl("--help")).toBe(0);
-    expect(await jobctl("help")).toBe(0);
+    expect(await jojo("--help")).toBe(0);
+    expect(await jojo("help")).toBe(0);
     expect(out).toBe(USAGE + USAGE);
   });
 
   test("lets unexpected errors through", async () => {
     transport.plan.mockRejectedValue(new Error("network down"));
-    await expect(jobctl("diff", "--env", "dev")).rejects.toThrow("network down");
+    await expect(jojo("diff", "--env", "dev")).rejects.toThrow("network down");
   });
 });
 

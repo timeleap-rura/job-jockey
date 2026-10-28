@@ -1,5 +1,5 @@
 // config-apply / config-plan Lambda (docs/design.md §4). CI invokes it over IAM with the files under
-// config/, read by `jobctl`. The same bundle is deployed twice: config-plan has CONFIG_APPLY_MODE=plan
+// config/, read by `jojo`. The same bundle is deployed twice: config-plan has CONFIG_APPLY_MODE=plan
 // and a role without write access to EventBridge Scheduler, so PR workflows can only plan.
 import { configServiceFromEnv } from "@job-jockey/core/aws";
 import {
