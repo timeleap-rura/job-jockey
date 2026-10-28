@@ -319,6 +319,18 @@ export const PipelineRunsTable = ({
     </table>
   );
 
+// Lists are not polled (each poll is a database read); they are fetched again on this button, on
+// window focus and on navigation.
+export const RefreshButton = ({
+  query,
+}: {
+  query: { refetch: () => unknown; isFetching: boolean };
+}) => (
+  <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
+    Refresh
+  </button>
+);
+
 // Older/newer pages through a cursor kept in the URL.
 export const Pager = ({
   nextCursor,

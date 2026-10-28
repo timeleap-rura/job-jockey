@@ -129,6 +129,14 @@ describe("pipeline runs", () => {
     await waitFor(() => expect(searchOf(history)).toEqual({ pipeline: "etl", status: "FAILED" }));
   });
 
+  it("are fetched again on Refresh", async () => {
+    const { api } = renderConsole("/pipeline-runs");
+    await screen.findByText("manual (user:google_alice)");
+    expect(api.listPipelineRuns).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.listPipelineRuns).toHaveBeenCalledTimes(2));
+  });
+
   it("ignores unknown filter values in the address", async () => {
     const { api } = renderConsole("/pipeline-runs?status=DONE&pipeline=");
     await screen.findByText("manual (user:google_alice)");

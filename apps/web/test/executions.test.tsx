@@ -80,6 +80,19 @@ describe("execution history", () => {
     expect(await screen.findByText("No executions.")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Older" })).toBeNull();
   });
+
+  it("is not polled, and is fetched again on Refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = fakeApi();
+    api.listExecutions.mockResolvedValue({ items: [execution()] });
+    renderConsole("/executions", api);
+    const refresh = await screen.findByRole("button", { name: "Refresh" });
+    await waitFor(() => expect(api.listExecutions).toHaveBeenCalledOnce());
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.listExecutions).toHaveBeenCalledOnce();
+    fireEvent.click(refresh);
+    await waitFor(() => expect(api.listExecutions).toHaveBeenCalledTimes(2));
+  });
 });
 
 describe("an execution", () => {

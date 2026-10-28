@@ -11,6 +11,7 @@ import {
   Pager,
   PipelineRunsTable,
   QueryView,
+  RefreshButton,
   Section,
   ShortId,
   StatusBadge,
@@ -23,7 +24,6 @@ import { runNodes } from "../data.ts";
 import { formatDuration, formatTime, isActive } from "../format.ts";
 import { PipelineGraph } from "../PipelineGraph.tsx";
 import { ACTIVE_REFRESH_MS, pipelineRunSearch, StatusFilter } from "./executions.tsx";
-import { LIST_REFRESH_MS } from "./jobs.tsx";
 
 export function PipelineRunsPage() {
   const { api } = useConsole();
@@ -33,7 +33,6 @@ export function PipelineRunsPage() {
   const runs = useQuery({
     queryKey: ["pipeline-runs", search],
     queryFn: () => api.listPipelineRuns(search),
-    refetchInterval: LIST_REFRESH_MS,
   });
   const filter = (next: Partial<typeof search>) =>
     void navigate({ search: { ...search, ...next, cursor: undefined } });
@@ -57,6 +56,7 @@ export function PipelineRunsPage() {
           </select>
         </label>
         <StatusFilter value={search.status} onChange={(status) => filter({ status })} />
+        <RefreshButton query={runs} />
       </div>
       <QueryView query={runs}>
         {(page) => (

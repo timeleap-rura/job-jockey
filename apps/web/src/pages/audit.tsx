@@ -14,7 +14,6 @@ import {
 } from "../components.tsx";
 import type { AuditLog } from "../data.ts";
 import { formatTime, lowerLabel, valueJson } from "../format.ts";
-import { LIST_REFRESH_MS } from "./jobs.tsx";
 
 export const AUDIT_ACTIONS = [
   "execution.start",
@@ -72,7 +71,6 @@ export function AuditPage() {
   const logs = useQuery({
     queryKey: ["audit-logs", search],
     queryFn: () => api.listAuditLogs(search),
-    refetchInterval: LIST_REFRESH_MS,
   });
   return (
     <>

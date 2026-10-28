@@ -12,6 +12,7 @@ import {
   KeyValues,
   Pager,
   QueryView,
+  RefreshButton,
   Section,
   ShortId,
   StatusBadge,
@@ -29,7 +30,6 @@ import {
   valueJson,
 } from "../format.ts";
 import { LogViewer } from "../LogViewer.tsx";
-import { LIST_REFRESH_MS } from "./jobs.tsx";
 
 // How often a running execution or pipeline run is read again.
 export const ACTIVE_REFRESH_MS = 3000;
@@ -89,7 +89,6 @@ export function ExecutionsPage() {
   const executions = useQuery({
     queryKey: ["executions", search],
     queryFn: () => api.listExecutions(search),
-    refetchInterval: LIST_REFRESH_MS,
   });
   // A new filter starts from the newest page.
   const filter = (next: Partial<typeof search>) =>
@@ -114,6 +113,7 @@ export function ExecutionsPage() {
           </select>
         </label>
         <StatusFilter value={search.status} onChange={(status) => filter({ status })} />
+        <RefreshButton query={executions} />
       </div>
       <QueryView query={executions}>
         {(page) => (

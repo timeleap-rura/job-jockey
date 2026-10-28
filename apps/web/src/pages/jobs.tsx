@@ -23,8 +23,6 @@ import {
 } from "../format.ts";
 import { RunForm } from "../RunForm.tsx";
 
-export const LIST_REFRESH_MS = 10_000;
-
 export function JobsPage() {
   const { api } = useConsole();
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => api.listJobs() });
@@ -82,7 +80,6 @@ export function JobPage() {
   const executions = useQuery({
     queryKey: ["executions", { job: name }],
     queryFn: () => api.listExecutions({ job: name, limit: 20 }),
-    refetchInterval: LIST_REFRESH_MS,
   });
   const run = useMutation({
     mutationFn: ({ override, key }: { override: RunOverride; key: string }) =>

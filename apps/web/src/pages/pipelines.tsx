@@ -23,7 +23,6 @@ import {
 } from "../format.ts";
 import { PipelineGraph } from "../PipelineGraph.tsx";
 import { RunForm } from "../RunForm.tsx";
-import { LIST_REFRESH_MS } from "./jobs.tsx";
 
 export function PipelinesPage() {
   const { api } = useConsole();
@@ -82,7 +81,6 @@ export function PipelinePage() {
   const runs = useQuery({
     queryKey: ["pipeline-runs", { pipeline: name }],
     queryFn: () => api.listPipelineRuns({ pipeline: name, limit: 20 }),
-    refetchInterval: LIST_REFRESH_MS,
   });
   const run = useMutation({
     mutationFn: ({ override, key }: { override: RunOverride; key: string }) =>
