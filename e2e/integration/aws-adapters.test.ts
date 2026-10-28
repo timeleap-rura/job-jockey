@@ -168,7 +168,7 @@ describe("AwsResourceInspector", () => {
     );
   });
 
-  it("finds the awslogs settings of a container, and tasks by startedBy", async () => {
+  it("finds the awslogs settings of a container, and tasks by group", async () => {
     const ecs = new ECSClient(config);
     const td = await ecs.send(
       new RegisterTaskDefinitionCommand({
@@ -209,7 +209,11 @@ describe("AwsResourceInspector", () => {
     });
     // Running tasks needs Docker in MiniStack (docs/design.md §2.9), so there are none to find.
     expect(
-      await inspector.listTasksStartedBy(cluster.cluster?.clusterArn as string, "execution-1"),
+      await inspector.listTasksInGroup(
+        cluster.cluster?.clusterArn as string,
+        arn,
+        "job-jockey:execution-1",
+      ),
     ).toEqual([]);
   });
 

@@ -21,7 +21,7 @@ import type {
   RunOverride,
   RunState,
 } from "./model.ts";
-import { runnerInputSchema } from "./model.ts";
+import { ecsTaskGroup, runnerInputSchema } from "./model.ts";
 
 type JobRow = typeof jobs.$inferSelect;
 type ExecutionRow = typeof executions.$inferSelect;
@@ -113,7 +113,7 @@ export function runStateFor(row: ExecutionRow, attempt: number): RunState {
       subnets: target.subnets,
       securityGroups: target.securityGroups,
       assignPublicIp: target.assignPublicIp ? "ENABLED" : "DISABLED",
-      startedBy: row.id,
+      group: ecsTaskGroup(row.id),
       environment: [
         { Name: "JOB_INPUT", Value: JSON.stringify(payload.input) },
         { Name: "JOB_EXECUTION_ID", Value: payload.context.executionId },

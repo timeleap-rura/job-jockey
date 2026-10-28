@@ -46,8 +46,9 @@ export interface ResourceInspector {
   getTaskRoles(
     taskDefinitionArn: string,
   ): Promise<{ taskRoleArn: string | null; executionRoleArn: string | null } | null>;
-  // ARNs of the ECS tasks started with the given `startedBy` (running or recently stopped).
-  listTasksStartedBy(clusterArn: string, startedBy: string): Promise<string[]>;
+  // ARNs of the ECS tasks of the task definition's family in the given task group (running or
+  // recently stopped).
+  listTasksInGroup(clusterArn: string, taskDefinitionArn: string, group: string): Promise<string[]>;
 }
 
 export type WorkflowStatus =

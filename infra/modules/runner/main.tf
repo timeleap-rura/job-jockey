@@ -266,8 +266,13 @@ output "logs_policy_json" {
         Action   = "logs:FilterLogEvents"
         Resource = "arn:aws:logs:${local.region}:${local.account_id}:log-group:*"
       },
-      # Neither supports resource-level permissions.
+      # ListTasks and DescribeTaskDefinition do not support resource-level permissions.
       { Effect = "Allow", Action = ["ecs:DescribeTaskDefinition", "ecs:ListTasks"], Resource = "*" },
+      {
+        Effect   = "Allow"
+        Action   = "ecs:DescribeTasks"
+        Resource = "arn:aws:ecs:${local.region}:${local.account_id}:task/*"
+      },
     ]
   })
 }

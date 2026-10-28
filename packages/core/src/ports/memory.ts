@@ -48,7 +48,7 @@ export class MemoryResourceInspector implements ResourceInspector {
   readonly resources = new Map<string, Record<string, string>>();
   // "<task definition ARN>#<container>" -> awslogs settings.
   readonly logConfigs = new Map<string, { logGroup: string; streamPrefix: string }>();
-  // "<cluster ARN>#<startedBy>" -> task ARNs.
+  // "<cluster ARN>#<group>" -> task ARNs.
   readonly tasks = new Map<string, string[]>();
   // Task definition ARN -> roles. Task definitions added without roles pass none.
   readonly taskRoles = new Map<
@@ -74,8 +74,8 @@ export class MemoryResourceInspector implements ResourceInspector {
     return this.logConfigs.get(`${taskDefinitionArn}#${containerName}`) ?? null;
   }
 
-  async listTasksStartedBy(clusterArn: string, startedBy: string) {
-    return this.tasks.get(`${clusterArn}#${startedBy}`) ?? [];
+  async listTasksInGroup(clusterArn: string, _taskDefinitionArn: string, group: string) {
+    return this.tasks.get(`${clusterArn}#${group}`) ?? [];
   }
 }
 

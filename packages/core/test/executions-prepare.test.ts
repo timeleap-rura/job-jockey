@@ -345,7 +345,7 @@ describe("ECS jobs", () => {
         subnets: ["subnet-0a"],
         securityGroups: ["sg-0a"],
         assignPublicIp: "DISABLED",
-        startedBy: pending.id,
+        group: `job-jockey:${pending.id}`,
         environment: [
           { Name: "JOB_INPUT", Value: expect.any(String) },
           { Name: "JOB_EXECUTION_ID", Value: pending.id },

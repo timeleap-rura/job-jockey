@@ -196,7 +196,7 @@ test("limits concurrent lookups", async () => {
     ...new MemoryResourceInspector(),
     getContainerLogConfig: async () => null,
     getTaskRoles: async () => ({ taskRoleArn: null, executionRoleArn: null }),
-    listTasksStartedBy: async () => [],
+    listTasksInGroup: async () => [],
     async getTags() {
       active++;
       peak = Math.max(peak, active);

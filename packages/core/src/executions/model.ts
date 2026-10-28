@@ -87,8 +87,9 @@ export type RunState = {
     subnets: string[];
     securityGroups: string[];
     assignPublicIp: "ENABLED" | "DISABLED";
-    // So that the tasks of an execution can be found while they run (for their logs).
-    startedBy: string;
+    // So that the tasks of an execution can be found while they run (for their logs): the task group
+    // (ecsTaskGroup). Not startedBy, which the ECS integration of Step Functions does not take.
+    group: string;
     // Passed as is to the ECS integration of Step Functions, which uses these key names.
     environment: { Name: string; Value: string }[];
   };
@@ -97,3 +98,8 @@ export type RunState = {
   error?: string;
   cause?: string;
 };
+
+// The ECS task group of an execution's tasks.
+export function ecsTaskGroup(executionId: string) {
+  return `job-jockey:${executionId}`;
+}

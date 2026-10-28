@@ -346,7 +346,7 @@ describe("ECS jobs", () => {
     expect(logs.queries[0]).toMatchObject({ logGroup: "/ecs/batch", streams: ["job/app/t1"] });
   });
 
-  test("find running tasks by startedBy, and use the job's log group when set", async () => {
+  test("find running tasks by their group, and use the job's log group when set", async () => {
     inspector.logConfigs.set(`${TASK_DEFINITION}#app`, {
       logGroup: "/ecs/batch",
       streamPrefix: "job",
@@ -357,7 +357,7 @@ describe("ECS jobs", () => {
       jobSnapshot: ecsSnapshot("/custom"),
       attempts: [attempt({ taskArn: task("t1") })],
     });
-    inspector.tasks.set(`${CLUSTER}#${execution.id}`, [task("t1"), task("t2")]);
+    inspector.tasks.set(`${CLUSTER}#job-jockey:${execution.id}`, [task("t1"), task("t2")]);
     await getExecutionLogs(deps(), execution.id);
     expect(logs.queries[0]).toEqual({
       logGroup: "/custom",

@@ -10,7 +10,7 @@ import type { Db } from "../db/client.ts";
 import { executions } from "../db/schema.ts";
 import type { LogQuery, LogStore, ResourceInspector } from "../ports/index.ts";
 import { ExecutionServiceError } from "./errors.ts";
-import { type Attempt, isActive, type JobSnapshot } from "./model.ts";
+import { type Attempt, ecsTaskGroup, isActive, type JobSnapshot } from "./model.ts";
 
 export type LogPage = {
   events: { timestamp: number; message: string }[];
@@ -246,7 +246,12 @@ async function windowFor(
   }
   const taskArns = new Set(attempts.flatMap((a) => (a.taskArn ? [a.taskArn] : [])));
   if (active) {
-    for (const arn of await inspector.listTasksStartedBy(target.clusterArn, row.id))
+    const group = ecsTaskGroup(row.id);
+    for (const arn of await inspector.listTasksInGroup(
+      target.clusterArn,
+      target.taskDefinitionArn,
+      group,
+    ))
       taskArns.add(arn);
   }
   if (taskArns.size === 0) return null;

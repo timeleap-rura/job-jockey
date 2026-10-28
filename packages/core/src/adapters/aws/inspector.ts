@@ -1,6 +1,7 @@
 import {
   DescribeClustersCommand,
   DescribeTaskDefinitionCommand,
+  DescribeTasksCommand,
   DesiredStatus,
   ECSClient,
   paginateListTasks,
@@ -61,16 +62,26 @@ export class AwsResourceInspector implements ResourceInspector {
     }
   }
 
-  async listTasksStartedBy(clusterArn: string, startedBy: string) {
+  // ListTasks cannot filter by group, so this lists the family's tasks and keeps those in the group.
+  async listTasksInGroup(clusterArn: string, taskDefinitionArn: string, group: string) {
+    const family = taskDefinitionArn.split("/").pop()?.split(":")[0];
     const arns: string[] = [];
     for (const desiredStatus of [DesiredStatus.RUNNING, DesiredStatus.STOPPED]) {
       const pages = paginateListTasks(
         { client: this.ecs },
-        { cluster: clusterArn, startedBy, desiredStatus },
+        { cluster: clusterArn, family, desiredStatus },
       );
       for await (const page of pages) arns.push(...(page.taskArns ?? []));
     }
-    return arns;
+    const grouped: string[] = [];
+    // DescribeTasks takes up to 100 tasks.
+    for (let i = 0; i < arns.length; i += 100) {
+      const { tasks = [] } = await this.ecs.send(
+        new DescribeTasksCommand({ cluster: clusterArn, tasks: arns.slice(i, i + 100) }),
+      );
+      for (const t of tasks) if (t.group === group && t.taskArn) grouped.push(t.taskArn);
+    }
+    return grouped;
   }
 
   private async lambdaTags(arn: string) {

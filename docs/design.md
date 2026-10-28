@@ -81,7 +81,7 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 - `Prepare` (Lambda `runner-steps`): ジョブ定義を DB から解決し、スケジュールの `input` と手動実行の上書きを重ね、同時実行ポリシーを評価し (§2.4)、`executions` を `RUNNING` (または `SKIPPED`) にする。実際に使った定義は `job_snapshot` に保存する。Step Functions がこのステップをリトライしても結果は変わらない (同じ実行 ARN の execution があればそれを返す)。
 - `Run`: runner に応じて `lambda:invoke` または `ecs:runTask.sync`。タイムアウトは定義の値を `TimeoutSecondsPath` で使う。
   - Lambda には `{ input, context: { executionId, jobName, trigger, scheduledAt, attempt, pipelineRunId, nodeId, traceparent } }` を渡す (`pipelineRunId`・`nodeId` はパイプラインのノードのときだけ値が入る。`traceparent` は §2.11)。
-  - ECS には環境変数 (`JOB_INPUT`、`TRACEPARENT` など) で渡し、`startedBy` を execution の id にする (実行中のタスクをログ取得のために探せるように)。終了コードが 0 以外なら失敗にする。
+  - ECS には環境変数 (`JOB_INPUT`、`TRACEPARENT` など) で渡し、タスクの `group` を `job-jockey:<execution id>` にする (実行中のタスクをログ取得のために探せるように)。Step Functions の ECS 連携は `startedBy` を受け付けないので、`group` を使う。終了コードが 0 以外なら失敗にする。
 - `FinishAttempt` (Lambda `runner-steps`): 試行の結果 (成功時の出力、失敗時のエラー、ログを探すための Lambda RequestId / ECS task ARN) を `executions.attempts` に記録し、成功・リトライ・失敗を決める。リトライの回数と間隔はジョブごとに違うので、ステートマシンの `Retry` ではなくここで決め、`Wait` で待って `Run` に戻る。
 - 確定ステータス: 成功・失敗・タイムアウトは `FinishAttempt` が記録する。停止 (`ABORTED`)、ステートマシン自体のタイムアウト、ステップの外での失敗 (`Prepare` が失敗したなど) は、**Execution Status Change イベント**を受ける orchestrator が記録する。どちらも確定済みの execution は上書きしない。イベントの取りこぼしは reconciler が `DescribeExecution` で補正する。
 - 停止: API が `StopExecution` を呼び、その場で結果を記録する (イベントを待たない)。誰が止めたかを `error.cause` に残す。
@@ -173,7 +173,7 @@ spec:
 ### 2.6 ログ
 
 - Lambda: 関数のロググループ (定義で上書き可、デフォルト `/aws/lambda/<name>`) を `FilterLogEvents` で読む。全試行の RequestId が分かっていれば (AWS で成功した試行) RequestId で絞り込み、そうでなければ (失敗した試行、実行中、MiniStack) 実行の開始〜終了の時間帯で絞り込む。後者では、同じ関数の別の呼び出しのログも混ざりうる。JSON ログ形式を推奨する。
-- ECS: Task Definition の `logConfiguration` (awslogs) から、ロググループと stream (`<prefix>/<container>/<taskId>`) を確定させる。タスクは試行の記録 (終了後) と、`ListTasks(startedBy = execution id)` (実行中) から求める。
+- ECS: Task Definition の `logConfiguration` (awslogs) から、ロググループと stream (`<prefix>/<container>/<taskId>`) を確定させる。タスクは試行の記録 (終了後) と、実行中はタスク定義のファミリーで `ListTasks` したうえで `DescribeTasks` の `group` が `job-jockey:<execution id>` のもの、から求める (`ListTasks` は group で絞り込めないため)。
 - API: `GET /api/v1/executions/{id}/logs?nextToken=&since=` で先頭から前向きにページング。`nextToken` は最初のページの条件を持ち、その execution のロググループ・stream・時間帯の内側に限って受け付ける (クライアントが細工して他のログを読めないように)。
 - `?tail=true` で末尾の 50 件、続けて `?olderToken=` でそれより前の 200 件ずつを後ろ向きに読む。CloudWatch Logs は前向きにしか読めないので、カーソルの直前で数ページに収まり十分な件数がある時間帯を探す (直前 1 分から始め、少なければ広げ、多すぎれば狭める)。見つからないほど密な区間は、ページを読み進めつつ末尾の件数だけを残す。`olderToken` は時刻 (と同じミリ秒で読み済みの件数) だけを持ち、時間帯はサーバ側で求め直すので、execution の外は読めない。
 - コンソールは末尾を表示し、古い方は「Load older」で読む。実行中は `since` でポーリングして追従表示する。保持するのは新しい方から 5,000 件までで、超えた分は古い方から捨てる (長時間動くジョブでもブラウザのメモリが増え続けないように)。
