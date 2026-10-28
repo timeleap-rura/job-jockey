@@ -1,3 +1,4 @@
+export * from "./archive.ts";
 export * from "./inspector.ts";
 export * from "./logs.ts";
 export * from "./queue.ts";

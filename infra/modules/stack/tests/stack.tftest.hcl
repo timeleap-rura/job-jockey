@@ -140,6 +140,12 @@ override_data {
   values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
 }
 
+# Lambda bundles are build outputs; tests must not depend on them existing.
+override_data {
+  target = module.retention.module.function.data.archive_file.this
+  values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+}
+
 variables {
   env                   = "test"
   vpc_cidr_block        = "10.40.0.0/16"
@@ -258,7 +264,7 @@ run "the_system_is_alarmed" {
 
   assert {
     condition = toset(keys(module.observability.alarmed_functions)) == toset([
-      "api", "config_apply", "reconciler", "notifier", "runner_steps", "orchestrator", "pipeline_starter",
+      "api", "config_apply", "reconciler", "notifier", "retention", "runner_steps", "orchestrator", "pipeline_starter",
     ])
     error_message = "Every Lambda of the system must have an error alarm."
   }

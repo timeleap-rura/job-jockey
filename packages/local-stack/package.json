@@ -9,7 +9,8 @@
     "dev": "node --watch src/dev.ts",
     "dev:user": "node src/set-user.ts",
     "typecheck": "tsc -p .",
-    "jojo": "node src/jojo.ts"
+    "jojo": "node src/jojo.ts",
+    "retention": "node src/retention.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",

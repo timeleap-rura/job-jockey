@@ -110,3 +110,10 @@ export interface SecretStore {
 export interface EventQueue {
   send(messages: unknown[]): Promise<void>;
 }
+
+// S3: where old executions and pipeline runs are written before they are deleted (docs/design.md
+// §2.8).
+export interface ArchiveStore {
+  // Writes `body` at `key`, replacing what is there.
+  put(key: string, body: Uint8Array): Promise<void>;
+}

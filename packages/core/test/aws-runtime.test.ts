@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  AwsArchiveStore,
   AwsEventQueue,
   AwsLogStore,
   AwsResourceInspector,
@@ -10,6 +11,8 @@ import {
   configServiceFromEnv,
   executionServiceFromEnv,
   notificationDepsFromEnv,
+  retentionDepsFromEnv,
+  retentionSettingsFromEnv,
   secretStoreFromEnv,
 } from "../src/adapters/aws/index.ts";
 
@@ -54,6 +57,32 @@ test("wires the execution service to AWS from the environment", () => {
   );
   expect(deps.logs).toBeInstanceOf(AwsLogStore);
   expect(deps.inspector).toBeInstanceOf(AwsResourceInspector);
+});
+
+test("wires retention to the archive bucket", () => {
+  expect(retentionDepsFromEnv({ ...env, ARCHIVE_BUCKET: "archive" }).archive).toBeInstanceOf(
+    AwsArchiveStore,
+  );
+  expect(() => retentionDepsFromEnv(env)).toThrow("ARCHIVE_BUCKET is not set");
+});
+
+test("reads the retention periods, rejecting ones that are not whole days", () => {
+  expect(retentionSettingsFromEnv({})).toEqual({
+    executionRetentionDays: 180,
+    idempotencyKeyRetentionDays: 7,
+  });
+  expect(
+    retentionSettingsFromEnv({
+      EXECUTION_RETENTION_DAYS: "90",
+      IDEMPOTENCY_KEY_RETENTION_DAYS: "1",
+    }),
+  ).toEqual({ executionRetentionDays: 90, idempotencyKeyRetentionDays: 1 });
+  expect(() => retentionSettingsFromEnv({ EXECUTION_RETENTION_DAYS: "0" })).toThrow(
+    "EXECUTION_RETENTION_DAYS must be a whole number of days, not 0",
+  );
+  expect(() => retentionSettingsFromEnv({ IDEMPOTENCY_KEY_RETENTION_DAYS: "1.5" })).toThrow(
+    "IDEMPOTENCY_KEY_RETENTION_DAYS must be a whole number of days",
+  );
 });
 
 test("fails fast on missing settings", () => {

@@ -209,6 +209,15 @@ spec:
 - Aurora Serverless v2 PostgreSQL。dev は min 0 ACU (auto-pause)、prd は min 0.5 ACU 以上。
 - アクセスは RDS Data API + Drizzle ORM (`drizzle-orm/aws-data-api/pg`)。コネクション管理が不要になる。auto-pause から復帰するときのエラーはリトライで吸収する。
 - マイグレーションは Data API 経由で実行する。CI から `migrate` Lambda を Invoke する。
+- **保持期間**: `retention` Lambda が毎日 (03:00 JST、EventBridge のルール) 次を行う (`packages/core/src/retention`、`infra/modules/retention`)。
+  - `idempotency_keys` のうち 7 日 (`IDEMPOTENCY_KEY_RETENTION_DAYS`) より前のものを消す。キーが意味を持つのは同じリクエストの再送の間だけなので、書き出さない。完了しなかったリクエストのキー (`pending`) も同じく消える。
+  - 終了してから 180 日 (`EXECUTION_RETENTION_DAYS`、stack の `execution_retention_days`) を過ぎた execution と pipeline run を、アーカイブ用のバケットに書き出してから消す。パイプラインのノードの execution は run と一緒に扱う。
+  - 再実行 (`retry_of`) は、成功したノードの execution を前の run から引き継ぐので、元の run と、そこから再実行された run (再帰的に) をひとまとまりにする。まとまりの run とその execution がすべて期限より前に終わったときだけ消す。
+  - 書き出し先は `<テーブル>/<yyyy>/<mm>/<dd>/<先頭の行の id>.jsonl.gz` (日付は先頭の行の `created_at`)。1 行が 1 レコードの gzip した JSON Lines で、列名は Drizzle のプロパティ名 (camelCase)。書き出した後に消せなかったときは、次の回に同じ行を同じキーへ書き直す。Athena などで読むときは `id` で重複を除く。
+  - バケットは非公開。30 日後に Glacier Instant Retrieval に移す。既定では消さない (stack の `archive_expiration_days` で期限を付けられる)。
+  - 消えた execution / run は、コンソールや API からは見つからない (404) ようになる。監査ログの `resource_id` はそのまま残る。
+  - Data API は 1 回の応答が 1 MiB までなので、execution は 10 行ずつ読む。Lambda のタイムアウト (15 分) の 1 分前になったら新しいまとまりを始めずに終わり、残りは次の回に回す。
+  - ローカルでは定期実行せず、`pnpm dev:retention` で同じ処理を動かす (MiniStack のバケット `job-jockey-local-archive`)。
 
 ### 2.9 ローカル開発環境
 
@@ -291,7 +300,7 @@ MiniStack 上の Lambda (`runner-steps`、`orchestrator`、`pipeline-starter`) �
 
 | アラーム                 | 条件                                                                                                                                 |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `<role>-errors`          | システムの Lambda (API、config-apply、reconciler、runner-steps、orchestrator、pipeline-starter、notifier) のエラーが 5 分で 1 件以上 |
+| `<role>-errors`          | システムの Lambda (API、config-apply、reconciler、runner-steps、orchestrator、pipeline-starter、notifier、retention) のエラーが 5 分で 1 件以上 |
 | `reconciler-not-running` | reconciler が 3 周期 (30 分) 呼ばれていない (データがないことも異常とみなす)                                                         |
 | `<role>-dead-letters`    | 通知・Scheduler の DLQ にメッセージがある                                                                                            |
 | `api-5xx`                | ALB のターゲットの 5xx が 5 分で 5 件以上 (API は想定外のエラーを 500 で返すので Lambda のエラーにならない)                          |
@@ -490,15 +499,15 @@ GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 apps/
   web/              React + Vite + TanStack Query/Router
   api/              Hono (ALB → Lambda)。packages/proto の RPC を HTTP で提供
-  workers/          config-apply, migrate, reconciler, runner-steps (job-runner の Prepare / FinishAttempt), orchestrator, pipeline-starter, notifier
+  workers/          config-apply, migrate, reconciler, runner-steps (job-runner の Prepare / FinishAttempt), orchestrator, pipeline-starter, notifier, retention
   jojo/             設定ファイルの validate / diff / apply CLI
 packages/
   proto/            API の .proto と生成コード, HTTP の送受信, 型付きクライアント
-  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), 通知, 監査ログ, ポートと AWS アダプター
+  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), 通知, 監査ログ, 保持期間 (古い実行のアーカイブ), ポートと AWS アダプター
   local-stack/      ローカル開発: モック IdP, API サーバー, サンプル設定
 config/             ジョブ / パイプライン / 通知先の定義
 infra/
-  modules/          network, auth, database, api, frontend, scheduler, config_sync, runner, notifications, observability
+  modules/          network, auth, database, api, frontend, scheduler, config_sync, runner, notifications, retention, observability
   envs/{dev,stg,prd}/   アカウントごとの root module (S3 backend + use_lockfile)
   envs/local/       MiniStack 用の root module (ローカル開発、e2e)
   bootstrap/        tfstate バケット, GitHub Actions 用 OIDC ロール (deploy 用と config-plan 用)

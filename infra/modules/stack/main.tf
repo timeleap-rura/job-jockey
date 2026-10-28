@@ -75,6 +75,18 @@ variable "trace_url_template" {
   default     = null
 }
 
+variable "execution_retention_days" {
+  description = "Executions and pipeline runs that finished longer ago than this are moved from the database to the archive bucket."
+  type        = number
+  default     = 180
+}
+
+variable "archive_expiration_days" {
+  description = "Archived executions and pipeline runs are deleted this long after they were archived. Kept forever when null."
+  type        = number
+  default     = null
+}
+
 locals {
   name      = "job-jockey-${var.env}"
   repo_root = "${path.module}/../../.."
@@ -198,6 +210,16 @@ module "config_sync" {
   notification_policy_jsons = [module.notifications.send_policy_json]
 }
 
+module "retention" {
+  source                   = "../retention"
+  name                     = local.name
+  source_dir               = "${local.repo_root}/apps/workers/dist/retention"
+  environment              = local.db_environment
+  data_api_policy_json     = module.database.data_api_policy_json
+  execution_retention_days = var.execution_retention_days
+  archive_expiration_days  = var.archive_expiration_days
+}
+
 module "observability" {
   source = "../observability"
   name   = local.name
@@ -206,6 +228,7 @@ module "observability" {
     config_apply = module.config_sync.config_apply_function_name
     reconciler   = module.config_sync.reconciler_function_name
     notifier     = module.notifications.notifier_function_name
+    retention    = module.retention.function_name
   })
   reconciler_function_name = module.config_sync.reconciler_function_name
   dead_letter_queues = {
@@ -265,6 +288,10 @@ output "saml_sp_settings" {
 output "m2m_clients" {
   value     = module.auth.m2m_clients
   sensitive = true
+}
+
+output "archive_bucket" {
+  value = module.retention.archive_bucket
 }
 
 output "dashboard_name" {

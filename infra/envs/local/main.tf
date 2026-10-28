@@ -43,6 +43,7 @@ provider "aws" {
   skip_credentials_validation = true
   skip_metadata_api_check     = true
   skip_requesting_account_id  = true
+  s3_use_path_style           = true
 
   endpoints {
     ecs            = var.endpoint
@@ -50,6 +51,7 @@ provider "aws" {
     iam            = var.endpoint
     lambda         = var.endpoint
     logs           = var.endpoint
+    s3             = var.endpoint
     scheduler      = var.endpoint
     secretsmanager = var.endpoint
     sfn            = var.endpoint
@@ -129,12 +131,19 @@ resource "aws_secretsmanager_secret_version" "local_alerts" {
   secret_string = var.slack_webhook_url
 }
 
+# Where `pnpm dev:retention` archives old executions. The retention Lambda itself is not deployed:
+# it runs in-process like the config_sync ones.
+resource "aws_s3_bucket" "archive" {
+  bucket        = "job-jockey-local-archive"
+  force_destroy = true
+}
+
 # Read by packages/local-stack (jojo and the API) and the e2e suite.
 output "environment" {
   value = merge(
     module.scheduler.environment,
     module.runner.environment,
     module.notifications.environment,
-    { AWS_ENDPOINT_URL = var.endpoint },
+    { AWS_ENDPOINT_URL = var.endpoint, ARCHIVE_BUCKET = aws_s3_bucket.archive.bucket },
   )
 }

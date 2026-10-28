@@ -1,5 +1,6 @@
 // In-memory implementations of the ports for unit tests.
 import type {
+  ArchiveStore,
   EventQueue,
   LogEvent,
   LogQuery,
@@ -202,5 +203,20 @@ export class MemoryEventQueue implements EventQueue {
       throw e;
     }
     this.sent.push(...structuredClone(messages));
+  }
+}
+
+export class MemoryArchiveStore implements ArchiveStore {
+  readonly objects = new Map<string, Uint8Array>();
+  // Makes the next put fail, to test error handling.
+  failNextPut: Error | null = null;
+
+  async put(key: string, body: Uint8Array) {
+    if (this.failNextPut) {
+      const e = this.failNextPut;
+      this.failNextPut = null;
+      throw e;
+    }
+    this.objects.set(key, body.slice());
   }
 }

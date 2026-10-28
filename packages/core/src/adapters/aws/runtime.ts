@@ -1,6 +1,7 @@
 import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
 import { ECSClient } from "@aws-sdk/client-ecs";
 import { LambdaClient } from "@aws-sdk/client-lambda";
+import { S3Client } from "@aws-sdk/client-s3";
 import { SchedulerClient } from "@aws-sdk/client-scheduler";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { SFNClient } from "@aws-sdk/client-sfn";
@@ -9,6 +10,8 @@ import type { ConfigServiceDeps } from "../../config/service.ts";
 import { createDb, type Db, dbConfigFromEnv } from "../../db/client.ts";
 import type { ExecutionServiceDeps } from "../../executions/manual.ts";
 import type { NotificationDeps } from "../../notifications/index.ts";
+import type { RetentionDeps, RetentionSettings } from "../../retention/index.ts";
+import { AwsArchiveStore } from "./archive.ts";
 import { AwsResourceInspector } from "./inspector.ts";
 import { AwsLogStore } from "./logs.ts";
 import { AwsEventQueue } from "./queue.ts";
@@ -99,5 +102,30 @@ export function notificationDepsFromEnv(env: NodeJS.ProcessEnv, db: Db): Notific
     db,
     queue: new AwsEventQueue(env.NOTIFICATION_QUEUE_URL, new SQSClient(awsClientConfig(env))),
     consoleUrl: requiredFrom(env)("CONSOLE_URL"),
+  };
+}
+
+// Wires the retention Lambda to the archive bucket (ARCHIVE_BUCKET).
+export function retentionDepsFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  db: Db = createDb(dbConfigFromEnv(env)),
+): RetentionDeps {
+  // Path-style requests, so that MiniStack's endpoint works without bucket subdomains.
+  const s3 = new S3Client({ ...awsClientConfig(env), forcePathStyle: !!env.AWS_ENDPOINT_URL });
+  return { db, archive: new AwsArchiveStore(requiredFrom(env)("ARCHIVE_BUCKET"), s3) };
+}
+
+// How long the database keeps what retention removes, in days.
+export function retentionSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): RetentionSettings {
+  const days = (name: string, fallback: number) => {
+    const value = Number(env[name] ?? fallback);
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error(`${name} must be a whole number of days, not ${env[name]}`);
+    }
+    return value;
+  };
+  return {
+    executionRetentionDays: days("EXECUTION_RETENTION_DAYS", 180),
+    idempotencyKeyRetentionDays: days("IDEMPOTENCY_KEY_RETENTION_DAYS", 7),
   };
 }

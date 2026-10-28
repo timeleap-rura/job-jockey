@@ -12,6 +12,7 @@
     "dev:apply": "pnpm dev:migrate && pnpm dev:jojo apply",
     "dev:migrate": "DATABASE_URL=${DATABASE_URL:-postgres://job_jockey:job_jockey@localhost:54329/job_jockey} pnpm db:migrate",
     "dev:jojo": "pnpm --silent --filter @job-jockey/local-stack run jojo",
+    "dev:retention": "pnpm --silent --filter @job-jockey/local-stack run retention",
     "dev:down": "docker compose down",
     "dev:user": "pnpm --filter @job-jockey/local-stack run dev:user",
     "db:migrate": "pnpm --filter @job-jockey/core run db:migrate",

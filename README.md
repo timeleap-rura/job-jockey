@@ -7,7 +7,7 @@
 ```
 apps/api        Hono API (Internal ALB → Lambda)
 apps/web        React コンソール (S3 + CloudFront)
-apps/workers    Cognito トリガー、DB マイグレーション、config-apply、reconciler、job-runner のステップ、orchestrator、pipeline-starter などの Lambda
+apps/workers    Cognito トリガー、DB マイグレーション、config-apply、reconciler、job-runner のステップ、orchestrator、pipeline-starter、retention などの Lambda
 apps/jojo       設定ファイルの validate / diff / apply CLI
 packages/core   共有ドメインロジック、Drizzle スキーマ、マイグレーション、設定の検証と反映、ジョブの実行、ポートと AWS アダプター
 packages/local-stack  ローカル開発・e2e 用のモック IdP、ローカルルーティング、サンプル設定
@@ -92,6 +92,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
   pnpm dev:jojo diff                          # 差分だけ見る
   ```
 
+- 古い実行履歴のアーカイブ (retention Lambda、docs/design.md §2.8) は、ローカルでは定期実行しない。`pnpm dev:retention` で同じ処理をその場で動かすと、MiniStack のバケット `job-jockey-local-archive` に書き出してから DB から消す。期間は `EXECUTION_RETENTION_DAYS` (既定 180) と `IDEMPOTENCY_KEY_RETENTION_DAYS` (既定 7) で変えられる。
 - MiniStack には AWS CLI で入れる: `AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws --endpoint-url http://localhost:45660 --region ap-northeast-1 scheduler list-schedules --group-name job-jockey-local`
 - DB には `psql postgres://job_jockey:job_jockey@localhost:54329/job_jockey` で入れる。
 - デプロイ済み環境の API と Cognito を使う場合は `API_ORIGIN=https://<console domain> pnpm --filter @job-jockey/web dev` とする。その環境の Cognito で `http://localhost:5173` がコールバックとして許可されている必要がある (dev の tfvars では許可済み)。
@@ -197,6 +198,7 @@ e2e の内訳:
 - **integration / job-runner**: 同じ環境で、API から手動実行したジョブが job-runner (MiniStack の中の `runner-steps` バンドル) で動き、結果・リトライ・停止・同時実行の skip・ログが記録されること、スケジュールからの起動、ステータス変更イベント経由の orchestrator、reconciler による補正を確認する。
 - **integration / job-runner** (続き): queue ポリシーで待った実行が空きを得て動くこと、失敗と long_running の通知が SQS と MiniStack の中の notifier を経て Slack の代わりの受け口に届くこと。
 - **integration / pipelines**: 同じ環境で、パイプラインの run が fan-out / fan-in の順にノードを動かすこと (下流は MiniStack の中の orchestrator が起動する)、`triggerRule` による失敗の伝播と `one_failed`、停止、スケジュールからの起動 (pipeline-starter)、reconciler によるタイムアウト、同時に前進しても下流を 1 回しか起動しないこと (行ロック)、失敗したノードからの再実行を確認する。
+- **integration / retention**: PostgreSQL と MiniStack に対して retention のバンドルを動かし、古い実行・パイプライン run が S3 に書き出されてから消えること、古い Idempotency-Key が消えることを確認する。
 
 ローカルでは再現できず、カバーしていないもの:
 - RDS Data API ドライバーの挙動

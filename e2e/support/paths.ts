@@ -14,6 +14,7 @@ export const bundles = {
   orchestrator: join(repoRoot, "apps/workers/dist/orchestrator"),
   pipelineStarter: join(repoRoot, "apps/workers/dist/pipeline-starter"),
   notifier: join(repoRoot, "apps/workers/dist/notifier"),
+  retention: join(repoRoot, "apps/workers/dist/retention"),
 };
 
 // Sample config applied to the local environment (pnpm dev:apply).
