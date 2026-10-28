@@ -144,6 +144,8 @@ service ExecutionService {
     option (permission) = PERMISSION_READ;
   }
 
+  // 410 when the execution finished longer ago than the database keeps them and was moved to the
+  // archive bucket.
   rpc GetExecution(GetExecutionRequest) returns (GetExecutionResponse) {
     option (http) = {
       method: HTTP_METHOD_GET

@@ -274,3 +274,16 @@ run "the_system_is_alarmed" {
     error_message = "Both dead-letter queues must have alarms."
   }
 }
+
+run "the_api_knows_what_retention_archived" {
+  command = apply
+
+  variables {
+    execution_retention_days = 90
+  }
+
+  assert {
+    condition     = module.api.environment.EXECUTION_RETENTION_DAYS == "90"
+    error_message = "The API must answer executions older than the retention period as archived."
+  }
+}

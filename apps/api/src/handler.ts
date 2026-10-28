@@ -1,4 +1,4 @@
-import { executionServiceFromEnv } from "@job-jockey/core/aws";
+import { executionServiceFromEnv, retentionSettingsFromEnv } from "@job-jockey/core/aws";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import { withTelemetry } from "@job-jockey/core/telemetry/sdk";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
@@ -15,5 +15,11 @@ const verifier = CognitoJwtVerifier.create({ userPoolId, tokenUse: "access", cli
 let executions: ExecutionServiceDeps | undefined;
 export const handler = withTelemetry(
   "job-jockey-api",
-  handle(createApp({ verifier, executions: () => (executions ??= executionServiceFromEnv()) })),
+  handle(
+    createApp({
+      verifier,
+      executions: () => (executions ??= executionServiceFromEnv()),
+      executionRetentionDays: retentionSettingsFromEnv().executionRetentionDays,
+    }),
+  ),
 );

@@ -26,6 +26,7 @@ import {
   startManualPipelineRun,
   stopPipelineRun,
 } from "@job-jockey/core/pipelines";
+import { wasArchived } from "@job-jockey/core/retention";
 import {
   executionSpanContext,
   linkActiveSpan,
@@ -63,6 +64,14 @@ const actorOf = (principal: Principal): Actor =>
 
 const notFound = (what: string) => new HTTPException(404, { message: `${what} does not exist` });
 
+// 410 for an execution or pipeline run the retention Lambda moved to the archive bucket.
+const missing = (what: string, id: string, retentionDays: number | undefined) =>
+  retentionDays !== undefined && wasArchived(id, new Date(), retentionDays)
+    ? new HTTPException(410, {
+        message: `${what} ${id} was archived: it finished more than ${retentionDays} days ago`,
+      })
+    : notFound(`${what} ${id}`);
+
 // Repeating a request with the same key returns the first response.
 const idempotencyKey = ({ headers }: RpcContext) => {
   const key = headers.get("idempotency-key") ?? undefined;
@@ -85,7 +94,7 @@ const statusFilter = (status: ExecutionStatus) =>
 
 const nextCursor = (page: { nextCursor: string | null }) => page.nextCursor ?? undefined;
 
-export function createServices(deps: () => ExecutionServiceDeps) {
+export function createServices(deps: () => ExecutionServiceDeps, executionRetentionDays?: number) {
   const db = () => deps().db;
 
   const me: Impl<typeof MeService> = {
@@ -133,7 +142,7 @@ export function createServices(deps: () => ExecutionServiceDeps) {
     },
     getExecution: async ({ id }) => {
       const execution = await getExecution(db(), id);
-      if (!execution) throw notFound(`execution ${id}`);
+      if (!execution) throw missing("execution", id, executionRetentionDays);
       return { execution: executionOf(execution) };
     },
     stopExecution: async ({ id }, ctx) => {
@@ -188,7 +197,7 @@ export function createServices(deps: () => ExecutionServiceDeps) {
     },
     getPipelineRun: async ({ id }) => {
       const run = await getPipelineRun(db(), id);
-      if (!run) throw notFound(`pipeline run ${id}`);
+      if (!run) throw missing("pipeline run", id, executionRetentionDays);
       return { run: pipelineRunOf(run) };
     },
     stopPipelineRun: async ({ id }, ctx) => {

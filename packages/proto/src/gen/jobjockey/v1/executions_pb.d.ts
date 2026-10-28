@@ -480,6 +480,9 @@ export declare const ExecutionService: GenService<{
     output: typeof ListExecutionsResponseSchema;
   },
   /**
+   * 410 when the execution finished longer ago than the database keeps them and was moved to the
+   * archive bucket.
+   *
    * @generated from rpc jobjockey.v1.ExecutionService.GetExecution
    */
   getExecution: {

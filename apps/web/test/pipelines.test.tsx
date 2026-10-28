@@ -228,6 +228,13 @@ describe("pipeline runs", () => {
     expect(screen.queryByRole("button", { name: "Retry failed nodes" })).toBeNull();
   });
 
+  it("says when a pipeline run was archived", async () => {
+    const api = fakeApi();
+    api.getPipelineRun.mockRejectedValue(new ApiError(410, "GET pipeline run failed: 410"));
+    renderConsole("/pipeline-runs/22222222-2222-4222-8222-222222222222", api);
+    expect(await screen.findByRole("heading", { name: "Archived" })).toBeDefined();
+  });
+
   it("shows why a retry failed, and offers no retry to viewers", async () => {
     const api = fakeApi();
     api.getPipelineRun.mockResolvedValue(pipelineRun({ status: ExecutionStatus.TIMED_OUT }));

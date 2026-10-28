@@ -36,3 +36,11 @@ export async function failure(call: Promise<unknown>, status: number): Promise<A
   expect((err as ApiError).status).toBe(status);
   return err as ApiError;
 }
+
+// A UUIDv7 created at `at` (what the database's uuidv7() would give then).
+export const uuidV7 = (at: Date) =>
+  `${at
+    .getTime()
+    .toString(16)
+    .padStart(12, "0")
+    .replace(/^(.{8})/, "$1-")}-7000-8000-000000000000`;

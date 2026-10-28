@@ -215,7 +215,7 @@ spec:
   - 再実行 (`retry_of`) は、成功したノードの execution を前の run から引き継ぐので、元の run と、そこから再実行された run (再帰的に) をひとまとまりにする。まとまりの run とその execution がすべて期限より前に終わったときだけ消す。
   - 書き出し先は `<テーブル>/<yyyy>/<mm>/<dd>/<先頭の行の id>.jsonl.gz` (日付は先頭の行の `created_at`)。1 行が 1 レコードの gzip した JSON Lines で、列名は Drizzle のプロパティ名 (camelCase)。書き出した後に消せなかったときは、次の回に同じ行を同じキーへ書き直す。Athena などで読むときは `id` で重複を除く。
   - バケットは非公開。30 日後に Glacier Instant Retrieval に移す。既定では消さない (stack の `archive_expiration_days` で期限を付けられる)。
-  - 消えた execution / run は、コンソールや API からは見つからない (404) ようになる。監査ログの `resource_id` はそのまま残る。
+  - 消えた execution / run は、API が 404 ではなく 410 を返し、コンソールは「Archived」と表示する。API も保持期間 (`EXECUTION_RETENTION_DAYS`) を受け取り、DB にない id のうち、UUIDv7 に入っている作成時刻が保持期間より前のものをアーカイブ済みとみなす (作成より前に終わることはないので、期限より後に作られたものは消えていない)。存在しなかった id でも、その時刻が古ければアーカイブ済みと答える。監査ログの `resource_id` はそのまま残る。
   - Data API は 1 回の応答が 1 MiB までなので、execution は 10 行ずつ読む。Lambda のタイムアウト (15 分) の 1 分前になったら新しいまとまりを始めずに終わり、残りは次の回に回す。
   - ローカルでは定期実行せず、`pnpm dev:retention` で同じ処理を動かす (MiniStack のバケット `job-jockey-local-archive`)。
 
@@ -298,13 +298,13 @@ MiniStack 上の Lambda (`runner-steps`、`orchestrator`、`pipeline-starter`) �
 
 ジョブの失敗は Slack 通知でジョブの持ち主に届く。CloudWatch のアラームは、このシステム自身の不調を運用者に知らせる (`infra/modules/observability`、SNS トピック → `alarm_emails` のメール)。
 
-| アラーム                 | 条件                                                                                                                                 |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| アラーム                 | 条件                                                                                                                                            |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<role>-errors`          | システムの Lambda (API、config-apply、reconciler、runner-steps、orchestrator、pipeline-starter、notifier、retention) のエラーが 5 分で 1 件以上 |
-| `reconciler-not-running` | reconciler が 3 周期 (30 分) 呼ばれていない (データがないことも異常とみなす)                                                         |
-| `<role>-dead-letters`    | 通知・Scheduler の DLQ にメッセージがある                                                                                            |
-| `api-5xx`                | ALB のターゲットの 5xx が 5 分で 5 件以上 (API は想定外のエラーを 500 で返すので Lambda のエラーにならない)                          |
-| `db-capacity`            | Aurora の `ACUUtilization` が 15 分 90% 超                                                                                           |
+| `reconciler-not-running` | reconciler が 3 周期 (30 分) 呼ばれていない (データがないことも異常とみなす)                                                                    |
+| `<role>-dead-letters`    | 通知・Scheduler の DLQ にメッセージがある                                                                                                       |
+| `api-5xx`                | ALB のターゲットの 5xx が 5 分で 5 件以上 (API は想定外のエラーを 500 で返すので Lambda のエラーにならない)                                     |
+| `db-capacity`            | Aurora の `ACUUtilization` が 15 分 90% 超                                                                                                      |
 
 ダッシュボード (環境名と同じ名前) には、ジョブの実行数 (job-runner の Started / Succeeded / Failed / TimedOut / Aborted)、Lambda のエラーと p95 時間、API のリクエスト・5xx・p95 応答時間、DLQ、Aurora の容量を並べる。
 

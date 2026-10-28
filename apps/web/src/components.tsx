@@ -12,6 +12,7 @@ import {
   type Schedule,
 } from "./data.ts";
 import { formatDuration, formatJson, formatTime, statusLabel, statusTone } from "./format.ts";
+import { ApiError } from "./query.ts";
 
 // The API and the signed-in principal, for every screen. traceUrl links a trace to the tracing
 // backend, when one is configured.
@@ -60,6 +61,18 @@ export const ErrorMessage = ({ error }: { error: Error }) => (
   </p>
 );
 
+// What the API answers (410) for an execution or pipeline run that the retention Lambda moved to
+// the archive bucket (docs/design.md §2.8).
+export const Archived = () => (
+  <>
+    <h1>Archived</h1>
+    <p className="muted">
+      This finished longer ago than the database keeps executions and pipeline runs, so it was moved
+      to the archive bucket and is no longer shown here.
+    </p>
+  </>
+);
+
 // Loading and error states of a query, then its data.
 export function QueryView<T>({
   query,
@@ -68,6 +81,7 @@ export function QueryView<T>({
   query: { data: T | undefined; error: Error | null; isPending: boolean };
   children: (data: T) => ReactNode;
 }) {
+  if (query.error instanceof ApiError && query.error.status === 410) return <Archived />;
   if (query.error) return <ErrorMessage error={query.error} />;
   if (query.isPending || query.data === undefined) return <Loading />;
   return <>{children(query.data)}</>;

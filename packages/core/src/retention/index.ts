@@ -56,6 +56,15 @@ export async function applyRetention(
   return { idempotencyKeys, ...archived };
 }
 
+// Whether an execution or pipeline run that is not in the database was archived. Ids are UUIDv7,
+// which carry when the row was created, and a row created after the cutoff cannot have finished
+// before it. An id that never existed but looks old enough also reads as archived.
+export function wasArchived(id: string, now: Date, executionRetentionDays: number): boolean {
+  const hex = id.replaceAll("-", "").toLowerCase();
+  if (!/^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$/.test(hex)) return false;
+  return Number.parseInt(hex.slice(0, 12), 16) < daysBefore(now, executionRetentionDays).getTime();
+}
+
 // A key only answers retries of the same request, which come within minutes. Keys of requests
 // that never completed (`pending`) are deleted too.
 export async function purgeIdempotencyKeys(db: Db, before: Date): Promise<number> {

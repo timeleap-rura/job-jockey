@@ -15,7 +15,7 @@ import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.ts";
-import { clientsFor, failure } from "./support.ts";
+import { clientsFor, failure, uuidV7 } from "./support.ts";
 
 const claims = (extra: object) =>
   ({
@@ -53,6 +53,7 @@ beforeEach(async () => {
       },
     },
     executions: () => deps,
+    executionRetentionDays: 180,
   });
   const [job] = await db
     .insert(schema.jobs)
@@ -252,6 +253,15 @@ describe("executions", () => {
     const id = await start();
     expect((await viewer().executions.getExecution({ id })).execution?.id).toBe(id);
     await failure(viewer().executions.getExecution({ id: crypto.randomUUID() }), 404);
+    // Missing ids from before the retention period were archived.
+    const archived = await failure(
+      viewer().executions.getExecution({ id: uuidV7(new Date("2020-01-01")) }),
+      410,
+    );
+    expect(archived.message).toMatch(
+      /^execution \S+ was archived: it finished more than 180 days ago$/,
+    );
+    await failure(viewer().executions.getExecution({ id: uuidV7(new Date()) }), 404);
     await failure(viewer().executions.getExecution({ id: "abc" }), 400);
   });
 

@@ -152,6 +152,19 @@ describe("an execution", () => {
     expect(api.stopExecution).toHaveBeenCalledWith(ID);
   });
 
+  it("says when an execution was archived, and shows other errors as they are", async () => {
+    const api = fakeApi();
+    api.getExecution.mockRejectedValue(new ApiError(410, "GET execution failed: 410 (archived)"));
+    renderConsole(`/executions/${ID}`, api);
+    expect(await screen.findByRole("heading", { name: "Archived" })).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+    const missing = fakeApi();
+    missing.getExecution.mockRejectedValue(new ApiError(404, "GET execution failed: 404"));
+    renderConsole(`/executions/${ID}`, missing);
+    expect((await screen.findByRole("alert")).textContent).toBe("GET execution failed: 404");
+  });
+
   it("shows why a stop failed", async () => {
     const api = fakeApi();
     api.getExecution.mockResolvedValue(execution({ status: ExecutionStatus.PENDING }));

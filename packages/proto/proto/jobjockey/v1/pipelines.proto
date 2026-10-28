@@ -188,6 +188,8 @@ service PipelineService {
     option (permission) = PERMISSION_READ;
   }
 
+  // 410 when the pipeline run finished longer ago than the database keeps them and was moved to the
+  // archive bucket.
   rpc GetPipelineRun(GetPipelineRunRequest) returns (GetPipelineRunResponse) {
     option (http) = {
       method: HTTP_METHOD_GET

@@ -1,4 +1,5 @@
 import { createApp } from "@job-jockey/api/app";
+import { retentionSettingsFromEnv } from "@job-jockey/core/aws";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
 import { Hono } from "hono";
 import { LOCAL_TRACE_URL_TEMPLATE, type LocalUser, SPA_CLIENT_ID } from "./constants.ts";
@@ -13,7 +14,9 @@ const MAX_SLACK_MESSAGES = 100;
 // /__dev/slack stands in for Slack's Incoming Webhooks. `executions` connects the API to the local
 // database and MiniStack (see localAwsEnv).
 export const createLocalRoutes = (idp: MockIdp, executions: () => ExecutionServiceDeps) => {
-  const api = createApp({ verifier: idp.verifier, executions });
+  // As `pnpm dev:retention` archives them.
+  const { executionRetentionDays } = retentionSettingsFromEnv();
+  const api = createApp({ verifier: idp.verifier, executions, executionRetentionDays });
   const slack: unknown[] = [];
   return new Hono()
     .post("/__dev/slack", async (c) => {

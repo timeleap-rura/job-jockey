@@ -19,12 +19,15 @@ export interface AppDeps {
   verifier: AccessTokenVerifier;
   // Created on first use, so that routes without the database (health, /me) work without it.
   executions: () => ExecutionServiceDeps;
+  // How long executions and pipeline runs stay in the database (the retention Lambda). Missing ones
+  // created before that answer 410 (archived) instead of 404. Always 404 when not given.
+  executionRetentionDays?: number;
 }
 
 const STATUS_BY_CODE = { invalid: 400, not_found: 404, conflict: 409, unavailable: 503 } as const;
 
 // The RPCs of packages/proto under /api/v1, plus a health check for the load balancer.
-export const createApp = ({ verifier, executions }: AppDeps) => {
+export const createApp = ({ verifier, executions, executionRetentionDays }: AppDeps) => {
   const app = new Hono<AuthEnv>().basePath("/api/v1");
   app.use(requestSpan);
   app.onError(
@@ -37,7 +40,7 @@ export const createApp = ({ verifier, executions }: AppDeps) => {
   app.notFound((c) => errorResponse(c, 404, "not found"));
   app.get("/health", (c) => c.json({ status: "ok" }));
 
-  const services = createServices(executions);
+  const services = createServices(executions, executionRetentionDays);
   mountService(app, verifier, MeService, services.me);
   mountService(app, verifier, JobService, services.jobs);
   mountService(app, verifier, ExecutionService, services.executions);

@@ -19,7 +19,7 @@ import {
 import type { CognitoAccessTokenPayload } from "aws-jwt-verify/jwt-model";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
-import { clientsFor, failure } from "./support.ts";
+import { clientsFor, failure, uuidV7 } from "./support.ts";
 
 const claims = (extra: object) =>
   ({
@@ -64,6 +64,7 @@ beforeEach(async () => {
       },
     },
     executions: () => deps,
+    executionRetentionDays: 180,
   });
   for (const name of ["extract", "load"]) {
     await db.insert(schema.jobs).values({
@@ -169,6 +170,15 @@ describe("pipeline runs", () => {
     const shown = await viewer().pipelines.getPipelineRun({ id });
     expect(shown.run?.nodes.map((n) => n.node?.id)).toEqual(["extract", "load"]);
     await failure(viewer().pipelines.getPipelineRun({ id: crypto.randomUUID() }), 404);
+    // Missing ids from before the retention period were archived.
+    const archived = await failure(
+      viewer().pipelines.getPipelineRun({ id: uuidV7(new Date("2020-01-01")) }),
+      410,
+    );
+    expect(archived.message).toMatch(
+      /^pipeline run \S+ was archived: it finished more than 180 days ago$/,
+    );
+    await failure(viewer().pipelines.getPipelineRun({ id: uuidV7(new Date()) }), 404);
 
     await failure(viewer().pipelines.stopPipelineRun({ id }), 403);
     const stopped = await operator().pipelines.stopPipelineRun({ id });

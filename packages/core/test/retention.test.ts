@@ -15,6 +15,7 @@ import {
   archiveExecutions,
   archiveKey,
   purgeIdempotencyKeys,
+  wasArchived,
 } from "../src/retention/index.ts";
 import { createTestDb } from "../src/testing/db.ts";
 import { insertExecution, insertJob } from "./support/executions.ts";
@@ -219,4 +220,16 @@ test("archiveKey dates objects by their first row and names them after it", () =
   expect(archiveKey("pipeline_run_nodes", { pipelineRunId: "r1", nodeId: "a", createdAt })).toBe(
     "pipeline_run_nodes/2026/01/02/r1.a.jsonl.gz",
   );
+});
+
+test("wasArchived reads the creation time of UUIDv7 ids", () => {
+  // 2026-04-01T00:00:00Z and 2026-10-01T00:00:00Z.
+  const createdOld = "019d4657-0000-7000-8000-000000000000";
+  const createdRecent = "01a0f4c2-c400-7000-8000-000000000000";
+  expect(wasArchived(createdOld, now, 180)).toBe(true);
+  expect(wasArchived(createdRecent, now, 180)).toBe(false);
+  expect(wasArchived(createdOld.toUpperCase(), now, 180)).toBe(true);
+  // Only UUIDv7 ids carry a time.
+  expect(wasArchived("019d4657-0000-4000-8000-000000000000", now, 180)).toBe(false);
+  expect(wasArchived("not-an-id", now, 180)).toBe(false);
 });

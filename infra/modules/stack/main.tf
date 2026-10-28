@@ -130,6 +130,8 @@ module "api" {
   ]
   environment = merge(local.db_environment, module.runner.environment, {
     COGNITO_USER_POOL_ID = module.auth.user_pool_id
+    # Missing executions older than this are answered as archived (410).
+    EXECUTION_RETENTION_DAYS = tostring(var.execution_retention_days)
   })
 }
 

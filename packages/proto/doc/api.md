@@ -16,8 +16,8 @@
   field names (`?nextToken=`, `?status=EXECUTION_STATUS_FAILED`); an unknown key is a 400.
   `POST` requests take them from the body; a field in the path wins over the body.
 - Errors are an [Error](#Error) with the status: 400 (invalid request, including the rules
-  below), 401, 403, 404, 409 (conflict), 415 (unsupported Content-Type), 503 (could not start),
-  500.
+  below), 401, 403, 404, 409 (conflict), 410 (archived), 415 (unsupported Content-Type), 503
+  (could not start), 500.
 - Runs and retries accept `Idempotency-Key` (1 to 255 characters): repeating a request with the
   same key returns the first response; a different request with the key is a 400, and 409 while
   the first is in progress.
@@ -96,6 +96,8 @@ Request: [ListExecutionsRequest](#ListExecutionsRequest) · Response: [ListExecu
 #### GetExecution
 
 `GET /api/v1/executions/{id}` · permission `read` · 200 on success
+
+410 when the execution finished longer ago than the database keeps them and was moved to the archive bucket.
 
 Request: [GetExecutionRequest](#GetExecutionRequest) · Response: [GetExecutionResponse](#GetExecutionResponse)
 
@@ -183,6 +185,8 @@ Request: [ListPipelineRunsRequest](#ListPipelineRunsRequest) · Response: [ListP
 #### GetPipelineRun
 
 `GET /api/v1/pipeline-runs/{id}` · permission `read` · 200 on success
+
+410 when the pipeline run finished longer ago than the database keeps them and was moved to the archive bucket.
 
 Request: [GetPipelineRunRequest](#GetPipelineRunRequest) · Response: [GetPipelineRunResponse](#GetPipelineRunResponse)
 

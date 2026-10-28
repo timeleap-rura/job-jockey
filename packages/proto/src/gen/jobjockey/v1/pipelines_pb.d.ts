@@ -636,6 +636,9 @@ export declare const PipelineService: GenService<{
     output: typeof ListPipelineRunsResponseSchema;
   },
   /**
+   * 410 when the pipeline run finished longer ago than the database keeps them and was moved to the
+   * archive bucket.
+   *
    * @generated from rpc jobjockey.v1.PipelineService.GetPipelineRun
    */
   getPipelineRun: {
