@@ -241,7 +241,7 @@ config/                     ジョブ / パイプライン / 通知先 / 環境�
 
 ### 環境の立ち上げ (AWS アカウントごとに 1 回)
 
-1. 管理者が `infra/bootstrap` を apply する。tfstate のバケットと、運用リポジトリの GitHub Actions 用の OIDC ロールができる。1 つのアカウントに複数の環境を置く場合は、`envs` にすべて並べて 1 回だけ apply する (例: `-var 'envs=["dev","stg","prd"]'`)。tfstate は環境ごとに `job-jockey/<env>/terraform.tfstate` に分かれる。
+1. 管理者が `infra/bootstrap` を apply する。tfstate のバケットと、運用リポジトリの GitHub Actions 用の OIDC ロールができる。1 つのアカウントに複数の環境を置く場合は、`envs` にすべて並べて 1 回だけ apply する (例: `-var 'envs=["dev","stg","prd"]'`)。tfstate は環境ごとに `job-jockey/<env>/terraform.tfstate` に分かれる。アカウントに GitHub Actions の OIDC プロバイダがすでにある場合 (`EntityAlreadyExists`) は、`-var use_existing_github_oidc_provider=true` を付けてそれを使う。
 
    ```sh
    cd infra/bootstrap

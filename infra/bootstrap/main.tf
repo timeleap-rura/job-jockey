@@ -67,9 +67,26 @@ resource "aws_s3_bucket_public_access_block" "tfstate" {
   restrict_public_buckets = true
 }
 
+# An account has at most one provider for GitHub Actions. When another system already created it,
+# set this to use that one instead of creating it (Terraform then leaves it alone).
+variable "use_existing_github_oidc_provider" {
+  type    = bool
+  default = false
+}
+
 resource "aws_iam_openid_connect_provider" "github" {
+  count          = var.use_existing_github_oidc_provider ? 0 : 1
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
+}
+
+data "aws_iam_openid_connect_provider" "github" {
+  count = var.use_existing_github_oidc_provider ? 1 : 0
+  url   = "https://token.actions.githubusercontent.com"
+}
+
+locals {
+  github_oidc_provider_arn = one(concat(aws_iam_openid_connect_provider.github[*].arn, data.aws_iam_openid_connect_provider.github[*].arn))
 }
 
 # Deploys run in the GitHub environment named after the target environment, so only workflows that
@@ -79,7 +96,7 @@ data "aws_iam_policy_document" "deploy_assume" {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.github.arn]
+      identifiers = [local.github_oidc_provider_arn]
     }
     condition {
       test     = "StringEquals"
@@ -113,7 +130,7 @@ data "aws_iam_policy_document" "config_plan_assume" {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.github.arn]
+      identifiers = [local.github_oidc_provider_arn]
     }
     condition {
       test     = "StringEquals"
