@@ -1,3 +1,7 @@
+# The root module of a deployed environment (dev / stg / prd). The environments live in a separate
+# deployment repository that holds this repository as a submodule: copy this directory there as
+# infra/envs/<env>, point the module source below at the submodule, and fill terraform.tfvars from
+# terraform.tfvars.example. Kept here so that CI validates the stack with a real root.
 terraform {
   required_version = ">= 1.10"
 
@@ -6,7 +10,7 @@ terraform {
     archive = { source = "hashicorp/archive", version = "~> 2.7" }
   }
 
-  # bucket is passed with -backend-config (see .github/workflows/deploy.yml).
+  # bucket is passed with -backend-config by the deploy workflow of the deployment repository.
   backend "s3" {
     key          = "job-jockey/terraform.tfstate"
     region       = "ap-northeast-1"
@@ -100,6 +104,7 @@ provider "aws" {
 }
 
 module "stack" {
+  # In the deployment repository: "../../../job-jockey/infra/modules/stack".
   source = "../../modules/stack"
   providers = {
     aws           = aws

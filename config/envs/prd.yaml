@@ -1,8 +1,0 @@
-apiVersion: job-jockey/v1
-kind: Environment
-metadata:
-  name: prd
-spec:
-  variables:
-    # TODO: the AWS account ID of prd (same as infra/envs/prd/terraform.tfvars).
-    AWS_ACCOUNT_ID: "000000000000"

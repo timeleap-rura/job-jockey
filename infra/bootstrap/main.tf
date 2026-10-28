@@ -1,5 +1,5 @@
 # One-time setup per AWS account, applied by an administrator with local state:
-#   terraform init && terraform apply -var env=dev -var aws_account_id=...
+#   terraform init && terraform apply -var env=dev -var aws_account_id=... -var github_repository=...
 # Creates the Terraform state bucket and the role GitHub Actions assumes via OIDC.
 terraform {
   required_version = ">= 1.10"
@@ -16,9 +16,9 @@ variable "aws_account_id" {
   type = string
 }
 
+# The deployment repository (<owner>/<name>) whose workflows deploy and preview the environment.
 variable "github_repository" {
-  type    = string
-  default = "timeleap-rura/job-jockey"
+  type = string
 }
 
 provider "aws" {

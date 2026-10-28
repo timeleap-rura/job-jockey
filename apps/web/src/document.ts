@@ -1,4 +1,4 @@
-// Jobs and pipelines as files under config/ (config/README.md), rebuilt from what the API returns:
+// Jobs and pipelines as files under config/ (docs/config.md), rebuilt from what the API returns:
 // the applied definition, so variables are already replaced, defaults filled in, the environment's
 // overrides applied and comments gone.
 import type { JsonObject } from "@bufbuild/protobuf";

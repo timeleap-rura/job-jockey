@@ -1,8 +1,0 @@
-apiVersion: job-jockey/v1
-kind: Environment
-metadata:
-  name: stg
-spec:
-  variables:
-    # TODO: the AWS account ID of stg (same as infra/envs/stg/terraform.tfvars).
-    AWS_ACCOUNT_ID: "000000000000"

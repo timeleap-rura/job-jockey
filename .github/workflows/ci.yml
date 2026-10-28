@@ -31,7 +31,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test # unit tests with coverage thresholds
       - run: pnpm build
-      - run: pnpm jojo validate # config/ for every environment
+      - run: pnpm jojo validate --config-dir packages/local-stack/config # the sample config
 
   e2e:
     # Heavy, so only after merging to main; PRs get lint, unit tests and build from `app`.
@@ -71,7 +71,3 @@ jobs:
             echo "::endgroup::"
           done
       - run: pnpm test:infra
-      - name: env roots are identical
-        run: |
-          diff infra/envs/dev/main.tf infra/envs/stg/main.tf
-          diff infra/envs/dev/main.tf infra/envs/prd/main.tf

@@ -1,6 +1,6 @@
 # job-jockey
 
-社内向けのジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.md)、ジョブの載せ方は [docs/adding-a-job.md](docs/adding-a-job.md) を参照。
+社内向けのジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.md)、設定ファイルの書き方は [docs/config.md](docs/config.md)、ジョブの載せ方は [docs/adding-a-job.md](docs/adding-a-job.md) を参照。ジョブの定義と環境ごとの値は、デプロイする組織の運用リポジトリに置く (「デプロイ」を参照)。
 
 ## 構成
 
@@ -11,8 +11,7 @@ apps/workers    Cognito トリガー、DB マイグレーション、config-appl
 apps/jojo       設定ファイルの validate / diff / apply CLI
 packages/core   共有ドメインロジック、Drizzle スキーマ、マイグレーション、設定の検証と反映、ジョブの実行、ポートと AWS アダプター
 packages/local-stack  ローカル開発・e2e 用のモック IdP、ローカルルーティング、サンプル設定
-config/         ジョブ / パイプライン / 通知先の定義 (書き方は config/README.md)
-infra/          Terraform (bootstrap / modules / envs/{dev,stg,prd,local})
+infra/          Terraform (bootstrap / modules / envs/{example,local})
 ```
 
 ## 開発
@@ -95,7 +94,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 - 古い実行履歴のアーカイブ (retention Lambda、docs/design.md §2.8) は、ローカルでは定期実行しない。`pnpm dev:retention` で同じ処理をその場で動かすと、MiniStack のバケット `job-jockey-local-archive` に書き出してから DB から消す。期間は `EXECUTION_RETENTION_DAYS` (既定 180) と `IDEMPOTENCY_KEY_RETENTION_DAYS` (既定 7) で変えられる。
 - MiniStack には AWS CLI で入れる: `AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws --endpoint-url http://localhost:45660 --region ap-northeast-1 scheduler list-schedules --group-name job-jockey-local`
 - DB には `psql postgres://job_jockey:job_jockey@localhost:54329/job_jockey` で入れる。
-- デプロイ済み環境の API と Cognito を使う場合は `API_ORIGIN=https://<console domain> pnpm --filter @job-jockey/web dev` とする。その環境の Cognito で `http://localhost:5173` がコールバックとして許可されている必要がある (dev の tfvars では許可済み)。
+- デプロイ済み環境の API と Cognito を使う場合は `API_ORIGIN=https://<console domain> pnpm --filter @job-jockey/web dev` とする。その環境の Cognito で `http://localhost:5173` がコールバックとして許可されている必要がある (`infra/envs/example/terraform.tfvars.example` の `extra_app_origins`)。
 
 #### ECS のジョブを載せる
 
@@ -220,22 +219,42 @@ pnpm --filter @job-jockey/core db:generate --name <change>
 
 ローカルの DB だけに当てる場合は `pnpm dev:migrate` を使う。
 
-## 環境の立ち上げ (AWS アカウントごとに 1 回)
+## デプロイ
 
-1. 管理者が `infra/bootstrap` を apply する。tfstate のバケットと、GitHub Actions 用の OIDC ロールができる。
+このリポジトリには、特定の組織の値 (アカウント ID、IP、ドメイン、グループ名、ジョブの定義など) を置かない。デプロイする組織は別に運用リポジトリを作り、このリポジトリを submodule として持つ。
+
+```
+job-jockey/                 このリポジトリ (submodule。コミットを固定し、上げるときは PR にする)
+infra/envs/<env>/           環境ごとの root module。infra/envs/example をコピーし、module の source を
+  main.tf                   ../../../job-jockey/infra/modules/stack にする
+  terraform.tfvars          infra/envs/example/terraform.tfvars.example を埋めたもの
+  .terraform.lock.hcl
+config/                     ジョブ / パイプライン / 通知先 / 環境の定義 (docs/config.md)
+.github/workflows/
+  deploy.yml                job-jockey/ をビルドして Terraform を apply し、マイグレーションと jojo apply を行う
+  config.yml                config/ を変える PR に jojo diff をコメントする
+```
+
+- ビルドと `jojo` は `job-jockey/` の中で動かす (`pnpm -C job-jockey build`、`pnpm -C job-jockey jojo apply --config-dir ../config ...`)。Terraform は `job-jockey/apps/*/dist` の bundle を読む。
+- deploy ワークフローは `job-jockey/scripts/deploy-scope.sh` で、前回のデプロイから `config/` しか変わっていなければ設定の反映だけにする。submodule のコミットを上げたときは全体をデプロイする。
+- このリポジトリが private なら、運用リポジトリのワークフローが submodule を取れるように、読み取り専用の deploy key を登録して秘密鍵を運用リポジトリの secret にする。
+
+### 環境の立ち上げ (AWS アカウントごとに 1 回)
+
+1. 管理者が `infra/bootstrap` を apply する。tfstate のバケットと、運用リポジトリの GitHub Actions 用の OIDC ロールができる。
 
    ```sh
    cd infra/bootstrap
    terraform init
-   terraform apply -var env=dev -var aws_account_id=<account id>
+   terraform apply -var env=dev -var aws_account_id=<account id> -var github_repository=<owner>/<運用リポジトリ>
    ```
 
-2. GitHub の environment (`dev` / `stg` / `prd`) を作り、変数 `AWS_DEPLOY_ROLE_ARN` と `TFSTATE_BUCKET` に bootstrap の output を設定する。`stg` と `prd` には required reviewers を付ける。
-   - リポジトリの変数 `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` に、output `config_plan_role_arn` を設定する。PR に `jojo diff` をコメントするのに使う。設定されていない環境は飛ばされる。
-3. `infra/envs/<env>/terraform.tfvars` と `config/envs/<env>.yaml` の TODO を埋める (アカウント ID、許可する IP、ドメイン、グループ名、アラームの宛先など)。
-4. デプロイする。`dev` は main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。前回のデプロイから `config/` しか変わっていなければ、設定の反映だけが行われる。
+2. 運用リポジトリに GitHub の environment (`dev` / `stg` / `prd`) を作り、変数 `AWS_DEPLOY_ROLE_ARN` と `TFSTATE_BUCKET` に bootstrap の output を設定する。`stg` と `prd` には required reviewers を付ける。
+   - 運用リポジトリの変数 `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` に、output `config_plan_role_arn` を設定する。PR に `jojo diff` をコメントするのに使う。設定されていない環境は飛ばされる。
+3. 運用リポジトリの `infra/envs/<env>/terraform.tfvars` と `config/envs/<env>.yaml` を埋める (アカウント ID、許可する IP、ドメイン、グループ名、アラームの宛先など)。
+4. デプロイする。`dev` は運用リポジトリの main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。
 5. Google Workspace で SAML アプリを作る。
    - ACS URL と Entity ID には `terraform output saml_sp_settings` の値を入れる。
    - 属性マッピングで、`email` (Primary email) と、グループメンバーシップ (`groups`) を送るようにする。
-   - IdP メタデータの XML を `infra/envs/<env>/` に置き、`saml_metadata_file` を設定して再デプロイする。
+   - IdP メタデータの XML を運用リポジトリの `infra/envs/<env>/` に置き、`saml_metadata_file` を設定して再デプロイする。
 6. M2M クライアントの資格情報は `terraform output -json m2m_clients` で取り出し、利用側の secret に登録する。

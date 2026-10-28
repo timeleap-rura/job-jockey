@@ -278,11 +278,7 @@ describe("jojo", () => {
       (e: { code: number; stdout: string }) => ({ code: e.code, stdout: e.stdout }),
     );
 
-  it("validates the repository's config and the local sample config", async () => {
-    expect(await jojo("validate")).toMatchObject({
-      code: 0,
-      stdout: expect.stringContaining("dev: ok"),
-    });
+  it("validates the local sample config", async () => {
     expect(await jojo("validate", "--config-dir", localConfigDir)).toEqual({
       code: 0,
       stdout: "local: ok (2 jobs, 1 pipelines, 1 notification destinations)\n",

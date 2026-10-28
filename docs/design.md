@@ -385,7 +385,7 @@ Step Functions・EventBridge・SQS をまたぐと、W3C Trace Context は自動
 
 ## 4. 設定ファイル
 
-このリポジトリの `config/` に集約する。
+デプロイする組織の運用リポジトリの `config/` に集約する。このリポジトリには組織固有の値を置かない (README の「デプロイ」)。
 
 ```
 config/
@@ -423,7 +423,7 @@ spec:
 
 ### 反映フロー
 
-- PR: CI が `jojo validate` (全環境の静的な検証) を実行する。`config/` を変える PR では、`jojo diff --env dev|stg|prd` の結果を環境ごとに PR にコメントする (`.github/workflows/config.yml`)。
+- PR: CI が `jojo validate` (全環境の静的な検証) を実行する。`config/` を変える PR では、`jojo diff --env dev|stg|prd` の結果を環境ごとに PR にコメントする (運用リポジトリの `config.yml` ワークフロー)。
 - main へのマージ: dev に自動で apply する。stg / prd は GitHub Environments の承認を経て apply する (`deploy` ワークフロー)。
   - その環境の最後に成功したデプロイから `config/` しか変わっていなければ、Terraform・マイグレーション・コンソールは飛ばし、`jojo apply` だけを行う。ほかにも変わっていれば、従来どおり全体をデプロイして最後に設定を反映する (マイグレーションの後に反映するため)。入力 `full` で全体のデプロイを強制できる。
 - `jojo` は `config/` の YAML を読んで Lambda に送るだけで、検証と反映はサーバー側で行う。クライアントを信用しないため。
@@ -505,10 +505,9 @@ packages/
   proto/            API の .proto と生成コード, HTTP の送受信, 型付きクライアント
   core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), 通知, 監査ログ, 保持期間 (古い実行のアーカイブ), ポートと AWS アダプター
   local-stack/      ローカル開発: モック IdP, API サーバー, サンプル設定
-config/             ジョブ / パイプライン / 通知先の定義
 infra/
   modules/          network, auth, database, api, frontend, scheduler, config_sync, runner, notifications, retention, observability
-  envs/{dev,stg,prd}/   アカウントごとの root module (S3 backend + use_lockfile)
+  envs/example/     デプロイ環境の root module の雛形 (S3 backend + use_lockfile)。運用リポジトリの infra/envs/<env> にコピーする
   envs/local/       MiniStack 用の root module (ローカル開発、e2e)
   bootstrap/        tfstate バケット, GitHub Actions 用 OIDC ロール (deploy 用と config-plan 用)
 docs/

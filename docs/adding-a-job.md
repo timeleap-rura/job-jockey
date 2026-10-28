@@ -1,6 +1,6 @@
 # ジョブの載せ方
 
-自分のチームの Lambda / ECS Fargate のタスクを job-jockey で動かすまでの手順。各項目の細かい書き方は [config/README.md](../config/README.md) を参照。
+自分のチームの Lambda / ECS Fargate のタスクを job-jockey で動かすまでの手順。各項目の細かい書き方は [config.md](config.md) を参照。
 
 ```
 1. ジョブを用意する (自分のチームでデプロイする)
@@ -109,7 +109,7 @@ spec:
 - アカウント ID は `${AWS_ACCOUNT_ID}` と書く。環境ファイル (`config/envs/<env>.yaml`) の `variables` で環境ごとの値に置き換わる。
 - `cron` は EventBridge Scheduler の形式 (6 フィールド。日と曜日のどちらか一方を `?` にする)。タイムゾーンを書かないと UTC になる。
 - `manualRun.overridable` に書いた項目だけ、コンソールや API から手動実行するときに上書きできる。書かないと、手動実行は定義のままでしか動かせない。
-- リトライ、同時実行の制御、ECS の書き方などは [config/README.md](../config/README.md) の「Job」節を参照。
+- リトライ、同時実行の制御、ECS の書き方などは [config.md](config.md) の「Job」節を参照。
 
 特定の環境にまだ載せたくないときは、その環境のファイルで止める:
 

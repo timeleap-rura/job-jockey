@@ -1,15 +1,16 @@
-env            = "stg"
-aws_account_id = "000000000000" # TODO: stg account ID
+env            = "dev"
+aws_account_id = "000000000000" # TODO: the AWS account ID of the environment
 vpc_cidr_block = "10.40.0.0/16"
 
-# TODO: office and VPN (WireGuard) egress IPs
+# TODO: egress IPs allowed to reach the console and the API
 allowed_cidrs = ["192.0.2.0/32"]
 
 # TODO: custom domain (ACM certificate must be in us-east-1). Omit to use *.cloudfront.net.
-# domain_name         = "jobs.stg.example.com"
+# domain_name         = "jobs.dev.example.com"
 # acm_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/..."
 
-cognito_domain_prefix = "job-jockey-stg" # TODO: must be globally unique per region
+extra_app_origins     = ["http://localhost:5173"]
+cognito_domain_prefix = "job-jockey-dev" # TODO: must be globally unique per region
 
 # TODO: set after creating the Google Workspace SAML app (see `terraform output saml_sp_settings`).
 # saml_metadata_file = "google-saml-metadata.xml"
@@ -27,7 +28,7 @@ m2m_clients = {
 database = {
   min_capacity        = 0 # auto-pause
   max_capacity        = 2
-  deletion_protection = true
+  deletion_protection = false
 }
 
 # CloudWatch alarms of the system (infra/modules/observability). TODO: the operators.

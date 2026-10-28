@@ -1,6 +1,6 @@
-# config
+# 設定ファイル
 
-ジョブ、パイプライン、通知先の定義。初めてジョブを載せるときの手順は [docs/adding-a-job.md](../docs/adding-a-job.md)。PR でレビューし、main にマージすると dev に反映される。stg と prd には `deploy` ワークフローで反映する。コンソールや API からは定義を変えられない (docs/design.md §4)。
+ジョブ、パイプライン、通知先の定義。運用リポジトリの `config/` に置く (README の「デプロイ」)。ローカル開発用のサンプルは `packages/local-stack/config`。初めてジョブを載せるときの手順は [adding-a-job.md](adding-a-job.md)。PR でレビューし、main にマージすると dev に反映される。stg と prd には `deploy` ワークフローで反映する。コンソールや API からは定義を変えられない ([design.md](design.md) §4)。
 
 ```
 config/
