@@ -1,6 +1,8 @@
 # One-time setup per AWS account, applied by an administrator with local state:
-#   terraform init && terraform apply -var env=dev -var aws_account_id=... -var github_repository=...
-# Creates the Terraform state bucket and the role GitHub Actions assumes via OIDC.
+#   terraform init && terraform apply -var 'envs=["dev"]' -var aws_account_id=... -var github_repository=...
+# Creates the Terraform state bucket and the roles GitHub Actions assumes via OIDC. An account that
+# hosts several environments lists them all in envs (one apply, one state); each keeps its own
+# Terraform state (key job-jockey/<env>/terraform.tfstate) in the same bucket.
 terraform {
   required_version = ">= 1.10"
   required_providers {
@@ -8,8 +10,13 @@ terraform {
   }
 }
 
-variable "env" {
-  type = string
+# The environments (dev / stg / prd) deployed to this account.
+variable "envs" {
+  type = list(string)
+  validation {
+    condition     = length(var.envs) > 0
+    error_message = "List at least one environment."
+  }
 }
 
 variable "aws_account_id" {
@@ -25,7 +32,7 @@ provider "aws" {
   region              = "ap-northeast-1"
   allowed_account_ids = [var.aws_account_id]
   default_tags {
-    tags = { Project = "job-jockey", Env = var.env, ManagedBy = "terraform-bootstrap" }
+    tags = { Project = "job-jockey", Env = join(" ", var.envs), ManagedBy = "terraform-bootstrap" }
   }
 }
 
@@ -65,8 +72,8 @@ resource "aws_iam_openid_connect_provider" "github" {
   client_id_list = ["sts.amazonaws.com"]
 }
 
-# Deploys run in the GitHub environment named after var.env, so only workflows that passed that
-# environment's protection rules can assume the role.
+# Deploys run in the GitHub environment named after the target environment, so only workflows that
+# passed the protection rules of one of var.envs can assume the role.
 data "aws_iam_policy_document" "deploy_assume" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
@@ -82,7 +89,7 @@ data "aws_iam_policy_document" "deploy_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:environment:${var.env}"]
+      values   = [for env in var.envs : "repo:${var.github_repository}:environment:${env}"]
     }
   }
 }
@@ -134,7 +141,7 @@ resource "aws_iam_role_policy" "config_plan" {
     Statement = [{
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
-      Resource = "arn:aws:lambda:ap-northeast-1:${var.aws_account_id}:function:job-jockey-${var.env}-config-plan"
+      Resource = [for env in var.envs : "arn:aws:lambda:ap-northeast-1:${var.aws_account_id}:function:job-jockey-${env}-config-plan"]
     }]
   })
 }

@@ -10,9 +10,9 @@ terraform {
     archive = { source = "hashicorp/archive", version = "~> 2.7" }
   }
 
-  # bucket is passed with -backend-config by the deploy workflow of the deployment repository.
+  # bucket and key (job-jockey/<env>/terraform.tfstate) are passed with -backend-config by the
+  # deploy workflow of the deployment repository, so environments can share an account's bucket.
   backend "s3" {
-    key          = "job-jockey/terraform.tfstate"
     region       = "ap-northeast-1"
     use_lockfile = true
   }

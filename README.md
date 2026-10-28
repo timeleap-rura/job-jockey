@@ -241,12 +241,12 @@ config/                     ジョブ / パイプライン / 通知先 / 環境�
 
 ### 環境の立ち上げ (AWS アカウントごとに 1 回)
 
-1. 管理者が `infra/bootstrap` を apply する。tfstate のバケットと、運用リポジトリの GitHub Actions 用の OIDC ロールができる。
+1. 管理者が `infra/bootstrap` を apply する。tfstate のバケットと、運用リポジトリの GitHub Actions 用の OIDC ロールができる。1 つのアカウントに複数の環境を置く場合は、`envs` にすべて並べて 1 回だけ apply する (例: `-var 'envs=["dev","stg","prd"]'`)。tfstate は環境ごとに `job-jockey/<env>/terraform.tfstate` に分かれる。
 
    ```sh
    cd infra/bootstrap
    terraform init
-   terraform apply -var env=dev -var aws_account_id=<account id> -var github_repository=<owner>/<運用リポジトリ>
+   terraform apply -var 'envs=["dev"]' -var aws_account_id=<account id> -var github_repository=<owner>/<運用リポジトリ>
    ```
 
 2. 運用リポジトリに GitHub の environment (`dev` / `stg` / `prd`) を作り、変数 `AWS_DEPLOY_ROLE_ARN` と `TFSTATE_BUCKET` に bootstrap の output を設定する。`stg` と `prd` には required reviewers を付ける。
