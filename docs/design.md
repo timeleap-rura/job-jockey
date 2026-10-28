@@ -216,7 +216,8 @@ spec:
   - DSQL は DDL を 1 文ずつ別のトランザクションで実行し、DDL と DML を混ぜられない。そこで 1 文ずつ当てて、どこまで当てたかを `job_jockey_migrations` に記録する。途中で失敗しても、続きから再開できる。
   - DSQL 向けには、インデックスを `CREATE INDEX ASYNC IF NOT EXISTS` にして作り終わるまで待ち (`CALL sys.wait_for_job`。記録する前に失敗した試行で作られていれば、有効かを確かめて先に進む)、既存のテーブルへの外部キーは `NOT VALID` で足す。
   - DSQL が対応していない構文は、ユニットテストですべてのマイグレーションについて検出する。
-- **保持期間**: `retention` Lambda が毎日 (03:00 JST、EventBridge のルール) 次を行う (`packages/core/src/retention`、`infra/modules/retention`)。
+- **保持期間**: `retention` Lambda が次を行う (`packages/core/src/retention`、`infra/modules/retention`)。job-jockey 自身のジョブとして運用リポジトリの `config/jobs/` に載せ、毎日動かす (README の「環境の立ち上げ」)。そのため関数にはタグ `job-jockey:managed=true` を付け、EventBridge のルールは持たない。実行の履歴・失敗の通知・手動実行は、ほかのジョブと同じようにコンソールで扱える。
+  - reconciler は job-jockey 自身から起動しない。スケジューラや job-runner が壊れたときに直す役なので、それらに頼ると一緒に止まる (EventBridge のルールのまま)。
   - `idempotency_keys` のうち 7 日 (`IDEMPOTENCY_KEY_RETENTION_DAYS`) より前のものを消す。キーが意味を持つのは同じリクエストの再送の間だけなので、書き出さない。完了しなかったリクエストのキー (`pending`) も同じく消える。
   - 終了してから 180 日 (`EXECUTION_RETENTION_DAYS`、stack の `execution_retention_days`) を過ぎた execution と pipeline run を、アーカイブ用のバケットに書き出してから消す。パイプラインのノードの execution は run と一緒に扱う。
   - 再実行 (`retry_of`) は、成功したノードの execution を前の run から引き継ぐので、元の run と、そこから再実行された run (再帰的に) をひとまとまりにする。まとまりの run とその execution がすべて期限より前に終わったときだけ消す。

@@ -1,5 +1,7 @@
-# The retention Lambda (docs/design.md §2.8): runs daily, deletes old Idempotency-Keys, and archives
-# executions and pipeline runs that finished long ago to the archive bucket before deleting them.
+# The retention Lambda (docs/design.md §2.8): deletes old Idempotency-Keys, and archives executions
+# and pipeline runs that finished long ago to the archive bucket before deleting them. It is not
+# scheduled here: it runs as a job of job-jockey itself (config/jobs/ of the deploying organization),
+# so it is tagged as managed.
 terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
@@ -38,12 +40,6 @@ variable "archive_expiration_days" {
   description = "Archived objects are deleted this long after they were written. Kept forever when null."
   type        = number
   default     = null
-}
-
-variable "schedule" {
-  description = "When retention runs (03:00 JST by default)."
-  type        = string
-  default     = "cron(0 18 * * ? *)"
 }
 
 resource "aws_s3_bucket" "archive" {
@@ -107,28 +103,15 @@ module "function" {
   policy_jsons = [var.db_policy_json, data.aws_iam_policy_document.write_archive.json]
   # It stops starting batches a minute before this; a backlog is worked off over several days.
   timeout = 900
-}
-
-resource "aws_cloudwatch_event_rule" "retention" {
-  name                = "${var.name}-retention"
-  schedule_expression = var.schedule
-}
-
-resource "aws_cloudwatch_event_target" "retention" {
-  rule = aws_cloudwatch_event_rule.retention.name
-  arn  = module.function.arn
-}
-
-resource "aws_lambda_permission" "retention" {
-  statement_id  = "AllowEventBridge"
-  action        = "lambda:InvokeFunction"
-  function_name = module.function.function_name
-  principal     = "events.amazonaws.com"
-  source_arn    = aws_cloudwatch_event_rule.retention.arn
+  tags    = { "job-jockey:managed" = "true" }
 }
 
 output "function_name" {
   value = module.function.function_name
+}
+
+output "function_arn" {
+  value = module.function.arn
 }
 
 output "archive_bucket" {

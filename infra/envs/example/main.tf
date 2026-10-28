@@ -150,6 +150,10 @@ output "config_apply_function_name" {
   value = module.stack.config_apply_function_name
 }
 
+output "retention_function_arn" {
+  value = module.stack.retention_function_arn
+}
+
 output "saml_sp_settings" {
   value = module.stack.saml_sp_settings
 }

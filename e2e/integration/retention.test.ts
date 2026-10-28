@@ -1,10 +1,12 @@
 // The retention bundle against PostgreSQL and MiniStack with infra/envs/local applied: old rows are
-// written to the archive bucket (through the real S3 adapter) and then deleted.
+// written to the archive bucket (through the real S3 adapter) and then deleted. It is invoked the way
+// job-runner invokes it, since it runs as a job of job-jockey itself (docs/design.md §2.8).
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { runMigrations } from "@job-jockey/core/db";
+import type { JobPayload } from "@job-jockey/core/executions";
 import type { RetentionResult } from "@job-jockey/core/retention";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import pg from "pg";
@@ -107,7 +109,22 @@ it("archives old executions and pipeline runs to S3 and deletes them with old id
   const { handler } = (await import(pathToFileURL(join(bundles.retention, "index.mjs")).href)) as {
     handler: Handler;
   };
-  expect(await handler({}, { getRemainingTimeInMillis: () => 900_000 })).toEqual({
+  const event: JobPayload = {
+    input: {},
+    context: {
+      executionId: "0199a000-0000-7000-8000-000000000000",
+      jobName: "job-jockey-retention",
+      trigger: "scheduled",
+      scheduledAt: new Date().toISOString(),
+      attempt: 1,
+      pipelineRunId: null,
+      nodeId: null,
+      traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+    },
+  };
+  const result = await handler(event, { getRemainingTimeInMillis: () => 900_000 });
+  // job-runner records what the function returns as the execution's output.
+  expect(JSON.parse(JSON.stringify(result))).toEqual({
     idempotencyKeys: 1,
     pipelineRuns: 1,
     executions: 2,

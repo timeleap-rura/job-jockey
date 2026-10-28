@@ -35,6 +35,11 @@ variable "memory_size" {
   default = 512
 }
 
+variable "tags" {
+  type    = map(string)
+  default = {}
+}
+
 variable "log_retention_days" {
   type    = number
   default = 90
@@ -89,6 +94,7 @@ resource "aws_lambda_function" "this" {
   source_code_hash = data.archive_file.this.output_base64sha256
   timeout          = var.timeout
   memory_size      = var.memory_size
+  tags             = var.tags
 
   environment {
     variables = merge({ NODE_OPTIONS = "--enable-source-maps" }, var.environment)
@@ -120,6 +126,10 @@ output "environment" {
 
 output "policy_jsons" {
   value = aws_iam_role_policy.this[*].policy
+}
+
+output "tags" {
+  value = aws_lambda_function.this.tags
 }
 
 output "timeout" {

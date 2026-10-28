@@ -284,6 +284,11 @@ output "m2m_clients" {
   sensitive = true
 }
 
+# Registered in config/jobs/ so that job-jockey runs retention itself (docs/design.md §2.8).
+output "retention_function_arn" {
+  value = module.retention.function_arn
+}
+
 output "archive_bucket" {
   value = module.retention.archive_bucket
 }

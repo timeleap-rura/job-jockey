@@ -6,9 +6,6 @@ mock_provider "aws" {
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:ap-northeast-1:123456789012:function:mock" }
   }
-  mock_resource "aws_cloudwatch_event_rule" {
-    defaults = { arn = "arn:aws:events:ap-northeast-1:123456789012:rule/mock" }
-  }
   mock_resource "aws_s3_bucket" {
     defaults = { arn = "arn:aws:s3:::job-jockey-test-archive-mock", bucket = "job-jockey-test-archive-mock" }
   }
@@ -86,15 +83,11 @@ run "archived_objects_can_expire" {
   }
 }
 
-run "retention_runs_daily" {
+run "retention_runs_as_a_job" {
   command = apply
 
   assert {
-    condition = (
-      aws_cloudwatch_event_rule.retention.schedule_expression == "cron(0 18 * * ? *)" &&
-      aws_cloudwatch_event_target.retention.arn == module.function.arn &&
-      aws_lambda_permission.retention.source_arn == aws_cloudwatch_event_rule.retention.arn
-    )
-    error_message = "Retention must be triggered by its EventBridge rule."
+    condition     = module.function.tags["job-jockey:managed"] == "true"
+    error_message = "job-jockey runs retention as one of its jobs, which must be tagged as managed."
   }
 }

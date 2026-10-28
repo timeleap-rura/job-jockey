@@ -253,9 +253,33 @@ config/                     ジョブ / パイプライン / 通知先 / 環境�
    - 運用リポジトリの変数 `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` に、output `config_plan_role_arn` を設定する。PR に `jojo diff` をコメントするのに使う。設定されていない環境は飛ばされる。
 3. 運用リポジトリの `infra/envs/<env>/terraform.tfvars` と `config/envs/<env>.yaml` を埋める (アカウント ID、許可する IP、ドメイン、グループ名、アラームの宛先など)。
    - 独自ドメインは、そのドメインの Route 53 ホストゾーンが同じアカウントにあれば `domain_name` と `route53_zone_id` を書く。us-east-1 の ACM 証明書 (DNS 検証) と、CloudFront に向くレコードが作られる。ゾーンが別のアカウントにある場合は、us-east-1 の証明書を `acm_certificate_arn` に渡し、レコードは手で作る。
-4. デプロイする。`dev` は運用リポジトリの main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。
-5. Google Workspace で SAML アプリを作る。
+4. 運用リポジトリの `config/jobs/job-jockey-retention.yaml` に、古い実行履歴を片付ける retention をジョブとして書く (docs/design.md §2.8)。job-jockey は retention を自分では定期実行しないので、これがないと実行履歴が溜まり続ける。関数名は `terraform output retention_function_arn` で確かめられる (`job-jockey-<env>-retention`)。
+
+   ```yaml
+   apiVersion: job-jockey/v1
+   kind: Job
+   metadata:
+     name: job-jockey-retention
+     ownerTeam: <job-jockey を運用するチーム>
+     description: 古い実行履歴をアーカイブして消す
+   spec:
+     runner: lambda
+     target:
+       functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:job-jockey-<env>-retention
+     timeoutSeconds: 900 # 関数のタイムアウトと同じ。残りは次の回に回る
+     schedules:
+       - name: daily
+         cron: "0 3 * * ? *"
+         timezone: Asia/Tokyo
+     concurrency: { policy: skip, max: 1 } # 前の回が残っていれば飛ばす
+     notifications:
+       - on: [failure, timeout]
+         destination: <通知先>
+   ```
+
+5. デプロイする。`dev` は運用リポジトリの main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。
+6. Google Workspace で SAML アプリを作る。
    - ACS URL と Entity ID には `terraform output saml_sp_settings` の値を入れる。
    - 属性マッピングで、`email` (Primary email) と、グループメンバーシップ (`groups`) を送るようにする。
    - IdP メタデータの XML を運用リポジトリの `infra/envs/<env>/` に置き、`saml_metadata_file` を設定して再デプロイする。
-6. M2M クライアントの資格情報は `terraform output -json m2m_clients` で取り出し、利用側の secret に登録する。
+7. M2M クライアントの資格情報は `terraform output -json m2m_clients` で取り出し、利用側の secret に登録する。
