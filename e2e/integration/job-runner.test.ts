@@ -158,7 +158,14 @@ describe("manual runs", () => {
       output: { ok: true, input: { job: "quick", hello: "world" } },
       attempts: [{ attempt: 1, status: "SUCCEEDED" }],
     });
-    expect(await workflowStatus(started.id)).toBe("SUCCEEDED");
+    // The state machine ends a moment after FinishAttempt records the result.
+    expect(
+      await waitFor(
+        "the job-runner execution to end",
+        () => workflowStatus(started.id),
+        (s) => s !== "RUNNING",
+      ),
+    ).toBe("SUCCEEDED");
 
     const logs = await waitFor(
       "the job's logs",
