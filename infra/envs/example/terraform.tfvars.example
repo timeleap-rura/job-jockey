@@ -5,8 +5,11 @@ vpc_cidr_block = "10.40.0.0/16"
 # TODO: egress IPs allowed to reach the console and the API
 allowed_cidrs = ["192.0.2.0/32"]
 
-# TODO: custom domain (ACM certificate must be in us-east-1). Omit to use *.cloudfront.net.
-# domain_name         = "jobs.dev.example.com"
+# TODO: custom domain. Omit to use *.cloudfront.net. With the domain's Route 53 hosted zone in this
+# account, its certificate (us-east-1) and record are created; otherwise pass a certificate in
+# us-east-1 and point the domain at the distribution yourself.
+# domain_name     = "jobs.dev.example.com"
+# route53_zone_id = "Z0123456789ABCDEFGHIJ"
 # acm_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/..."
 
 extra_app_origins     = ["http://localhost:5173"]

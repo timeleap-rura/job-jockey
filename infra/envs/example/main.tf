@@ -44,6 +44,11 @@ variable "acm_certificate_arn" {
   default = null
 }
 
+variable "route53_zone_id" {
+  type    = string
+  default = null
+}
+
 variable "extra_app_origins" {
   type    = list(string)
   default = []
@@ -121,6 +126,7 @@ module "stack" {
   allowed_cidrs         = var.allowed_cidrs
   domain_name           = var.domain_name
   acm_certificate_arn   = var.acm_certificate_arn
+  route53_zone_id       = var.route53_zone_id
   extra_app_origins     = var.extra_app_origins
   cognito_domain_prefix = var.cognito_domain_prefix
   saml_metadata_xml     = var.saml_metadata_file == null ? null : file("${path.module}/${var.saml_metadata_file}")

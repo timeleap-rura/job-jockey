@@ -2,6 +2,13 @@ mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{}" }
   }
+  # The AWS provider validates ARN syntax even for mocked values (runs that apply).
+  mock_resource "aws_cloudfront_function" {
+    defaults = { arn = "arn:aws:cloudfront::000000000000:function/mock" }
+  }
+  mock_resource "aws_cloudfront_vpc_origin" {
+    defaults = { arn = "arn:aws:cloudfront::000000000000:vpcorigin/mock" }
+  }
 }
 
 mock_provider "aws" {
@@ -11,6 +18,17 @@ mock_provider "aws" {
   }
   mock_resource "aws_wafv2_web_acl" {
     defaults = { arn = "arn:aws:wafv2:us-east-1:000000000000:global/webacl/mock/0" }
+  }
+  mock_resource "aws_acm_certificate" {
+    defaults = {
+      arn = "arn:aws:acm:us-east-1:000000000000:certificate/issued"
+      domain_validation_options = [{
+        domain_name           = "jobs.example.com"
+        resource_record_name  = "_abc.jobs.example.com."
+        resource_record_type  = "CNAME"
+        resource_record_value = "_def.acm-validations.aws."
+      }]
+    }
   }
 }
 
@@ -102,4 +120,77 @@ run "spa_rewrite_keeps_asset_paths" {
     condition     = strcontains(aws_cloudfront_function.spa_rewrite.code, "includes(\".\")")
     error_message = "The SPA rewrite must leave file paths alone."
   }
+}
+
+run "a_domain_in_a_hosted_zone_gets_its_certificate_and_record" {
+  command = apply
+
+  variables {
+    domain_name     = "jobs.example.com"
+    route53_zone_id = "Z0123456789"
+  }
+
+  assert {
+    condition     = aws_acm_certificate.console[0].domain_name == "jobs.example.com" && aws_acm_certificate.console[0].validation_method == "DNS"
+    error_message = "A DNS-validated certificate must be issued for the domain."
+  }
+
+  assert {
+    condition     = aws_route53_record.certificate_validation[0].name == "_abc.jobs.example.com." && aws_route53_record.certificate_validation[0].zone_id == "Z0123456789"
+    error_message = "The validation record must be created in the zone."
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.viewer_certificate[0].acm_certificate_arn == "arn:aws:acm:us-east-1:000000000000:certificate/issued"
+    error_message = "The distribution must use the issued certificate once it is validated."
+  }
+
+  assert {
+    condition     = aws_route53_record.console[0].name == "jobs.example.com" && aws_route53_record.console[0].alias[0].name == aws_cloudfront_distribution.this.domain_name
+    error_message = "The domain must point at the distribution."
+  }
+
+  assert {
+    condition     = output.origin == "https://jobs.example.com"
+    error_message = "The console origin must be the domain."
+  }
+}
+
+run "a_given_certificate_is_used_as_is" {
+  command = apply
+
+  variables {
+    domain_name         = "jobs.example.com"
+    route53_zone_id     = "Z0123456789"
+    acm_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/given"
+  }
+
+  assert {
+    condition     = length(aws_acm_certificate.console) == 0 && length(aws_route53_record.certificate_validation) == 0
+    error_message = "No certificate must be issued when one is given."
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.viewer_certificate[0].acm_certificate_arn == "arn:aws:acm:us-east-1:000000000000:certificate/given" && length(aws_route53_record.console) == 1
+    error_message = "The given certificate must be used, and the record still created."
+  }
+}
+
+run "no_domain_uses_the_cloudfront_domain" {
+  command = plan
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.viewer_certificate[0].cloudfront_default_certificate && length(aws_acm_certificate.console) == 0 && length(aws_route53_record.console) == 0
+    error_message = "Without a domain, nothing for it must be created."
+  }
+}
+
+run "a_domain_needs_a_certificate_or_a_zone" {
+  command = plan
+
+  variables {
+    domain_name = "jobs.example.com"
+  }
+
+  expect_failures = [var.acm_certificate_arn]
 }

@@ -32,9 +32,74 @@ variable "domain_name" {
 }
 
 variable "acm_certificate_arn" {
-  description = "ACM certificate in us-east-1 for domain_name."
+  description = "ACM certificate in us-east-1 for domain_name. Leave null to have one issued with route53_zone_id."
   type        = string
   default     = null
+  validation {
+    condition     = var.domain_name == null || var.acm_certificate_arn != null || var.route53_zone_id != null
+    error_message = "A custom domain needs either acm_certificate_arn or route53_zone_id."
+  }
+}
+
+variable "route53_zone_id" {
+  description = <<-EOT
+    Route 53 hosted zone (in this account) of domain_name. When set, the domain's record pointing at
+    the distribution is created, and so is its certificate (DNS-validated in the zone) unless
+    acm_certificate_arn is given.
+  EOT
+  type        = string
+  default     = null
+  validation {
+    condition     = var.route53_zone_id == null || var.domain_name != null
+    error_message = "route53_zone_id needs domain_name."
+  }
+}
+
+locals {
+  issue_certificate = var.domain_name != null && var.acm_certificate_arn == null
+  certificate_arn   = local.issue_certificate ? aws_acm_certificate_validation.console[0].certificate_arn : var.acm_certificate_arn
+}
+
+# CloudFront only uses certificates in us-east-1.
+resource "aws_acm_certificate" "console" {
+  count             = local.issue_certificate ? 1 : 0
+  provider          = aws.us_east_1
+  domain_name       = var.domain_name
+  validation_method = "DNS"
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# The certificate has the one domain, so one validation record (counted, as the options are only
+# known once the certificate is requested).
+resource "aws_route53_record" "certificate_validation" {
+  count           = local.issue_certificate ? 1 : 0
+  zone_id         = var.route53_zone_id
+  name            = one(aws_acm_certificate.console[0].domain_validation_options).resource_record_name
+  type            = one(aws_acm_certificate.console[0].domain_validation_options).resource_record_type
+  records         = [one(aws_acm_certificate.console[0].domain_validation_options).resource_record_value]
+  ttl             = 300
+  allow_overwrite = true
+}
+
+resource "aws_acm_certificate_validation" "console" {
+  count                   = local.issue_certificate ? 1 : 0
+  provider                = aws.us_east_1
+  certificate_arn         = aws_acm_certificate.console[0].arn
+  validation_record_fqdns = [aws_route53_record.certificate_validation[0].fqdn]
+}
+
+resource "aws_route53_record" "console" {
+  count   = var.route53_zone_id == null ? 0 : 1
+  zone_id = var.route53_zone_id
+  name    = var.domain_name
+  type    = "A"
+  alias {
+    name                   = aws_cloudfront_distribution.this.domain_name
+    zone_id                = aws_cloudfront_distribution.this.hosted_zone_id
+    evaluate_target_health = false
+  }
 }
 
 data "aws_cloudfront_cache_policy" "caching_optimized" {
@@ -271,10 +336,10 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = var.acm_certificate_arn == null
-    acm_certificate_arn            = var.acm_certificate_arn
-    ssl_support_method             = var.acm_certificate_arn == null ? null : "sni-only"
-    minimum_protocol_version       = var.acm_certificate_arn == null ? "TLSv1" : "TLSv1.2_2021"
+    cloudfront_default_certificate = local.certificate_arn == null
+    acm_certificate_arn            = local.certificate_arn
+    ssl_support_method             = local.certificate_arn == null ? null : "sni-only"
+    minimum_protocol_version       = local.certificate_arn == null ? "TLSv1" : "TLSv1.2_2021"
   }
 }
 

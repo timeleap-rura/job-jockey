@@ -31,6 +31,12 @@ variable "acm_certificate_arn" {
   default = null
 }
 
+variable "route53_zone_id" {
+  description = "Hosted zone of domain_name; creates its record and, without acm_certificate_arn, its certificate (frontend module)."
+  type        = string
+  default     = null
+}
+
 variable "extra_app_origins" {
   description = "Additional console origins allowed as OAuth callbacks, e.g. a local dev server."
   type        = list(string)
@@ -153,6 +159,7 @@ module "frontend" {
   allowed_cidrs       = var.allowed_cidrs
   domain_name         = var.domain_name
   acm_certificate_arn = var.acm_certificate_arn
+  route53_zone_id     = var.route53_zone_id
 }
 
 module "auth" {
