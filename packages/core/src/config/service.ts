@@ -14,6 +14,7 @@ import {
   writePlan,
 } from "./repository.ts";
 import { type SchedulerTargets, type SyncResult, syncSchedules, toScheduleSpec } from "./sync.ts";
+import { type SystemJobTargets, withSystemJobs } from "./system.ts";
 
 export type ConfigServiceDeps = {
   db: Db;
@@ -25,6 +26,8 @@ export type ConfigServiceDeps = {
   accountId: string;
   region: string;
   targets: SchedulerTargets;
+  // Jobs of job-jockey itself, added unless config/ defines them (system.ts).
+  systemJobs: SystemJobTargets;
 };
 
 export type ConfigResult = {
@@ -94,7 +97,7 @@ export async function syncFromDatabase(
 }
 
 async function prepare(deps: ConfigServiceDeps, files: ConfigFiles) {
-  const loaded = loadConfig(files, deps.env);
+  const loaded = loadConfig(withSystemJobs(files, deps.systemJobs), deps.env);
   if (!loaded.ok) return loaded;
   const errors = await checkResources(loaded.state, deps);
   if (errors.length > 0) return { ok: false as const, errors };

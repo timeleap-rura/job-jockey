@@ -56,20 +56,26 @@ variable "notification_policy_jsons" {
   default = []
 }
 
+variable "retention_function_arn" {
+  description = "config-apply adds a job that runs it daily unless config/ defines one (docs/design.md §2.8)."
+  type        = string
+}
+
 variable "reconcile_schedule" {
   type    = string
   default = "rate(10 minutes)"
 }
 
 locals {
-  environment = merge(var.environment, { ENV_NAME = var.env })
+  environment        = merge(var.environment, { ENV_NAME = var.env })
+  config_environment = merge(local.environment, { RETENTION_FUNCTION_ARN = var.retention_function_arn })
 }
 
 module "config_apply" {
   source       = "../lambda_function"
   name         = "${var.name}-config-apply"
   source_dir   = var.config_apply_source_dir
-  environment  = local.environment
+  environment  = local.config_environment
   policy_jsons = [var.db_policy_json, var.inspect_policy_json, var.sync_policy_json]
   timeout      = 300
 }
@@ -79,7 +85,7 @@ module "config_plan" {
   source       = "../lambda_function"
   name         = "${var.name}-config-plan"
   source_dir   = var.config_apply_source_dir
-  environment  = merge(local.environment, { CONFIG_APPLY_MODE = "plan" })
+  environment  = merge(local.config_environment, { CONFIG_APPLY_MODE = "plan" })
   policy_jsons = [var.db_policy_json, var.inspect_policy_json]
   timeout      = 300
 }

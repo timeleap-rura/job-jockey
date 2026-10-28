@@ -45,6 +45,7 @@ variables {
   inspect_policy_json     = "{\"Statement\":\"inspect\"}"
 
   executions_policy_json = "{\"Statement\":\"executions\"}"
+  retention_function_arn = "arn:aws:lambda:ap-northeast-1:123456789012:function:job-jockey-test-retention"
 }
 
 run "config_plan_cannot_apply_or_write_schedules" {
@@ -83,6 +84,14 @@ run "config_apply_and_reconciler_can_sync" {
       f.environment.ENV_NAME == "test" && f.environment.DATABASE_URL == "postgres://test" && f.environment.SCHEDULE_GROUP == "job-jockey-test"
     ])
     error_message = "Every function must get the environment name and the given settings."
+  }
+
+  assert {
+    condition = alltrue([
+      for f in [module.config_apply, module.config_plan] :
+      f.environment.RETENTION_FUNCTION_ARN == var.retention_function_arn
+    ])
+    error_message = "config-apply and config-plan add the retention job, so they must know the function."
   }
 }
 

@@ -73,6 +73,7 @@ export function configServiceFromEnv(
       roleArn: required("SCHEDULER_ROLE_ARN"),
       deadLetterArn: env.SCHEDULER_DLQ_ARN || null,
     },
+    systemJobs: { retentionFunctionArn: env.RETENTION_FUNCTION_ARN || null },
   };
 }
 

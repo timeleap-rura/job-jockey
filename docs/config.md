@@ -126,6 +126,31 @@ spec:
 - メッセージには結果、エラーの要約、コンソールへのリンクが入る。
 - 起動できるのはタグ `job-jockey:managed=true` の付いた Lambda / Task Definition だけ。ECS のタスクロール・実行ロールは IAM パス `/job-jockey/` の下に置く (`/job-jockey/system/` はこのシステム自身のロール用で、渡せない)。
 
+### job-jockey 自身のジョブ
+
+`job-jockey-retention` (古い実行履歴のアーカイブと削除、[design.md](design.md) §2.8) は、`config/` に書かなくても毎日 03:00 JST に動く。config-apply が次の定義を足す。
+
+```yaml
+apiVersion: job-jockey/v1
+kind: Job
+metadata:
+  name: job-jockey-retention
+  ownerTeam: job-jockey
+spec:
+  runner: lambda
+  target:
+    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:job-jockey-${ENV}-retention
+  timeoutSeconds: 900 # 関数のタイムアウト。残りは次の回に回る
+  concurrency: { policy: skip, max: 1 }
+  schedules:
+    - name: daily
+      cron: "0 3 * * ? *"
+      timezone: Asia/Tokyo
+```
+
+- 変えるとき (時刻、通知、環境ごとの `enabled: false` など) は、この内容を元に `config/jobs/job-jockey-retention.yaml` を書く。ファイルがあれば既定の定義は使わない。
+- 止めると、実行履歴が DB に溜まり続ける。
+
 ## Pipeline
 
 ```yaml

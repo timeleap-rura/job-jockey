@@ -19,7 +19,13 @@ import pg from "pg";
 import type { StartedTestContainer } from "testcontainers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readConfigFiles } from "../support/environment.ts";
-import { applyLocalInfra, awsEnv, clientConfig, startMiniStack } from "../support/ministack.ts";
+import {
+  ACCOUNT_ID,
+  applyLocalInfra,
+  awsEnv,
+  clientConfig,
+  startMiniStack,
+} from "../support/ministack.ts";
 import { bundles, localConfigDir, repoRoot } from "../support/paths.ts";
 
 const execFileAsync = promisify(execFile);
@@ -317,5 +323,40 @@ describe("jojo", () => {
       code: 1,
       stdout: 'error: envs/prd.yaml: environment "prd" is not defined\n',
     });
+  });
+});
+
+describe("job-jockey's own jobs", () => {
+  it("config-apply runs retention as a job without anything in config/", async () => {
+    // The local stack does not deploy the retention Lambda; any managed function stands in for it.
+    const retentionArn = `arn:aws:lambda:ap-northeast-1:${ACCOUNT_ID}:function:sample-job`;
+    process.env.RETENTION_FUNCTION_ARN = retentionArn;
+    try {
+      const configApply = await load(bundles.configApply, "system-jobs");
+      const result = await configApply({
+        mode: "apply",
+        files,
+        gitSha: "mno345",
+        actor: "github:e2e",
+      });
+      expect(result).toMatchObject({ ok: true, errors: [] });
+      expect(result.plan?.changes.map((c) => `${c.action} ${c.kind} ${c.name}`)).toEqual([
+        "create job job-jockey-retention",
+        "create schedule job/job-jockey-retention/daily",
+      ]);
+      expect(result.sync?.created).toEqual(["job.job-jockey-retention.daily"]);
+      expect(
+        await query(
+          "select owner_team, target, timeout_sec from jobs where name = 'job-jockey-retention'",
+        ),
+      ).toEqual([
+        { owner_team: "job-jockey", target: { functionArn: retentionArn }, timeout_sec: 900 },
+      ]);
+      expect((await registry().list()).map((s) => s.name)).toContain(
+        "job.job-jockey-retention.daily",
+      );
+    } finally {
+      delete process.env.RETENTION_FUNCTION_ARN;
+    }
   });
 });

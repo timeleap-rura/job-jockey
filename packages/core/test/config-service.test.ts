@@ -53,6 +53,7 @@ beforeEach(async () => {
       roleArn: "arn:aws:iam::123456789012:role/scheduler",
       deadLetterArn: null,
     },
+    systemJobs: { retentionFunctionArn: null },
   };
 });
 
@@ -95,6 +96,37 @@ describe("planConfig", () => {
     const result = await planConfig({ ...deps, env: "prd" }, baseFiles());
     expect(result.errors).toEqual([
       { file: "envs/prd.yaml", path: "", message: 'environment "prd" is not defined' },
+    ]);
+  });
+});
+
+describe("system jobs", () => {
+  const retentionArn = functionArn("job-jockey-dev-retention");
+
+  test("runs retention as a job of job-jockey itself without anything in config/", async () => {
+    deps.inspector.add(retentionArn, { [MANAGED_TAG]: "true" });
+    deps.systemJobs = { retentionFunctionArn: retentionArn };
+    const result = await applyConfig(deps, baseFiles(), info);
+    expect(result).toMatchObject({ ok: true, errors: [] });
+    expect(result.sync?.created).toContain("job.job-jockey-retention.daily");
+    const retention = (await activeJobs()).find((j) => j.name === "job-jockey-retention");
+    expect(retention).toMatchObject({
+      runner: "lambda",
+      target: { functionArn: retentionArn },
+      ownerTeam: "job-jockey",
+      timeoutSec: 900,
+    });
+  });
+
+  test("the retention Lambda must be tagged like any other job", async () => {
+    deps.inspector.add(retentionArn, {});
+    deps.systemJobs = { retentionFunctionArn: retentionArn };
+    const result = await planConfig(deps, baseFiles());
+    expect(result.errors).toEqual([
+      expect.objectContaining({
+        file: "jobs/job-jockey-retention.yaml",
+        message: `${retentionArn} must have the tag ${MANAGED_TAG}=true`,
+      }),
     ]);
   });
 });

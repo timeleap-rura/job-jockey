@@ -28,7 +28,11 @@ const env = {
 };
 
 test("wires the config service to AWS from the environment", () => {
-  const deps = configServiceFromEnv({ ...env, SCHEDULER_DLQ_ARN: "arn:dlq" });
+  const deps = configServiceFromEnv({
+    ...env,
+    SCHEDULER_DLQ_ARN: "arn:dlq",
+    RETENTION_FUNCTION_ARN: "arn:retention",
+  });
   expect(deps.registry).toBeInstanceOf(AwsScheduleRegistry);
   expect(deps.inspector).toBeInstanceOf(AwsResourceInspector);
   expect(deps.secrets).toBeInstanceOf(AwsSecretStore);
@@ -42,8 +46,10 @@ test("wires the config service to AWS from the environment", () => {
       roleArn: "arn:role",
       deadLetterArn: "arn:dlq",
     },
+    systemJobs: { retentionFunctionArn: "arn:retention" },
   });
   expect(configServiceFromEnv(env).targets.deadLetterArn).toBeNull();
+  expect(configServiceFromEnv(env).systemJobs.retentionFunctionArn).toBeNull();
 });
 
 test("wires the execution service to AWS from the environment", () => {

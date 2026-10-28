@@ -197,6 +197,7 @@ module "config_sync" {
   db_policy_json          = module.database.connect_policy_json
   sync_policy_json        = module.scheduler.sync_policy_json
   inspect_policy_json     = module.scheduler.inspect_policy_json
+  retention_function_arn  = module.retention.function_arn
 
   executions_policy_json = module.runner.execute_policy_json
 
@@ -284,7 +285,7 @@ output "m2m_clients" {
   sensitive = true
 }
 
-# Registered in config/jobs/ so that job-jockey runs retention itself (docs/design.md §2.8).
+# config-apply runs it as the job job-jockey-retention (docs/design.md §2.8).
 output "retention_function_arn" {
   value = module.retention.function_arn
 }
