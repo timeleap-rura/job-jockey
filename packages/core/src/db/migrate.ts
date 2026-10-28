@@ -63,15 +63,21 @@ const ADD_FOREIGN_KEY = /^alter\s+table\s+.+\s+add\s+constraint\s+.+\s+foreign\s
 // The DSQL form of a statement: indexes are always built asynchronously (CREATE INDEX ASYNC, and
 // btree is the only method, which it does not name), and constraints added to an existing table
 // are not checked against its rows (NOT VALID; the tables are new or the rows already comply).
-export function toDsql(statement: string): { sql: string; async: boolean } {
+// An index may have been built by a try that failed before recording it, so it is skipped when it
+// exists (IF NOT EXISTS), and `index` names it to check that one.
+export function toDsql(statement: string): { sql: string; async: boolean; index?: string } {
   checkDsqlCompatible(statement);
   const sql = statement.replace(/;\s*$/, "");
-  if (CREATE_INDEX.test(sql)) {
+  const index = CREATE_INDEX.exec(sql);
+  if (index) {
+    const [, unique = "", name, table] = index as unknown as [string, string, string, string];
     return {
-      sql: sql.replace(CREATE_INDEX, (_, unique = "", name, table) => {
-        return `CREATE ${unique ? "UNIQUE " : ""}INDEX ASYNC ${name} ON ${table} (`;
-      }),
+      sql: sql.replace(
+        CREATE_INDEX,
+        `CREATE ${unique ? "UNIQUE " : ""}INDEX ASYNC IF NOT EXISTS ${name} ON ${table} (`,
+      ),
       async: true,
+      index: name,
     };
   }
   if (ADD_FOREIGN_KEY.test(sql)) return { sql: `${sql} NOT VALID`, async: false };
@@ -122,13 +128,27 @@ async function applyStatement(db: Executor, statement: string, dialect: Dialect)
     await db.query(statement);
     return;
   }
-  const { sql, async } = toDsql(statement);
+  const { sql, async, index } = toDsql(statement);
   const { rows } = await db.query(sql);
   if (!async) return;
   // Later statements (and the application) expect the index to be there.
   const jobId = rows[0]?.job_id;
-  const { rows: waited } = await db.query("select sys.wait_for_job($1) as ok", [jobId]);
-  if (waited[0]?.ok !== true) throw new Error(`index build ${String(jobId)} failed:\n${sql}`);
+  if (jobId === undefined) {
+    // It existed: built by an earlier try, or left INVALID by a failed build.
+    const { rows: found } = await db.query(
+      "select indisvalid as valid from pg_index where indexrelid = to_regclass($1)",
+      [index],
+    );
+    if (found[0]?.valid !== true) {
+      throw new Error(`index ${String(index)} exists but is not valid; drop it and migrate again`);
+    }
+    return;
+  }
+  // A procedure, which returns its INOUT argument.
+  const { rows: waited } = await db.query("call sys.wait_for_job($1::text)", [jobId]);
+  if (waited[0]?.succeeded !== true) {
+    throw new Error(`index build ${String(jobId)} failed:\n${sql}`);
+  }
 }
 
 export async function applyMigrations(db: Executor, migrations: Migration[], dialect: Dialect) {

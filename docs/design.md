@@ -214,7 +214,7 @@ spec:
 - DSQL にないものは使わない。enum 型は CHECK 付きの text に、`uuidv7()` はアプリで作る id (`db/uuid.ts`) に、advisory lock は `locks` テーブルの行の FOR UPDATE に置き換える。`SKIP LOCKED` とシーケンスも使わない。1 トランザクションで変更できるのは 3,000 行までなので、一括の削除はそれ以下に分ける。
 - マイグレーションは drizzle-kit で生成し、CI から Invoke する `migrate` Lambda が独自のマイグレーター (`packages/core/src/db/migrate.ts`) で当てる。
   - DSQL は DDL を 1 文ずつ別のトランザクションで実行し、DDL と DML を混ぜられない。そこで 1 文ずつ当てて、どこまで当てたかを `job_jockey_migrations` に記録する。途中で失敗しても、続きから再開できる。
-  - DSQL 向けには、インデックスを `CREATE INDEX ASYNC` にして作り終わるまで待ち (`sys.wait_for_job`)、既存のテーブルへの外部キーは `NOT VALID` で足す。
+  - DSQL 向けには、インデックスを `CREATE INDEX ASYNC IF NOT EXISTS` にして作り終わるまで待ち (`CALL sys.wait_for_job`。記録する前に失敗した試行で作られていれば、有効かを確かめて先に進む)、既存のテーブルへの外部キーは `NOT VALID` で足す。
   - DSQL が対応していない構文は、ユニットテストですべてのマイグレーションについて検出する。
 - **保持期間**: `retention` Lambda が毎日 (03:00 JST、EventBridge のルール) 次を行う (`packages/core/src/retention`、`infra/modules/retention`)。
   - `idempotency_keys` のうち 7 日 (`IDEMPOTENCY_KEY_RETENTION_DAYS`) より前のものを消す。キーが意味を持つのは同じリクエストの再送の間だけなので、書き出さない。完了しなかったリクエストのキー (`pending`) も同じく消える。

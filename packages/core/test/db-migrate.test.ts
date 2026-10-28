@@ -24,16 +24,18 @@ describe("the migrations", () => {
 describe("toDsql", () => {
   it("builds indexes asynchronously", () => {
     expect(toDsql(`CREATE INDEX "audit_logs_at_idx" ON "audit_logs" USING btree ("at");`)).toEqual({
-      sql: `CREATE INDEX ASYNC "audit_logs_at_idx" ON "audit_logs" ("at")`,
+      sql: `CREATE INDEX ASYNC IF NOT EXISTS "audit_logs_at_idx" ON "audit_logs" ("at")`,
       async: true,
+      index: `"audit_logs_at_idx"`,
     });
     expect(
       toDsql(
         `CREATE UNIQUE INDEX "jobs_name_active_uq" ON "jobs" USING btree ("name") WHERE "jobs"."deleted_at" is null;`,
       ),
     ).toEqual({
-      sql: `CREATE UNIQUE INDEX ASYNC "jobs_name_active_uq" ON "jobs" ("name") WHERE "jobs"."deleted_at" is null`,
+      sql: `CREATE UNIQUE INDEX ASYNC IF NOT EXISTS "jobs_name_active_uq" ON "jobs" ("name") WHERE "jobs"."deleted_at" is null`,
       async: true,
+      index: `"jobs_name_active_uq"`,
     });
   });
 
@@ -137,13 +139,17 @@ describe("applyMigrations", () => {
 
 describe("applyMigrations on Aurora DSQL", () => {
   // What the cluster is sent, with answers for the index builds.
-  const fakeDsql = (jobOk = true) => {
+  // `existing` is the validity of an index that is already there (CREATE ... IF NOT EXISTS then
+  // returns no job).
+  const fakeDsql = (jobOk = true, existing?: boolean) => {
     const sent: string[] = [];
     const db: Executor = {
       query: async (sql, params) => {
         sent.push(params ? `${sql} ${JSON.stringify(params)}` : sql);
-        if (/^CREATE (UNIQUE )?INDEX ASYNC/.test(sql)) return { rows: [{ job_id: "job-1" }] };
-        if (sql.startsWith("select sys.wait_for_job")) return { rows: [{ ok: jobOk }] };
+        if (/^CREATE (UNIQUE )?INDEX ASYNC/.test(sql))
+          return { rows: existing === undefined ? [{ job_id: "job-1" }] : [] };
+        if (sql.startsWith("call sys.wait_for_job")) return { rows: [{ succeeded: jobOk }] };
+        if (sql.includes("from pg_index")) return { rows: [{ valid: existing }] };
         return { rows: [] };
       },
     };
@@ -157,9 +163,34 @@ describe("applyMigrations on Aurora DSQL", () => {
       [migration("0000_a", `CREATE INDEX "a_idx" ON "a" USING btree ("id");`)],
       "dsql",
     );
-    const index = sent.indexOf(`CREATE INDEX ASYNC "a_idx" ON "a" ("id")`);
+    const index = sent.indexOf(`CREATE INDEX ASYNC IF NOT EXISTS "a_idx" ON "a" ("id")`);
     expect(index).toBeGreaterThan(0);
-    expect(sent[index + 1]).toBe(`select sys.wait_for_job($1) as ok ["job-1"]`);
+    expect(sent[index + 1]).toBe(`call sys.wait_for_job($1::text) ["job-1"]`);
+  });
+
+  it("carries on past an index built by a try that failed before recording it", async () => {
+    const { db, sent } = fakeDsql(true, true);
+    await applyMigrations(
+      db,
+      [migration("0000_a", `CREATE INDEX "a_idx" ON "a" USING btree ("id");`)],
+      "dsql",
+    );
+    expect(sent).toContain(
+      `select indisvalid as valid from pg_index where indexrelid = to_regclass($1) ["\\"a_idx\\""]`,
+    );
+    expect(sent.some((s) => s.startsWith("call sys.wait_for_job"))).toBe(false);
+    expect(sent.at(-1)).toMatch(/set finished_at = now\(\)/);
+  });
+
+  it("stops at an index left invalid by a failed build", async () => {
+    const { db } = fakeDsql(true, false);
+    await expect(
+      applyMigrations(
+        db,
+        [migration("0000_a", `CREATE INDEX "a_idx" ON "a" USING btree ("id");`)],
+        "dsql",
+      ),
+    ).rejects.toThrow(/index "a_idx" exists but is not valid/);
   });
 
   it("fails when an index could not be built", async () => {
