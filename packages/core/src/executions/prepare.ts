@@ -47,7 +47,7 @@ export function buildSnapshot(
     input: {
       ...(job.defaultInput as Record<string, unknown>),
       ...scheduleInput,
-      ...(override?.input ?? {}),
+      ...override?.input,
     },
     timeoutSeconds: override?.timeoutSeconds ?? job.timeoutSec,
     retry: job.retry as JobSnapshot["retry"],

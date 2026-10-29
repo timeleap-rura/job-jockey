@@ -71,7 +71,7 @@ export function wasArchived(id: string, now: Date, executionRetentionDays: numbe
 // A key only answers retries of the same request, which come within minutes. Keys of requests
 // that never completed (`pending`) are deleted too.
 export async function purgeIdempotencyKeys(db: Db, before: Date): Promise<number> {
-  for (let total = 0; ; ) {
+  for (let total = 0; ;) {
     const batch = db
       .select({ principal: idempotencyKeys.principal, key: idempotencyKeys.key })
       .from(idempotencyKeys)

@@ -138,7 +138,7 @@ async function snapshotOf(tx: Tx, pipeline: PipelineRow, run: NewRun): Promise<P
   }
   return {
     pipelineName: pipeline.name,
-    input: { ...run.scheduleInput, ...(run.override?.input ?? {}) },
+    input: { ...run.scheduleInput, ...run.override?.input },
     timeoutSeconds: run.override?.timeoutSeconds ?? pipeline.timeoutSec,
     nodes: nodes.map((n) => ({ ...n, jobId: jobIds.get(n.job) as string })),
   };

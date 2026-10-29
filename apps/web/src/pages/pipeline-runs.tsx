@@ -94,7 +94,7 @@ export function PipelineRunPage() {
   });
   const navigate = useNavigate();
   // One Idempotency-Key per run shown, so a double click starts one retry.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new key for each run
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new key for each run
   const retryKey = useMemo(() => crypto.randomUUID(), [id]);
   const retry = useMutation({
     mutationFn: () => api.retryPipelineRun(id, retryKey),

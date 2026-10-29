@@ -82,7 +82,9 @@ export const jobs = pgTable(
     ...timestamps,
   },
   (t) => [
-    uniqueIndex("jobs_name_active_uq").on(t.name).where(sql`${t.deletedAt} is null`),
+    uniqueIndex("jobs_name_active_uq")
+      .on(t.name)
+      .where(sql`${t.deletedAt} is null`),
     oneOf("jobs_runner_check", t.runner, runnerTypes),
   ],
 );
@@ -103,7 +105,11 @@ export const pipelines = pgTable(
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [uniqueIndex("pipelines_name_active_uq").on(t.name).where(sql`${t.deletedAt} is null`)],
+  (t) => [
+    uniqueIndex("pipelines_name_active_uq")
+      .on(t.name)
+      .where(sql`${t.deletedAt} is null`),
+  ],
 );
 
 export const schedules = pgTable(

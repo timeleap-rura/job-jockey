@@ -55,7 +55,6 @@ const empty: State = {
 function useStickToBottom(events: LogEvent[]) {
   const list = useRef<HTMLOListElement>(null);
   const atBottom = useRef(true);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll whenever the events change
   useLayoutEffect(() => {
     const el = list.current;
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;

@@ -1,8 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App.tsx";
 import { createTransport } from "./api.ts";
+import { App } from "./App.tsx";
 import "./styles.css";
 import { CALLBACK_PATH, createUserManager, logout } from "./auth.ts";
 import { loadConfig, traceUrl } from "./config.ts";
