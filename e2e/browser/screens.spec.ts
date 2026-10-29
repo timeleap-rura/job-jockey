@@ -95,6 +95,7 @@ test.describe("console screens", () => {
     await page.getByRole("button", { name: "Run now" }).click();
     await expect(page).toHaveURL(/\/executions\/[0-9a-f-]{36}$/);
     const executionUrl = page.url();
+    const executionPath = new URL(executionUrl).pathname;
 
     await page
       .getByRole("navigation", { name: "main" })
@@ -102,7 +103,9 @@ test.describe("console screens", () => {
       .click();
     await page.getByLabel("Action").selectOption("execution.start");
     await expect(page).toHaveURL(/\/audit\?action=execution\.start$/);
-    const row = page.getByRole("row").filter({ hasText: '"job":"load"' }).first();
+    // Other runs of load may be logged too; take the row of the run started above.
+    const row = page.getByRole("row").filter({ has: page.locator(`a[href="${executionPath}"]`) });
+    await expect(row).toContainText('"job":"load"');
     await expect(row).toContainText("user:google_alice");
     await row.getByRole("link").click();
     await expect(page).toHaveURL(executionUrl);
