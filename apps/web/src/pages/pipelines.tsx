@@ -154,6 +154,7 @@ export function PipelinePage() {
             <Section title="Run">
               <RunForm
                 overridable={overridableFields(p.manualRun)}
+                defaults={{ timeoutSeconds: p.timeoutSeconds }}
                 onRun={(override, key) => run.mutateAsync({ override, key })}
               />
             </Section>

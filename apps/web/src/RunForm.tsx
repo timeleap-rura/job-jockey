@@ -1,21 +1,27 @@
 // Starts a manual run. Only the fields the definition lists in manualRun.overridable can be
-// overridden, and only for this run. One Idempotency-Key per form, so a double submit (or a retry
-// after a lost response) starts one run.
+// overridden, and only for this run. The fields start at the definition's defaults; a field left at
+// its default is not sent as an override. One Idempotency-Key per form, so a double submit (or a
+// retry after a lost response) starts one run.
 import type { JsonObject } from "@bufbuild/protobuf";
 import { type FormEvent, useState } from "react";
 import { useCanExecute } from "./components.tsx";
 import type { RunOverride } from "./data.ts";
 
+// What a run uses when nothing is overridden.
+export type RunDefaults = { input?: JsonObject; timeoutSeconds: number };
+
 export function RunForm({
   overridable,
+  defaults,
   onRun,
 }: {
   overridable: string[];
+  defaults: RunDefaults;
   onRun: (override: RunOverride, idempotencyKey: string) => Promise<unknown>;
 }) {
   const canExecute = useCanExecute();
-  const [input, setInput] = useState("{}");
-  const [timeoutSeconds, setTimeoutSeconds] = useState("");
+  const [input, setInput] = useState(() => JSON.stringify(defaults.input ?? {}, null, 2));
+  const [timeoutSeconds, setTimeoutSeconds] = useState(() => String(defaults.timeoutSeconds));
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
@@ -26,7 +32,7 @@ export function RunForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const built = overrideOf(overridable, input, timeoutSeconds);
+    const built = overrideOf(overridable, defaults, input, timeoutSeconds);
     if ("error" in built) {
       setError(built.error);
       return;
@@ -88,6 +94,7 @@ export function RunForm({
 // The override the form describes, or why it is invalid.
 function overrideOf(
   overridable: string[],
+  defaults: RunDefaults,
   input: string,
   timeoutSeconds: string,
 ): { override: RunOverride } | { error: string } {
@@ -95,14 +102,15 @@ function overrideOf(
   if (overridable.includes("input")) {
     const parsed = parseInput(input);
     if (typeof parsed === "string") return { error: parsed };
-    if (Object.keys(parsed).length > 0) override.input = parsed;
+    const unchanged = JSON.stringify(parsed) === JSON.stringify(defaults.input ?? {});
+    if (Object.keys(parsed).length > 0 && !unchanged) override.input = parsed;
   }
   if (overridable.includes("timeoutSeconds") && timeoutSeconds !== "") {
     const seconds = Number(timeoutSeconds);
     if (!Number.isInteger(seconds) || seconds < 1) {
       return { error: "Timeout must be a whole number of seconds." };
     }
-    override.timeoutSeconds = seconds;
+    if (seconds !== defaults.timeoutSeconds) override.timeoutSeconds = seconds;
   }
   return { override };
 }

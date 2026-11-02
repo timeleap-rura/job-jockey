@@ -101,10 +101,32 @@ describe("jobs", () => {
     );
   });
 
-  it("runs with the defaults when nothing is changed", async () => {
+  it("starts the form at the job's defaults, and runs with them when nothing is changed", async () => {
     const { api } = renderConsole("/jobs/extract");
-    fireEvent.click(await screen.findByRole("button", { name: "Run now" }));
+    const form = (await screen.findByRole("button", { name: "Run now" })).closest(
+      "form",
+    ) as HTMLFormElement;
+    const input = within(form).getByLabelText(/Input/) as HTMLTextAreaElement;
+    expect(JSON.parse(input.value)).toEqual({ step: "extract" });
+    expect((within(form).getByLabelText(/Timeout/) as HTMLInputElement).value).toBe("300");
+    fireEvent.submit(form);
     await waitFor(() => expect(api.runJob).toHaveBeenCalledWith("extract", {}, expect.any(String)));
+  });
+
+  it("sends only the fields changed from the defaults", async () => {
+    const { api } = renderConsole("/jobs/extract");
+    const form = (await screen.findByRole("button", { name: "Run now" })).closest(
+      "form",
+    ) as HTMLFormElement;
+    fireEvent.change(within(form).getByLabelText(/Timeout/), { target: { value: "60" } });
+    fireEvent.submit(form);
+    await waitFor(() =>
+      expect(api.runJob).toHaveBeenCalledWith(
+        "extract",
+        { timeoutSeconds: 60 },
+        expect.any(String),
+      ),
+    );
   });
 
   it("checks the overrides before sending them", async () => {
