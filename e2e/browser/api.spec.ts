@@ -93,7 +93,7 @@ test.describe("jobs", () => {
     const { execution } = await executions.getExecution({ id });
     expect(execution?.output && toJson(ValueSchema, execution.output)).toEqual({
       ok: true,
-      input: { step: "extract", from: "e2e" },
+      input: { from: "e2e" },
     });
 
     await expect

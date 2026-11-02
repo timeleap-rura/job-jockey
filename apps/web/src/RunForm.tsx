@@ -7,8 +7,8 @@ import { type FormEvent, useState } from "react";
 import { useCanExecute } from "./components.tsx";
 import type { RunOverride } from "./data.ts";
 
-// What a run uses when nothing is overridden.
-export type RunDefaults = { input?: JsonObject; timeoutSeconds: number };
+// What a run uses when nothing is overridden, and how an input override applies.
+export type RunDefaults = { input?: JsonObject; timeoutSeconds: number; inputHelp: string };
 
 export function RunForm({
   overridable,
@@ -54,7 +54,7 @@ export function RunForm({
     <form className="run-form" onSubmit={(e) => void submit(e)}>
       {overridable.includes("input") && (
         <label>
-          Input (JSON, merged over the defaults for this run)
+          Input (JSON, {defaults.inputHelp})
           <textarea
             rows={4}
             value={input}
@@ -102,8 +102,7 @@ function overrideOf(
   if (overridable.includes("input")) {
     const parsed = parseInput(input);
     if (typeof parsed === "string") return { error: parsed };
-    const unchanged = JSON.stringify(parsed) === JSON.stringify(defaults.input ?? {});
-    if (Object.keys(parsed).length > 0 && !unchanged) override.input = parsed;
+    if (JSON.stringify(parsed) !== JSON.stringify(defaults.input ?? {})) override.input = parsed;
   }
   if (overridable.includes("timeoutSeconds") && timeoutSeconds !== "") {
     const seconds = Number(timeoutSeconds);

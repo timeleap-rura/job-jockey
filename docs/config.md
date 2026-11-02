@@ -108,7 +108,7 @@ spec:
 - **ECS**: コンテナ `containerName` に環境変数で渡る: `JOB_INPUT` (JSON)、`JOB_EXECUTION_ID`、`JOB_NAME`、`JOB_TRIGGER`、`JOB_SCHEDULED_AT` (手動実行では空)、`JOB_ATTEMPT`、`JOB_PIPELINE_RUN_ID` / `JOB_PIPELINE_NODE_ID` (パイプラインのノードのときだけ)。終了コードが 0 なら成功。ログをコンソールで見るには、コンテナに `awslogs` ログドライバー (`awslogs-stream-prefix` 付き) を設定する。
 
 実行のされ方:
-- `input` は、ジョブの `input` に、スケジュールの `input`、手動実行の上書きの順に重ねる (トップレベルのキー単位)。
+- `input` は、ジョブの `input` にスケジュールの `input` を重ねる (トップレベルのキー単位)。手動実行で `input` を上書きすると、ジョブの `input` は使わず、上書きした内容がそのまま入力になる。
 - `timeoutSeconds` は 1 回の試行ごとの上限。超えると `TIMED_OUT`。
 - `retry`: 失敗 (タイムアウトを含む) すると、最大 `maxAttempts` 回やり直す。n 回目の失敗の後は `intervalSeconds × backoffRate^(n-1)` 秒待つ。
 - `concurrency`: `skip` だと、実行中のものが `max` 件以上あるときは実行せず `SKIPPED` として記録する。`allow` は常に実行する。`queue` だと空くまで待ち (`PENDING`、20 秒ごとに確認)、待っているものの古い順に動く。`maxWaitSeconds` (既定 3600、60 以上) を過ぎても空かなければ `SKIPPED`。待っている時間は `timeoutSeconds` に数えない。

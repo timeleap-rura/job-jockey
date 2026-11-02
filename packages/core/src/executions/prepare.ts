@@ -43,11 +43,10 @@ export function buildSnapshot(
   const logConfig = job.logConfig as { logGroup: string } | null;
   const common = {
     jobName: job.name,
-    // Shallow merges: a schedule's input, then a manual run's override, win over the job's input.
-    input: {
+    // A manual run's input replaces the job's whole; a schedule's input is merged over it (shallow).
+    input: override?.input ?? {
       ...(job.defaultInput as Record<string, unknown>),
       ...scheduleInput,
-      ...override?.input,
     },
     timeoutSeconds: override?.timeoutSeconds ?? job.timeoutSec,
     retry: job.retry as JobSnapshot["retry"],

@@ -191,7 +191,7 @@ export declare type RunJobRequest = Message<"jobjockey.v1.RunJobRequest"> & {
   name: string;
 
   /**
-   * Merged over the job's input (shallow).
+   * Replaces the job's input for this run (not merged over it).
    *
    * @generated from field: google.protobuf.Struct input = 2;
    */

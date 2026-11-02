@@ -130,7 +130,11 @@ export function JobPage() {
             <Section title="Run">
               <RunForm
                 overridable={overridableFields(j.manualRun)}
-                defaults={{ input: j.input, timeoutSeconds: j.timeoutSeconds }}
+                defaults={{
+                  input: j.input,
+                  timeoutSeconds: j.timeoutSeconds,
+                  inputHelp: "replaces the job's input for this run",
+                }}
                 onRun={(override, key) => run.mutateAsync({ override, key })}
               />
             </Section>

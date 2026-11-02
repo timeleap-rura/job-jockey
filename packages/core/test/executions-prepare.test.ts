@@ -150,7 +150,8 @@ describe("manual runs", () => {
   test("claim the recorded execution and apply its overrides", async () => {
     const job = await insertJob(db, "ingest");
     const pending = await insertExecution(db, job.id, {
-      override: { input: { from: "override" }, timeoutSeconds: 60 },
+      // Replaces the job's input ({ from: "job" }) whole, not merged over it.
+      override: { input: { day: "2026-10-23" }, timeoutSeconds: 60 },
     });
     const state = await prepareRun(db, {
       executionArn: sfnArn(pending.id),
@@ -167,9 +168,10 @@ describe("manual runs", () => {
       action: "run",
       timeoutSeconds: 60,
       lambda: {
-        payload: { input: { from: "override" }, context: { trigger: "manual", scheduledAt: null } },
+        payload: { context: { trigger: "manual", scheduledAt: null } },
       },
     });
+    expect(state.lambda?.payload.input).toEqual({ day: "2026-10-23" });
   });
 
   test("are skipped when the execution is no longer pending", async () => {
@@ -362,7 +364,7 @@ describe("ECS jobs", () => {
         ],
       },
     });
-    expect(JSON.parse(state.ecs?.environment[0]?.Value as string)).toEqual({ from: "job", n: 1 });
+    expect(JSON.parse(state.ecs?.environment[0]?.Value as string)).toEqual({ n: 1 });
     expect((await rows())[0]?.jobSnapshot).toMatchObject({ runner: "ecs", logGroup: null });
   });
 

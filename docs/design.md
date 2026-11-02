@@ -79,7 +79,7 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 
 - ステートマシンは汎用の `job-runner` を 1 本 (Standard Workflow) にする。ジョブごとには作らない。定義は `infra/modules/runner/job-runner.asl.json`。
 - 入力: スケジュールからは `{ trigger: "scheduled", jobId, scheduleId, scheduledAt }`。手動実行 (とパイプラインのノード) は先に `executions` を `PENDING` で作り、`{ trigger: "manual" | "pipeline", executionId }` を渡す。実行名は execution の id にする (同名の実行は 90 日間作れないので二重起動を防げる。起動した側が直後に落ちても reconciler が ARN を割り出せる)。
-- `Prepare` (Lambda `runner-steps`): ジョブ定義を DB から解決し、スケジュールの `input` と手動実行の上書きを重ね、同時実行ポリシーを評価し (§2.4)、`executions` を `RUNNING` (または `SKIPPED`) にする。実際に使った定義は `job_snapshot` に保存する。Step Functions がこのステップをリトライしても結果は変わらない (同じ実行 ARN の execution があればそれを返す)。
+- `Prepare` (Lambda `runner-steps`): ジョブ定義を DB から解決し、スケジュールの `input` を重ねるか手動実行の上書きで置き換え、同時実行ポリシーを評価し (§2.4)、`executions` を `RUNNING` (または `SKIPPED`) にする。実際に使った定義は `job_snapshot` に保存する。Step Functions がこのステップをリトライしても結果は変わらない (同じ実行 ARN の execution があればそれを返す)。
 - `Run`: runner に応じて `lambda:invoke` または `ecs:runTask.sync`。タイムアウトは定義の値を `TimeoutSecondsPath` で使う。
   - Lambda には `{ input, context: { executionId, jobName, trigger, scheduledAt, attempt, pipelineRunId, nodeId, traceparent } }` を渡す (`pipelineRunId`・`nodeId` はパイプラインのノードのときだけ値が入る。`traceparent` は §2.11)。
   - ECS には環境変数 (`JOB_INPUT`、`TRACEPARENT` など) で渡し、タスクの `group` を `job-jockey:<execution id>` にする (実行中のタスクをログ取得のために探せるように)。Step Functions の ECS 連携は `startedBy` を受け付けないので、`group` を使う。終了コードが 0 以外なら失敗にする。

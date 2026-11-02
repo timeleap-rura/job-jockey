@@ -113,6 +113,18 @@ describe("jobs", () => {
     await waitFor(() => expect(api.runJob).toHaveBeenCalledWith("extract", {}, expect.any(String)));
   });
 
+  it("replaces the job's input, even with an empty one", async () => {
+    const { api } = renderConsole("/jobs/extract");
+    const form = (await screen.findByRole("button", { name: "Run now" })).closest(
+      "form",
+    ) as HTMLFormElement;
+    fireEvent.change(within(form).getByLabelText(/Input/), { target: { value: "{}" } });
+    fireEvent.submit(form);
+    await waitFor(() =>
+      expect(api.runJob).toHaveBeenCalledWith("extract", { input: {} }, expect.any(String)),
+    );
+  });
+
   it("sends only the fields changed from the defaults", async () => {
     const { api } = renderConsole("/jobs/extract");
     const form = (await screen.findByRole("button", { name: "Run now" })).closest(

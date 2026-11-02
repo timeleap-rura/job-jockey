@@ -108,9 +108,11 @@ afterAll(async () => {
   await environment?.stop();
 });
 
-const run = async (jobName: string, input: object = {}) =>
+// Without an input the run uses the job's; with one, that input replaces the job's.
+const run = async (jobName: string, input?: object) =>
   executionView(
-    (await api.executions.runJob({ name: jobName, input: input as JsonObject })).execution,
+    (await api.executions.runJob({ name: jobName, input: input as JsonObject | undefined }))
+      .execution,
   );
 const execution = async (id: string) =>
   executionView((await api.executions.getExecution({ id })).execution);
@@ -155,7 +157,7 @@ describe("manual runs", () => {
     expect(done).toMatchObject({
       status: "SUCCEEDED",
       trigger: "manual",
-      output: { ok: true, input: { job: "quick", hello: "world" } },
+      output: { ok: true, input: { hello: "world" } },
       attempts: [{ attempt: 1, status: "SUCCEEDED" }],
     });
     // The state machine ends a moment after FinishAttempt records the result.
@@ -176,9 +178,9 @@ describe("manual runs", () => {
     // Read backwards too: the job's line is within the tail.
     const tail = await api.executions.getExecutionLogs({ id: started.id, tail: true });
     expect(tail.events.map((e) => e.message)).toContain(line);
-    // The job got the input merged over the job's, and the execution context.
+    // The job got the run's input in place of the job's, and the execution context.
     expect(JSON.parse(line).event).toEqual({
-      input: { job: "quick", hello: "world" },
+      input: { hello: "world" },
       context: {
         executionId: started.id,
         jobName: "quick",

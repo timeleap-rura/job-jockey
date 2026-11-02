@@ -730,7 +730,7 @@ The body of POST /jobs/{name}/runs; `name` comes from the path. Each override mu
 | Field | Type | Rules | Description |
 | --- | --- | --- | --- |
 | `name` | string | pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` |  |
-| `input` | object (any JSON object) |  | Merged over the job's input (shallow). |
+| `input` | object (any JSON object) |  | Replaces the job's input for this run (not merged over it). |
 | `timeoutSeconds` | int32 | lte 31536000, gte 1 | Optional. |
 
 <a id="RunJobResponse"></a>
