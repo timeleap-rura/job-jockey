@@ -9,6 +9,7 @@ import {
   Json,
   KeyValues,
   QueryView,
+  ScheduleExpressions,
   SchedulesTable,
   Section,
   useConsole,
@@ -70,9 +71,7 @@ export function JobsPage() {
                     <td>{runnerOf(j)}</td>
                     <td>{j.ownerTeam}</td>
                     <td>
-                      {j.schedules.length === 0
-                        ? "—"
-                        : j.schedules.map((s) => <code key={s.name}>{s.expression}</code>)}
+                      <ScheduleExpressions schedules={j.schedules} />
                     </td>
                     <td>{j.description ?? ""}</td>
                   </tr>

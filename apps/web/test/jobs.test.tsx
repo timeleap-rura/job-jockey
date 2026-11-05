@@ -1,3 +1,4 @@
+import { ScheduleTargetType } from "@job-jockey/proto";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/query.ts";
@@ -14,10 +15,25 @@ describe("jobs", () => {
     api.listJobs.mockResolvedValue([
       job(),
       job({ name: "load", schedules: [], description: undefined }),
+      job({
+        name: "paused",
+        schedules: [
+          {
+            targetType: ScheduleTargetType.JOB,
+            target: "paused",
+            name: "hourly",
+            expression: "rate(1 hour)",
+            timezone: "UTC",
+            enabled: false,
+            input: {},
+          },
+        ],
+      }),
     ]);
     const { history } = renderConsole("/jobs", api);
     const link = await screen.findByRole("link", { name: "load" });
-    expect(screen.getByText("rate(5 minutes)")).toBeDefined();
+    expect(screen.getByText("rate(5 minutes)").closest("del")).toBeNull();
+    expect(screen.getByText("rate(1 hour)").closest("del")).not.toBeNull();
     fireEvent.click(link);
     await waitFor(() => expect(history.location.pathname).toBe("/jobs/load"));
   });

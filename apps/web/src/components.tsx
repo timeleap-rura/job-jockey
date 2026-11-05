@@ -200,6 +200,20 @@ export const ErrorInfo = ({ error }: { error: { error: string; cause?: string } 
 
 export const Empty = ({ children }: { children: ReactNode }) => <p className="muted">{children}</p>;
 
+// A list's schedule cell: each expression, struck through when its schedule is disabled.
+export const ScheduleExpressions = ({ schedules }: { schedules: Schedule[] }) =>
+  schedules.length === 0
+    ? "—"
+    : schedules.map((s) =>
+        s.enabled ? (
+          <code key={s.name}>{s.expression}</code>
+        ) : (
+          <del key={s.name} title="disabled">
+            <code>{s.expression}</code>
+          </del>
+        ),
+      );
+
 export const SchedulesTable = ({ schedules }: { schedules: Schedule[] }) =>
   schedules.length === 0 ? (
     <Empty>No schedules. Runs start only manually.</Empty>

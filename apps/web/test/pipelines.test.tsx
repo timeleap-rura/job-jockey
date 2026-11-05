@@ -41,11 +41,23 @@ describe("pipelines", () => {
             startAt: undefined,
             endAt: undefined,
           },
+          {
+            targetType: ScheduleTargetType.PIPELINE,
+            target: "nightly",
+            name: "paused",
+            expression: "cron(0 4 * * ? *)",
+            timezone: "Asia/Tokyo",
+            enabled: false,
+            input: {},
+            startAt: undefined,
+            endAt: undefined,
+          },
         ],
       }),
     ]);
     const { history } = renderConsole("/pipelines", api);
-    expect(await screen.findByText("cron(0 2 * * ? *)")).toBeDefined();
+    expect((await screen.findByText("cron(0 2 * * ? *)")).closest("del")).toBeNull();
+    expect(screen.getByText("cron(0 4 * * ? *)").closest("del")).not.toBeNull();
     fireEvent.click(screen.getByRole("link", { name: "etl" }));
     await waitFor(() => expect(history.location.pathname).toBe("/pipelines/etl"));
   });
