@@ -10,6 +10,7 @@ import {
   KeyValues,
   PipelineRunsTable,
   QueryView,
+  ScheduleExpressions,
   SchedulesTable,
   Section,
   useConsole,
@@ -71,9 +72,7 @@ export function PipelinesPage() {
                     <td>{p.nodes.length}</td>
                     <td>{p.ownerTeam}</td>
                     <td>
-                      {p.schedules.length === 0
-                        ? "—"
-                        : p.schedules.map((s) => <code key={s.name}>{s.expression}</code>)}
+                      <ScheduleExpressions schedules={p.schedules} />
                     </td>
                     <td>{p.description ?? ""}</td>
                   </tr>
