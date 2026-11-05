@@ -4,7 +4,13 @@ import type { Concurrency, Notification, PipelineNode } from "../config/model.ts
 import type { Db } from "../db/client.ts";
 import { executions, pipelineRunNodes, pipelineRuns, pipelines, schedules } from "../db/schema.ts";
 import type { ExecutionErrorInfo, ExecutionStatus, RunOverride } from "../executions/model.ts";
-import { type ScheduleView, scheduleView } from "../executions/query.ts";
+import {
+  type ActiveCounts,
+  activeCounts,
+  countsOf,
+  type ScheduleView,
+  scheduleView,
+} from "../executions/query.ts";
 import type { NodeStatus, PipelineSnapshot } from "./model.ts";
 
 export type PipelineView = {
@@ -18,6 +24,9 @@ export type PipelineView = {
   manualRun: { overridable: string[] };
   schedules: ScheduleView[];
   updatedAt: string;
+  // Runs running now, and not started yet (PENDING).
+  runningCount: number;
+  pendingCount: number;
 };
 
 export type PipelineRunSummary = {
@@ -52,7 +61,11 @@ const iso = (d: Date | null) => d?.toISOString() ?? null;
 
 type ScheduleRow = typeof schedules.$inferSelect;
 
-const pipelineView = (p: typeof pipelines.$inferSelect, rows: ScheduleRow[]): PipelineView => ({
+const pipelineView = (
+  p: typeof pipelines.$inferSelect,
+  rows: ScheduleRow[],
+  active: ActiveCounts,
+): PipelineView => ({
   name: p.name,
   description: p.description,
   ownerTeam: p.ownerTeam,
@@ -63,6 +76,7 @@ const pipelineView = (p: typeof pipelines.$inferSelect, rows: ScheduleRow[]): Pi
   manualRun: p.manualRun as PipelineView["manualRun"],
   schedules: rows.map((s) => scheduleView(s, p.name)),
   updatedAt: p.updatedAt.toISOString(),
+  ...active,
 });
 
 const pipelineSchedules = (db: Db, pipelineId?: string) =>
@@ -79,14 +93,16 @@ const pipelineSchedules = (db: Db, pipelineId?: string) =>
     .orderBy(asc(schedules.name));
 
 export async function listPipelines(db: Db): Promise<PipelineView[]> {
-  const [rows, scheduleRows] = await Promise.all([
+  const [rows, scheduleRows, active] = await Promise.all([
     db.select().from(pipelines).where(isNull(pipelines.deletedAt)).orderBy(asc(pipelines.name)),
     pipelineSchedules(db),
+    activeCounts(db, pipelineRuns),
   ]);
   return rows.map((p) =>
     pipelineView(
       p,
       scheduleRows.filter((s) => s.targetId === p.id),
+      countsOf(active, p.id),
     ),
   );
 }
@@ -97,7 +113,11 @@ export async function getPipeline(db: Db, name: string): Promise<PipelineView | 
     .from(pipelines)
     .where(and(eq(pipelines.name, name), isNull(pipelines.deletedAt)));
   if (!pipeline) return null;
-  return pipelineView(pipeline, await pipelineSchedules(db, pipeline.id));
+  const [scheduleRows, active] = await Promise.all([
+    pipelineSchedules(db, pipeline.id),
+    activeCounts(db, pipelineRuns, pipeline.id),
+  ]);
+  return pipelineView(pipeline, scheduleRows, countsOf(active, pipeline.id));
 }
 
 type RunJoinRow = {

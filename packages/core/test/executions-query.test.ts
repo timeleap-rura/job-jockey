@@ -63,12 +63,32 @@ describe("jobs and schedules", () => {
         },
       ],
       updatedAt: ingest.updatedAt.toISOString(),
+      runningCount: 0,
+      pendingCount: 0,
     });
     expect(list[1]?.logGroup).toBeNull();
 
     expect((await getJob(db, "report"))?.schedules.map((s) => s.name)).toEqual(["daily"]);
     expect(await getJob(db, "gone")).toBeNull();
     expect(await getJob(db, "nope")).toBeNull();
+  });
+
+  test("count the executions of each job that are running or pending", async () => {
+    const ingest = await insertJob(db, "ingest");
+    await insertJob(db, "report");
+    await insertExecution(db, ingest.id, { status: "RUNNING" });
+    await insertExecution(db, ingest.id, { status: "RUNNING" });
+    await insertExecution(db, ingest.id, { status: "PENDING" });
+    await insertExecution(db, ingest.id, { status: "SUCCEEDED" });
+
+    const counts = (j?: { name: string; runningCount: number; pendingCount: number } | null) =>
+      j && [j.name, j.runningCount, j.pendingCount];
+    expect((await listJobs(db)).map(counts)).toEqual([
+      ["ingest", 2, 1],
+      ["report", 0, 0],
+    ]);
+    expect(counts(await getJob(db, "ingest"))).toEqual(["ingest", 2, 1]);
+    expect(counts(await getJob(db, "report"))).toEqual(["report", 0, 0]);
   });
 
   test("list schedules, optionally of one target", async () => {

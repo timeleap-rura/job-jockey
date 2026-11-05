@@ -101,6 +101,18 @@ export declare type Pipeline = Message<"jobjockey.v1.Pipeline"> & {
    * @generated from field: google.protobuf.Timestamp updated_at = 10;
    */
   updatedAt?: Timestamp | undefined;
+
+  /**
+   * Runs of the pipeline that are running now, and that have not started yet (PENDING).
+   *
+   * @generated from field: int32 running_count = 11;
+   */
+  runningCount: number;
+
+  /**
+   * @generated from field: int32 pending_count = 12;
+   */
+  pendingCount: number;
 };
 
 /**

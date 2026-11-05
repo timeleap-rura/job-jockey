@@ -53,6 +53,32 @@ export const StatusBadge = ({ status }: { status: ExecutionStatus | NodeStatus }
   <span className={`status status-${statusTone(status)}`}>{statusLabel(status)}</span>
 );
 
+// How many executions or runs of a job or pipeline are running and waiting to start, for its row
+// in a list; nothing while there are none. `link` links each count to the history of that status.
+export const ActiveCounts = ({
+  running,
+  pending,
+  link,
+}: {
+  running: number;
+  pending: number;
+  link: (status: "RUNNING" | "PENDING", label: ReactNode) => ReactNode;
+}) =>
+  running === 0 && pending === 0 ? null : (
+    <span className="active-counts">
+      {running > 0 &&
+        link(
+          "RUNNING",
+          <span className="status status-active">
+            <span className="pulse" aria-hidden="true" />
+            {running} running
+          </span>,
+        )}
+      {pending > 0 &&
+        link("PENDING", <span className="status status-muted">{pending} pending</span>)}
+    </span>
+  );
+
 export const Loading = () => <p className="muted">Loading…</p>;
 
 export const ErrorMessage = ({ error }: { error: Error }) => (

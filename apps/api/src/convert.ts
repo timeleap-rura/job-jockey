@@ -136,6 +136,8 @@ export const jobOf = (j: JobView): Init<typeof JobSchema> => ({
   logGroup: opt(j.logGroup),
   schedules: j.schedules.map(scheduleOf),
   updatedAt: ts(j.updatedAt),
+  runningCount: j.runningCount,
+  pendingCount: j.pendingCount,
 });
 
 export const executionOf = (e: ExecutionView): Init<typeof ExecutionSchema> => ({
@@ -188,6 +190,8 @@ export const pipelineOf = (p: PipelineView): Init<typeof PipelineSchema> => ({
   manualRun: manualRunOf(p.manualRun),
   schedules: p.schedules.map(scheduleOf),
   updatedAt: ts(p.updatedAt),
+  runningCount: p.runningCount,
+  pendingCount: p.pendingCount,
 });
 
 export const pipelineRunOf = (

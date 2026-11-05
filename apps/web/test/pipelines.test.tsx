@@ -50,6 +50,19 @@ describe("pipelines", () => {
     await waitFor(() => expect(history.location.pathname).toBe("/pipelines/etl"));
   });
 
+  it("shows the runs running and pending, linked to them", async () => {
+    const api = fakeApi();
+    api.listPipelines.mockResolvedValue([
+      pipeline({ runningCount: 1 }),
+      pipeline({ name: "nightly", pendingCount: 3 }),
+    ]);
+    const { history } = renderConsole("/pipelines", api);
+    expect(await screen.findByRole("link", { name: "1 running" })).toBeDefined();
+    fireEvent.click(screen.getByRole("link", { name: "3 pending" }));
+    await waitFor(() => expect(history.location.pathname).toBe("/pipeline-runs"));
+    expect(searchOf(history)).toEqual({ pipeline: "nightly", status: "PENDING" });
+  });
+
   it("says how pipelines are added when there are none", async () => {
     const api = fakeApi();
     api.listPipelines.mockResolvedValue([]);

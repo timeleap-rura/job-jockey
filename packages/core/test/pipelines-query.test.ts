@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "../src/db/client.ts";
-import { executions, jobs, pipelines, schedules } from "../src/db/schema.ts";
+import { executions, jobs, pipelineRuns, pipelines, schedules } from "../src/db/schema.ts";
 import { listSchedules } from "../src/executions/query.ts";
 import { startScheduledRun } from "../src/pipelines/operations.ts";
 import {
@@ -76,10 +76,35 @@ describe("pipelines", () => {
         },
       ],
       updatedAt: expect.any(String),
+      runningCount: 0,
+      pendingCount: 0,
     });
     expect(listed.find((p) => p.name === "another")?.schedules).toEqual([]);
     expect(await getPipeline(db, "gone")).toBeNull();
     expect(other.name).toBe("another");
+  });
+
+  test("count the runs of each pipeline that are running or pending", async () => {
+    const { etl, schedule } = await setup();
+    const runs = await Promise.all(
+      ["01", "02", "03", "04"].map((h) => start(etl.id, schedule.id, `2026-10-24T${h}:00:00Z`)),
+    );
+    const setStatus = (i: number, status: "PENDING" | "SUCCEEDED") =>
+      db
+        .update(pipelineRuns)
+        .set({ status })
+        .where(eq(pipelineRuns.id, runs[i]?.pipelineRunId as string));
+    await setStatus(2, "PENDING");
+    await setStatus(3, "SUCCEEDED");
+
+    const counts = (p?: { name: string; runningCount: number; pendingCount: number } | null) =>
+      p && [p.name, p.runningCount, p.pendingCount];
+    expect((await listPipelines(db)).map(counts)).toEqual([
+      ["another", 0, 0],
+      ["etl", 2, 1],
+    ]);
+    expect(counts(await getPipeline(db, "etl"))).toEqual(["etl", 2, 1]);
+    expect(counts(await getPipeline(db, "another"))).toEqual(["another", 0, 0]);
   });
 
   test("lists schedules of jobs and pipelines, filtered by target", async () => {

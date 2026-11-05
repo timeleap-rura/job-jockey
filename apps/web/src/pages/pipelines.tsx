@@ -4,6 +4,7 @@ import { TriggerRuleSchema } from "@job-jockey/proto";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
+  ActiveCounts,
   ConfigFile,
   Empty,
   KeyValues,
@@ -23,10 +24,15 @@ import {
 } from "../format.ts";
 import { PipelineGraph } from "../PipelineGraph.tsx";
 import { RunForm } from "../RunForm.tsx";
+import { listRefresh } from "./executions.tsx";
 
 export function PipelinesPage() {
   const { api } = useConsole();
-  const pipelines = useQuery({ queryKey: ["pipelines"], queryFn: () => api.listPipelines() });
+  const pipelines = useQuery({
+    queryKey: ["pipelines"],
+    queryFn: () => api.listPipelines(),
+    refetchInterval: (q) => listRefresh(q.state.data),
+  });
   return (
     <>
       <h1>Pipelines</h1>
@@ -52,6 +58,15 @@ export function PipelinesPage() {
                       <Link to="/pipelines/$name" params={{ name: p.name }}>
                         {p.name}
                       </Link>
+                      <ActiveCounts
+                        running={p.runningCount}
+                        pending={p.pendingCount}
+                        link={(status, label) => (
+                          <Link to="/pipeline-runs" search={{ pipeline: p.name, status }}>
+                            {label}
+                          </Link>
+                        )}
+                      />
                     </td>
                     <td>{p.nodes.length}</td>
                     <td>{p.ownerTeam}</td>

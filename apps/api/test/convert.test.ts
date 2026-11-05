@@ -31,6 +31,8 @@ describe("jobOf", () => {
       logGroup: null,
       schedules: [],
       updatedAt: "2026-10-01T00:00:00.000Z",
+      runningCount: 2,
+      pendingCount: 1,
     };
     expect(toJson(JobSchema, create(JobSchema, jobOf(job)))).toEqual({
       name: "report",
@@ -56,6 +58,8 @@ describe("jobOf", () => {
       ],
       manualRun: { overridable: ["OVERRIDABLE_FIELD_INPUT", "OVERRIDABLE_FIELD_TIMEOUT_SECONDS"] },
       updatedAt: "2026-10-01T00:00:00Z",
+      runningCount: 2,
+      pendingCount: 1,
     });
   });
 });

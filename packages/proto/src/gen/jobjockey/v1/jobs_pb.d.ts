@@ -92,6 +92,18 @@ export declare type Job = Message<"jobjockey.v1.Job"> & {
    * @generated from field: google.protobuf.Timestamp updated_at = 14;
    */
   updatedAt?: Timestamp | undefined;
+
+  /**
+   * Executions of the job that are running now, and that have not started yet (PENDING).
+   *
+   * @generated from field: int32 running_count = 15;
+   */
+  runningCount: number;
+
+  /**
+   * @generated from field: int32 pending_count = 16;
+   */
+  pendingCount: number;
 };
 
 /**
