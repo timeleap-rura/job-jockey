@@ -25,6 +25,9 @@ message Job {
   optional string log_group = 12;
   repeated Schedule schedules = 13;
   google.protobuf.Timestamp updated_at = 14;
+  // Executions of the job that are running now, and that have not started yet (PENDING).
+  int32 running_count = 15;
+  int32 pending_count = 16;
 
   message LambdaTarget {
     string function_arn = 1;

@@ -33,6 +33,10 @@ import { LogViewer } from "../LogViewer.tsx";
 
 // How often a running execution or pipeline run is read again.
 export const ACTIVE_REFRESH_MS = 3000;
+// The lists of jobs and pipelines are read again while any of them is running or pending, to show
+// when those finish.
+export const listRefresh = (items: { runningCount: number; pendingCount: number }[] | undefined) =>
+  items?.some((i) => i.runningCount > 0 || i.pendingCount > 0) ? ACTIVE_REFRESH_MS : false;
 
 export type ListSearch = { status?: StatusLabel; cursor?: string };
 

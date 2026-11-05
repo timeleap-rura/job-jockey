@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
+  ActiveCounts,
   ConfigFile,
   Empty,
   ExecutionsTable,
@@ -22,10 +23,15 @@ import {
   targetJson,
 } from "../format.ts";
 import { RunForm } from "../RunForm.tsx";
+import { listRefresh } from "./executions.tsx";
 
 export function JobsPage() {
   const { api } = useConsole();
-  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => api.listJobs() });
+  const jobs = useQuery({
+    queryKey: ["jobs"],
+    queryFn: () => api.listJobs(),
+    refetchInterval: (q) => listRefresh(q.state.data),
+  });
   return (
     <>
       <h1>Jobs</h1>
@@ -51,6 +57,15 @@ export function JobsPage() {
                       <Link to="/jobs/$name" params={{ name: j.name }}>
                         {j.name}
                       </Link>
+                      <ActiveCounts
+                        running={j.runningCount}
+                        pending={j.pendingCount}
+                        link={(status, label) => (
+                          <Link to="/executions" search={{ job: j.name, status }}>
+                            {label}
+                          </Link>
+                        )}
+                      />
                     </td>
                     <td>{runnerOf(j)}</td>
                     <td>{j.ownerTeam}</td>

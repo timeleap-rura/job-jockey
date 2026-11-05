@@ -461,6 +461,8 @@ No fields.
 | `logGroup` | string |  | Optional. |
 | `schedules` | [Schedule](#Schedule)[] |  |  |
 | `updatedAt` | Timestamp (RFC 3339 string in JSON) |  |  |
+| `runningCount` | int32 |  | Executions of the job that are running now, and that have not started yet (PENDING). |
+| `pendingCount` | int32 |  |  |
 
 <a id="Job.EcsTarget"></a>
 ### Job.EcsTarget
@@ -673,6 +675,8 @@ A machine client authenticated by the client_credentials grant.
 | `manualRun` | [ManualRun](#ManualRun) |  |  |
 | `schedules` | [Schedule](#Schedule)[] |  |  |
 | `updatedAt` | Timestamp (RFC 3339 string in JSON) |  |  |
+| `runningCount` | int32 |  | Runs of the pipeline that are running now, and that have not started yet (PENDING). |
+| `pendingCount` | int32 |  |  |
 
 <a id="PipelineRun"></a>
 ### PipelineRun

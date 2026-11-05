@@ -45,6 +45,14 @@ test.describe("console screens", () => {
     await page.getByLabel(/^Input/).fill('{"sleepSeconds": 60}');
     await page.getByRole("button", { name: "Run now" }).click();
     await expect(page.getByText("RUNNING", { exact: true })).toBeVisible({ timeout: 60_000 });
+    const execution = page.url();
+
+    // The list of jobs shows it running, linked to the running executions of the job.
+    await page.goto("/jobs");
+    await page.getByRole("link", { name: "1 running" }).click();
+    await expect(page).toHaveURL(/\/executions\?job=extract&status=RUNNING$/);
+    await page.goto(execution);
+
     page.once("dialog", (dialog) => void dialog.accept());
     await page.getByRole("button", { name: "Stop" }).click();
     await expect(page.getByText("ABORTED", { exact: true })).toBeVisible();

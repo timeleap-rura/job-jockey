@@ -256,6 +256,35 @@ th {
   background: var(--muted-bg);
 }
 
+.active-counts {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 8px;
+}
+.active-counts a {
+  text-decoration: none;
+}
+.pulse {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+
 .muted {
   color: var(--muted);
 }

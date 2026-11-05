@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/query.ts";
-import { fakeApi, job, renderConsole, viewer } from "./support/console.tsx";
+import { fakeApi, job, renderConsole, searchOf, viewer } from "./support/console.tsx";
 
 afterEach(() => {
   cleanup();
@@ -20,6 +20,29 @@ describe("jobs", () => {
     expect(screen.getByText("rate(5 minutes)")).toBeDefined();
     fireEvent.click(link);
     await waitFor(() => expect(history.location.pathname).toBe("/jobs/load"));
+  });
+
+  it("shows the executions running and pending, and reads the list again until they finish", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = fakeApi();
+    api.listJobs
+      .mockResolvedValueOnce([job({ runningCount: 2, pendingCount: 1 }), job({ name: "load" })])
+      .mockResolvedValue([job(), job({ name: "load" })]);
+    const { history } = renderConsole("/jobs", api);
+    const running = await screen.findByRole("link", { name: "2 running" });
+    expect(screen.getByRole("link", { name: "1 pending" })).toBeDefined();
+    expect(screen.getAllByRole("link", { name: /running|pending/ })).toHaveLength(2);
+    fireEvent.click(running);
+    await waitFor(() => expect(history.location.pathname).toBe("/executions"));
+    expect(searchOf(history)).toEqual({ job: "extract", status: "RUNNING" });
+    history.back();
+    await screen.findByRole("link", { name: "load" });
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(screen.queryByText("2 running")).toBeNull());
+    const calls = api.listJobs.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.listJobs).toHaveBeenCalledTimes(calls);
+    vi.useRealTimers();
   });
 
   it("says how jobs are added when there are none", async () => {

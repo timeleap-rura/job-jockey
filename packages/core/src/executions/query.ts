@@ -1,8 +1,8 @@
 // Read models for the API: jobs, schedules (of jobs and pipelines) and executions.
-import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
 import type { Concurrency, Notification } from "../config/model.ts";
 import type { Db } from "../db/client.ts";
-import { executions, jobs, pipelines, schedules } from "../db/schema.ts";
+import { executions, jobs, pipelineRuns, pipelines, schedules } from "../db/schema.ts";
 import type { Attempt, ExecutionErrorInfo, ExecutionStatus, JobSnapshot } from "./model.ts";
 
 export type ScheduleView = {
@@ -33,6 +33,9 @@ export type JobView = {
   logGroup: string | null;
   schedules: ScheduleView[];
   updatedAt: string;
+  // Executions running now, and not started yet (PENDING).
+  runningCount: number;
+  pendingCount: number;
 };
 
 export type ExecutionView = {
@@ -74,7 +77,40 @@ export const scheduleView = (s: ScheduleRow, target: string): ScheduleView => ({
   endAt: iso(s.endAt),
 });
 
-const jobView = (j: typeof jobs.$inferSelect, jobSchedules: ScheduleRow[]): JobView => ({
+export type ActiveCounts = { runningCount: number; pendingCount: number };
+const NO_ACTIVE: ActiveCounts = { runningCount: 0, pendingCount: 0 };
+
+// How many executions or pipeline runs are RUNNING and PENDING, by their job or pipeline
+// (`owner`), optionally of one only.
+export async function activeCounts(
+  db: Db,
+  table: typeof executions | typeof pipelineRuns,
+  ownerId?: string,
+): Promise<Map<string, ActiveCounts>> {
+  const owner = table === executions ? executions.jobId : pipelineRuns.pipelineId;
+  const status = table === executions ? executions.status : pipelineRuns.status;
+  const rows = await db
+    .select({ owner, status, n: count() })
+    .from(table as typeof executions)
+    .where(and(inArray(status, ["PENDING", "RUNNING"]), ...(ownerId ? [eq(owner, ownerId)] : [])))
+    .groupBy(owner, status);
+  const counts = new Map<string, ActiveCounts>();
+  for (const r of rows) {
+    const c = counts.get(r.owner) ?? { ...NO_ACTIVE };
+    if (r.status === "RUNNING") c.runningCount = r.n;
+    else c.pendingCount = r.n;
+    counts.set(r.owner, c);
+  }
+  return counts;
+}
+export const countsOf = (counts: Map<string, ActiveCounts>, id: string) =>
+  counts.get(id) ?? NO_ACTIVE;
+
+const jobView = (
+  j: typeof jobs.$inferSelect,
+  jobSchedules: ScheduleRow[],
+  active: ActiveCounts,
+): JobView => ({
   name: j.name,
   description: j.description,
   ownerTeam: j.ownerTeam,
@@ -89,6 +125,7 @@ const jobView = (j: typeof jobs.$inferSelect, jobSchedules: ScheduleRow[]): JobV
   logGroup: (j.logConfig as { logGroup: string } | null)?.logGroup ?? null,
   schedules: jobSchedules.map((s) => scheduleView(s, j.name)),
   updatedAt: j.updatedAt.toISOString(),
+  ...active,
 });
 
 const activeJobSchedules = (db: Db) =>
@@ -99,14 +136,16 @@ const activeJobSchedules = (db: Db) =>
     .orderBy(asc(schedules.name));
 
 export async function listJobs(db: Db): Promise<JobView[]> {
-  const [jobRows, scheduleRows] = await Promise.all([
+  const [jobRows, scheduleRows, active] = await Promise.all([
     db.select().from(jobs).where(isNull(jobs.deletedAt)).orderBy(asc(jobs.name)),
     activeJobSchedules(db),
+    activeCounts(db, executions),
   ]);
   return jobRows.map((j) =>
     jobView(
       j,
       scheduleRows.filter((s) => s.targetId === j.id),
+      countsOf(active, j.id),
     ),
   );
 }
@@ -117,18 +156,21 @@ export async function getJob(db: Db, name: string): Promise<JobView | null> {
     .from(jobs)
     .where(and(eq(jobs.name, name), isNull(jobs.deletedAt)));
   if (!job) return null;
-  const scheduleRows = await db
-    .select()
-    .from(schedules)
-    .where(
-      and(
-        eq(schedules.targetType, "job"),
-        eq(schedules.targetId, job.id),
-        isNull(schedules.deletedAt),
-      ),
-    )
-    .orderBy(asc(schedules.name));
-  return jobView(job, scheduleRows);
+  const [scheduleRows, active] = await Promise.all([
+    db
+      .select()
+      .from(schedules)
+      .where(
+        and(
+          eq(schedules.targetType, "job"),
+          eq(schedules.targetId, job.id),
+          isNull(schedules.deletedAt),
+        ),
+      )
+      .orderBy(asc(schedules.name)),
+    activeCounts(db, executions, job.id),
+  ]);
+  return jobView(job, scheduleRows, countsOf(active, job.id));
 }
 
 export async function listSchedules(
