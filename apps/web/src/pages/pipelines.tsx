@@ -25,7 +25,7 @@ import {
 } from "../format.ts";
 import { PipelineGraph } from "../PipelineGraph.tsx";
 import { RunForm } from "../RunForm.tsx";
-import { listRefresh } from "./executions.tsx";
+import { historyRefresh, listRefresh } from "./executions.tsx";
 
 export function PipelinesPage() {
   const { api } = useConsole();
@@ -95,6 +95,7 @@ export function PipelinePage() {
   const runs = useQuery({
     queryKey: ["pipeline-runs", { pipeline: name }],
     queryFn: () => api.listPipelineRuns({ pipeline: name, limit: 20 }),
+    refetchInterval: (q) => historyRefresh(q.state.data),
   });
   const run = useMutation({
     mutationFn: ({ override, key }: { override: RunOverride; key: string }) =>

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import {
+  Duration,
   ErrorInfo,
   ExecutionsTable,
   Json,
@@ -21,14 +22,7 @@ import {
   useCanExecute,
   useConsole,
 } from "../components.tsx";
-import {
-  formatDuration,
-  formatTime,
-  isActive,
-  STATUSES,
-  type StatusLabel,
-  valueJson,
-} from "../format.ts";
+import { formatTime, isActive, STATUSES, type StatusLabel, valueJson } from "../format.ts";
 import { LogViewer } from "../LogViewer.tsx";
 
 // How often a running execution or pipeline run is read again.
@@ -37,6 +31,11 @@ export const ACTIVE_REFRESH_MS = 3000;
 // when those finish.
 export const listRefresh = (items: { runningCount: number; pendingCount: number }[] | undefined) =>
   items?.some((i) => i.runningCount > 0 || i.pendingCount > 0) ? ACTIVE_REFRESH_MS : false;
+
+// The histories are read again while any execution or run on the page is running or pending, so
+// a finished one shows its status and recorded duration (until then, its duration counts up).
+export const historyRefresh = (page: { items: { status: ExecutionStatus }[] } | undefined) =>
+  page?.items.some((i) => isActive(i.status)) ? ACTIVE_REFRESH_MS : false;
 
 export type ListSearch = { status?: StatusLabel; cursor?: string };
 
@@ -93,6 +92,7 @@ export function ExecutionsPage() {
   const executions = useQuery({
     queryKey: ["executions", search],
     queryFn: () => api.listExecutions(search),
+    refetchInterval: (q) => historyRefresh(q.state.data),
   });
   // A new filter starts from the newest page.
   const filter = (next: Partial<typeof search>) =>
@@ -214,7 +214,10 @@ export function ExecutionPage() {
                     : []),
                   ["Started", formatTime(e.startedAt)],
                   ["Finished", formatTime(e.finishedAt)],
-                  ["Duration", formatDuration(e.startedAt, e.finishedAt)],
+                  [
+                    "Duration",
+                    <Duration key="duration" startedAt={e.startedAt} finishedAt={e.finishedAt} />,
+                  ],
                   ["Timeout", e.timeoutSeconds ? `${e.timeoutSeconds}s per attempt` : "—"],
                 ]}
               />
@@ -241,7 +244,9 @@ export function ExecutionPage() {
                           <StatusBadge status={a.status} />
                         </td>
                         <td>{formatTime(a.startedAt)}</td>
-                        <td>{formatDuration(a.startedAt, a.finishedAt)}</td>
+                        <td>
+                          <Duration startedAt={a.startedAt} finishedAt={a.finishedAt} />
+                        </td>
                         <td>{a.error ? a.error.error : ""}</td>
                       </tr>
                     ))}

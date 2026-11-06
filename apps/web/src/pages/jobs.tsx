@@ -24,7 +24,7 @@ import {
   targetJson,
 } from "../format.ts";
 import { RunForm } from "../RunForm.tsx";
-import { listRefresh } from "./executions.tsx";
+import { historyRefresh, listRefresh } from "./executions.tsx";
 
 export function JobsPage() {
   const { api } = useConsole();
@@ -94,6 +94,7 @@ export function JobPage() {
   const executions = useQuery({
     queryKey: ["executions", { job: name }],
     queryFn: () => api.listExecutions({ job: name, limit: 20 }),
+    refetchInterval: (q) => historyRefresh(q.state.data),
   });
   const run = useMutation({
     mutationFn: ({ override, key }: { override: RunOverride; key: string }) =>
