@@ -1,8 +1,9 @@
 // Small building blocks shared by the screens.
 
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { type ExecutionStatus, type NodeStatus, Trigger } from "@job-jockey/proto";
 import { Link } from "@tanstack/react-router";
-import { createContext, type ReactNode, useContext, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import {
   type ConsoleApi,
   canExecute,
@@ -289,12 +290,37 @@ export const ExecutionsTable = ({
             </td>
             <td>{triggerLabel(e)}</td>
             <td>{formatTime(e.startedAt ?? e.createdAt)}</td>
-            <td>{formatDuration(e.startedAt, e.finishedAt)}</td>
+            <td>
+              <Duration startedAt={e.startedAt} finishedAt={e.finishedAt} />
+            </td>
           </tr>
         ))}
       </tbody>
     </table>
   );
+
+// How often the duration of something still running is redrawn.
+export const DURATION_TICK_MS = 1000;
+
+// The time since startedAt, counting up while finishedAt is unset (until the record read again
+// carries it), and the recorded duration after.
+export function Duration({
+  startedAt,
+  finishedAt,
+}: {
+  startedAt: Timestamp | undefined;
+  finishedAt: Timestamp | undefined;
+}) {
+  const running = startedAt !== undefined && finishedAt === undefined;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), DURATION_TICK_MS);
+    return () => clearInterval(timer);
+  }, [running]);
+  return <>{formatDuration(startedAt, finishedAt, now)}</>;
+}
 
 // The last 8 hex digits: UUIDv7 ids start with their creation time, so ids made within about a
 // minute share their first 8, while the end is random (in v4 ids too). The full id on hover.
@@ -352,7 +378,9 @@ export const PipelineRunsTable = ({
             </td>
             <td>{triggerLabel(r)}</td>
             <td>{formatTime(r.startedAt ?? r.createdAt)}</td>
-            <td>{formatDuration(r.startedAt, r.finishedAt)}</td>
+            <td>
+              <Duration startedAt={r.startedAt} finishedAt={r.finishedAt} />
+            </td>
           </tr>
         ))}
       </tbody>

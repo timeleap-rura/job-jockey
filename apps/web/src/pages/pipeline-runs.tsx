@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useMemo } from "react";
 import {
+  Duration,
   ErrorInfo,
   Json,
   KeyValues,
@@ -21,9 +22,14 @@ import {
   useConsole,
 } from "../components.tsx";
 import { runNodes } from "../data.ts";
-import { formatDuration, formatTime, isActive } from "../format.ts";
+import { formatTime, isActive } from "../format.ts";
 import { PipelineGraph } from "../PipelineGraph.tsx";
-import { ACTIVE_REFRESH_MS, pipelineRunSearch, StatusFilter } from "./executions.tsx";
+import {
+  ACTIVE_REFRESH_MS,
+  historyRefresh,
+  pipelineRunSearch,
+  StatusFilter,
+} from "./executions.tsx";
 
 export function PipelineRunsPage() {
   const { api } = useConsole();
@@ -33,6 +39,7 @@ export function PipelineRunsPage() {
   const runs = useQuery({
     queryKey: ["pipeline-runs", search],
     queryFn: () => api.listPipelineRuns(search),
+    refetchInterval: (q) => historyRefresh(q.state.data),
   });
   const filter = (next: Partial<typeof search>) =>
     void navigate({ search: { ...search, ...next, cursor: undefined } });
@@ -191,7 +198,9 @@ export function PipelineRunPage() {
                           <StatusBadge status={n.status} />
                         </td>
                         <td>{formatTime(n.startedAt)}</td>
-                        <td>{formatDuration(n.startedAt, n.finishedAt)}</td>
+                        <td>
+                          <Duration startedAt={n.startedAt} finishedAt={n.finishedAt} />
+                        </td>
                         <td>
                           {n.executionId ? (
                             <Link to="/executions/$id" params={{ id: n.executionId }}>
@@ -215,7 +224,10 @@ export function PipelineRunPage() {
                     ["Scheduled at", formatTime(r.scheduledAt)],
                     ["Started", formatTime(r.startedAt)],
                     ["Finished", formatTime(r.finishedAt)],
-                    ["Duration", formatDuration(r.startedAt, r.finishedAt)],
+                    [
+                      "Duration",
+                      <Duration key="duration" startedAt={r.startedAt} finishedAt={r.finishedAt} />,
+                    ],
                     ["Timeout", `${r.timeoutSeconds}s`],
                   ]}
                 />

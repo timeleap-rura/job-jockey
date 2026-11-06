@@ -81,7 +81,7 @@ describe("execution history", () => {
     expect(screen.queryByRole("button", { name: "Older" })).toBeNull();
   });
 
-  it("is not polled, and is fetched again on Refresh", async () => {
+  it("is not polled when nothing on it runs, and is fetched again on Refresh", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = fakeApi();
     api.listExecutions.mockResolvedValue({ items: [execution()] });
@@ -92,6 +92,30 @@ describe("execution history", () => {
     expect(api.listExecutions).toHaveBeenCalledOnce();
     fireEvent.click(refresh);
     await waitFor(() => expect(api.listExecutions).toHaveBeenCalledTimes(2));
+  });
+
+  it("counts a running execution's duration up, and shows the recorded one once it finishes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-10-24T01:00:10.000Z"));
+    const api = fakeApi();
+    api.listExecutions
+      .mockResolvedValueOnce({
+        items: [execution({ status: ExecutionStatus.RUNNING, finishedAt: undefined })],
+      })
+      .mockResolvedValue({
+        items: [execution({ finishedAt: ts("2026-10-24T01:00:11.000Z") })],
+      });
+    renderConsole("/executions", api);
+    expect(await screen.findByText("10s")).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByText("12s")).toBeDefined();
+    // Read again while it runs; the finished record carries its duration, which stays.
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(await screen.findByText("11s")).toBeDefined();
+    const calls = api.listExecutions.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByText("11s")).toBeDefined();
+    expect(api.listExecutions).toHaveBeenCalledTimes(calls);
   });
 });
 
@@ -210,6 +234,23 @@ describe("an execution", () => {
     renderConsole(`/executions/${ID}`, api);
     await screen.findByText("RUNNING");
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+});
+
+describe("a running execution", () => {
+  it("counts its duration up each second", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-10-24T01:01:00.000Z"));
+    const api = fakeApi();
+    api.getExecution.mockResolvedValue(
+      execution({ status: ExecutionStatus.RUNNING, finishedAt: undefined }),
+    );
+    renderConsole(`/executions/${ID}`, api);
+    expect(await screen.findByText("1m")).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByText("1m 1s")).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByText("1m 2s")).toBeDefined();
   });
 });
 
