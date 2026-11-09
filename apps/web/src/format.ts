@@ -74,7 +74,7 @@ export const targetJson = (job: Job): JsonValue => {
 export const valueJson = (value: Value | undefined): JsonValue =>
   value ? toJson(ValueSchema, value) : null;
 
-const ms = (t: Timestamp | undefined) => (t ? Number(timestampMs(t)) : undefined);
+export const ms = (t: Timestamp | undefined) => (t ? Number(timestampMs(t)) : undefined);
 
 // A log event's time of day, to the millisecond (in the viewer's time zone, like other times).
 const timeOfDay = new Intl.DateTimeFormat(undefined, {
@@ -109,7 +109,12 @@ export function formatDuration(
   const start = ms(startedAt);
   if (start === undefined) return "—";
   const end = ms(finishedAt) ?? now;
-  let seconds = Math.max(0, Math.round((end - start) / 1000));
+  return formatSeconds(Math.round((end - start) / 1000));
+}
+
+// "1h 2m 3s" for a number of seconds.
+export function formatSeconds(total: number): string {
+  let seconds = Math.max(0, Math.round(total));
   const parts: string[] = [];
   for (const [unit, size] of [
     ["h", 3600],

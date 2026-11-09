@@ -80,6 +80,15 @@ describe("jobs", () => {
     expect(api.listExecutions).toHaveBeenCalledWith({ job: "extract", limit: 20 });
   });
 
+  it("charts the duration of the recent executions, each opening the execution", async () => {
+    const { history } = renderConsole("/jobs/extract");
+    const chart = await screen.findByRole("group", { name: "Duration of recent executions" });
+    const [mark] = within(chart).getAllByRole("button");
+    expect(mark?.getAttribute("aria-label")).toMatch(/^SUCCEEDED, 5s/);
+    fireEvent.click(mark as Element);
+    await waitFor(() => expect(history.location.pathname).toMatch(/^\/executions\/[0-9a-f-]+$/));
+  });
+
   it("shows the job's config file on request, and copies it", async () => {
     const writeText = vi
       .fn()

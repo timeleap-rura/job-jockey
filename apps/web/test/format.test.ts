@@ -15,6 +15,7 @@ import {
   describeNotifications,
   formatDuration,
   formatLogTime,
+  formatSeconds,
   formatTime,
   isActive,
   overridableFields,
@@ -37,6 +38,8 @@ describe("format", () => {
     expect(formatDuration(start, undefined, Date.parse("2026-10-24T01:01:01.000Z"))).toBe("1m 1s");
     // Clock skew between the recorded times never shows as negative.
     expect(formatDuration(start, ts("2026-10-24T00:59:59.000Z"))).toBe("0s");
+    expect(formatSeconds(0)).toBe("0s");
+    expect(formatSeconds(3661)).toBe("1h 1m 1s");
   });
 
   it("formats times and missing times", () => {
