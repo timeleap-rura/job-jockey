@@ -17,6 +17,7 @@ import {
 } from "../components.tsx";
 import type { RunOverride } from "../data.ts";
 import { pipelineYaml } from "../document.ts";
+import { DurationChart } from "../DurationChart.tsx";
 import {
   describeConcurrency,
   describeNotifications,
@@ -188,7 +189,16 @@ export function PipelinePage() {
         }
       >
         <QueryView query={runs}>
-          {(page) => <PipelineRunsTable items={page.items} showPipeline={false} />}
+          {(page) => (
+            <>
+              <DurationChart
+                items={page.items}
+                label="Duration of recent runs"
+                onOpen={(id) => void navigate({ to: "/pipeline-runs/$id", params: { id } })}
+              />
+              <PipelineRunsTable items={page.items} showPipeline={false} />
+            </>
+          )}
         </QueryView>
       </Section>
     </>

@@ -95,6 +95,14 @@ describe("pipelines", () => {
     expect(api.listPipelineRuns).toHaveBeenCalledWith({ pipeline: "etl", limit: 20 });
   });
 
+  it("charts the duration of the recent runs, each opening the run", async () => {
+    const { history } = renderConsole("/pipelines/etl");
+    const chart = await screen.findByRole("group", { name: "Duration of recent runs" });
+    const [mark] = within(chart).getAllByRole("button");
+    fireEvent.click(mark as Element);
+    await waitFor(() => expect(history.location.pathname).toMatch(/^\/pipeline-runs\/[0-9a-f-]+$/));
+  });
+
   it("runs the pipeline and opens the run", async () => {
     const { api, history } = renderConsole("/pipelines/etl");
     const form = (await screen.findByRole("button", { name: "Run now" })).closest(

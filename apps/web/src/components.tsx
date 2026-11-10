@@ -311,15 +311,20 @@ export function Duration({
   startedAt: Timestamp | undefined;
   finishedAt: Timestamp | undefined;
 }) {
-  const running = startedAt !== undefined && finishedAt === undefined;
+  const now = useNow(startedAt !== undefined && finishedAt === undefined);
+  return <>{formatDuration(startedAt, finishedAt, now)}</>;
+}
+
+// The current time, redrawn every DURATION_TICK_MS while `ticking`.
+export function useNow(ticking: boolean) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!running) return;
+    if (!ticking) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), DURATION_TICK_MS);
     return () => clearInterval(timer);
-  }, [running]);
-  return <>{formatDuration(startedAt, finishedAt, now)}</>;
+  }, [ticking]);
+  return now;
 }
 
 // The last 8 hex digits: UUIDv7 ids start with their creation time, so ids made within about a

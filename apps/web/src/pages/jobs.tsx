@@ -16,6 +16,7 @@ import {
 } from "../components.tsx";
 import type { RunOverride } from "../data.ts";
 import { jobYaml } from "../document.ts";
+import { DurationChart } from "../DurationChart.tsx";
 import {
   describeConcurrency,
   describeNotifications,
@@ -165,7 +166,16 @@ export function JobPage() {
         }
       >
         <QueryView query={executions}>
-          {(page) => <ExecutionsTable items={page.items} showJob={false} />}
+          {(page) => (
+            <>
+              <DurationChart
+                items={page.items}
+                label="Duration of recent executions"
+                onOpen={(id) => void navigate({ to: "/executions/$id", params: { id } })}
+              />
+              <ExecutionsTable items={page.items} showJob={false} />
+            </>
+          )}
         </QueryView>
       </Section>
     </>

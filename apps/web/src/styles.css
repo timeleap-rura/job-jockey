@@ -469,3 +469,121 @@ textarea {
   background: transparent;
   color: var(--log-text);
 }
+
+/* The duration chart over the recent executions and runs (DurationChart.tsx). Columns carry the
+   status colours; text stays in the text colours. */
+.duration-chart {
+  margin: 0 0 12px;
+}
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.chart-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+.chart-key {
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.chart-swatch.tone-ok,
+.chart-key.tone-ok {
+  background: var(--ok);
+}
+.chart-swatch.tone-bad,
+.chart-key.tone-bad {
+  background: var(--bad);
+}
+.chart-swatch.tone-active,
+.chart-key.tone-active {
+  background: var(--active);
+}
+.chart-swatch.tone-muted,
+.chart-key.tone-muted {
+  background: var(--muted);
+}
+.chart-plot {
+  position: relative;
+  overflow: hidden;
+}
+.chart-plot svg {
+  display: block;
+}
+.chart-grid {
+  stroke: var(--muted-bg);
+  stroke-width: 1;
+}
+.chart-baseline {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.chart-tick {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.chart-glyph {
+  fill: var(--muted);
+  font-size: 10px;
+}
+.chart-hit {
+  fill: transparent;
+}
+.chart-mark {
+  cursor: pointer;
+  outline: none;
+}
+.chart-bar.tone-ok {
+  fill: var(--ok);
+}
+.chart-bar.tone-bad {
+  fill: var(--bad);
+}
+.chart-bar.tone-active {
+  fill: var(--active);
+}
+.chart-bar.tone-muted {
+  fill: var(--muted);
+}
+.chart-mark.is-hovered .chart-bar {
+  opacity: 0.75;
+}
+.chart-mark:focus-visible .chart-hit {
+  fill: var(--muted-bg);
+}
+.chart-tooltip {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.chart-tooltip strong {
+  font-size: 13px;
+}
+.chart-tooltip code {
+  margin: 0;
+  align-self: flex-start;
+}
