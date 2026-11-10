@@ -1,7 +1,7 @@
-// How long the recent executions or pipeline runs took, oldest to newest: one column per run,
-// coloured by its status (with a glyph over it besides the colour, since the status colours are
-// not told apart by everyone), counting up while it runs. Hovering or focusing a column tells its
-// details; clicking it opens it. The table under it lists the same runs.
+// How long the recent executions or pipeline runs took, oldest to newest: a line through a point
+// per run, the point coloured by its status (with a glyph over it besides the colour, since the
+// status colours are not told apart by everyone), counting up while it runs. Hovering or focusing
+// a run tells its details; clicking it opens it. The table under it lists the same runs.
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { ExecutionStatus } from "@job-jockey/proto";
 import { useEffect, useRef, useState } from "react";
@@ -16,14 +16,12 @@ export type DurationRun = {
 };
 
 type Tone = "ok" | "bad" | "active" | "muted";
-// Marks the statuses other than success, in the columns and the legend.
+// Marks the statuses other than success, over the points and in the legend.
 const GLYPH: Record<Tone, string> = { ok: "", bad: "✕", active: "▸", muted: "–" };
 
 const HEIGHT = 180;
 const MARGIN = { top: 18, right: 8, bottom: 24, left: 52 };
-const MAX_BAR = 24;
-const GAP = 2;
-const RADIUS = 4;
+const POINT_RADIUS = 4;
 const DEFAULT_WIDTH = 640;
 
 // Steps for the duration axis, in seconds.
@@ -41,12 +39,6 @@ export function durationTicks(max: number): number[] {
 // To the tenth of a second under 10s, where whole seconds would round short runs to "0s".
 export const formatRunSeconds = (s: number) =>
   s < 10 ? `${Math.round(s * 10) / 10}s` : formatSeconds(s);
-
-// A column rising from the baseline, with its top corners rounded.
-const columnPath = (x: number, y: number, w: number, h: number) => {
-  const r = Math.min(RADIUS, h, w / 2);
-  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
-};
 
 // The width of the element, followed as it changes.
 function useWidth() {
@@ -96,8 +88,9 @@ export function DurationChart({
   const plotW = Math.max(1, width - MARGIN.left - MARGIN.right);
   const plotH = HEIGHT - MARGIN.top - MARGIN.bottom;
   const slot = plotW / points.length;
-  const barW = Math.max(1, Math.min(MAX_BAR, slot - GAP));
+  const x = (i: number) => MARGIN.left + slot * (i + 0.5);
   const y = (s: number) => MARGIN.top + plotH - (s / top) * plotH;
+  const line = points.map((p, i) => `${i === 0 ? "M" : "L"}${x(i)},${y(p.seconds)}`).join("");
   const tones = [...new Set(points.map((p) => p.tone))];
   const active = points.find((p) => p.run.id === hovered);
   const activeIndex = active ? points.indexOf(active) : -1;
@@ -142,9 +135,17 @@ export function DurationChart({
               </text>
             </g>
           ))}
+          {active && (
+            <line
+              className="chart-crosshair"
+              x1={x(activeIndex)}
+              x2={x(activeIndex)}
+              y1={MARGIN.top}
+              y2={y(0)}
+            />
+          )}
+          <path className="chart-line" d={line} />
           {points.map((p, i) => {
-            const x = MARGIN.left + slot * i + (slot - barW) / 2;
-            const h = Math.max(1, y(0) - y(p.seconds));
             const name = `${statusLabel(p.run.status)}, ${formatRunSeconds(p.seconds)}, started ${formatTime(p.run.startedAt)}`;
             return (
               <g
@@ -165,7 +166,7 @@ export function DurationChart({
                   }
                 }}
               >
-                {/* The whole slot answers to the pointer, not only the painted column. */}
+                {/* The whole slot answers to the pointer, not only the painted point. */}
                 <rect
                   className="chart-hit"
                   x={MARGIN.left + slot * i}
@@ -173,12 +174,17 @@ export function DurationChart({
                   width={slot}
                   height={plotH}
                 />
-                <path className={`chart-bar tone-${p.tone}`} d={columnPath(x, y(0) - h, barW, h)} />
+                <circle
+                  className={`chart-point tone-${p.tone}`}
+                  cx={x(i)}
+                  cy={y(p.seconds)}
+                  r={POINT_RADIUS}
+                />
                 {GLYPH[p.tone] && (
                   <text
                     className="chart-glyph"
-                    x={x + barW / 2}
-                    y={y(0) - h - 4}
+                    x={x(i)}
+                    y={y(p.seconds) - POINT_RADIUS - 4}
                     textAnchor="middle"
                   >
                     {GLYPH[p.tone]}
@@ -203,10 +209,7 @@ export function DurationChart({
             className="chart-tooltip"
             role="tooltip"
             style={{
-              left: Math.min(
-                Math.max(MARGIN.left + slot * (activeIndex + 0.5), 80),
-                Math.max(80, width - 80),
-              ),
+              left: Math.min(Math.max(x(activeIndex), 80), Math.max(80, width - 80)),
               top: Math.max(0, y(active.seconds) - 8),
             }}
           >

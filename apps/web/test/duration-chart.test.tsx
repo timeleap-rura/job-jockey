@@ -35,9 +35,9 @@ describe("formatRunSeconds", () => {
 });
 
 describe("DurationChart", () => {
-  it("draws a column per started run, oldest first, and opens one on click or Enter", () => {
+  it("draws a line through a point per started run, oldest first, and opens one on click or Enter", () => {
     const onOpen = vi.fn();
-    render(
+    const { container } = render(
       <DurationChart
         label="Duration of recent executions"
         onOpen={onOpen}
@@ -62,9 +62,21 @@ describe("DurationChart", () => {
     expect(screen.getByText("SUCCEEDED", { selector: "li" })).toBeDefined();
     expect(screen.getByText(/FAILED/, { selector: "li" })).toBeDefined();
     expect(within(chart).getByText("1m 30s")).toBeDefined();
+    // One line, through both points, rising from the shorter run to the longer.
+    const points = [...container.querySelectorAll("circle.chart-point")];
+    expect(points.map((c) => c.getAttribute("class"))).toEqual([
+      "chart-point tone-ok",
+      "chart-point tone-bad",
+    ]);
+    const cy = points.map((c) => Number(c.getAttribute("cy")));
+    expect(cy[1]).toBeLessThan(cy[0] as number);
+    const line = container.querySelectorAll("path.chart-line");
+    expect(line).toHaveLength(1);
+    expect(line[0]?.getAttribute("d")?.match(/[ML]/g)).toEqual(["M", "L"]);
 
     fireEvent.pointerEnter(marks[1] as Element);
     const tooltip = screen.getByRole("tooltip");
+    expect(container.querySelector("line.chart-crosshair")).not.toBeNull();
     expect(tooltip.textContent).toContain("1m 30s");
     expect(tooltip.textContent).toContain("FAILED");
     fireEvent.pointerLeave(marks[1] as Element);

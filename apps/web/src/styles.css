@@ -470,8 +470,8 @@ textarea {
   color: var(--log-text);
 }
 
-/* The duration chart over the recent executions and runs (DurationChart.tsx). Columns carry the
-   status colours; text stays in the text colours. */
+/* The duration chart over the recent executions and runs (DurationChart.tsx). Points carry the
+   status colours; the line and text stay in the neutral colours. */
 .duration-chart {
   margin: 0 0 12px;
 }
@@ -489,7 +489,7 @@ textarea {
   display: inline-block;
   width: 10px;
   height: 10px;
-  border-radius: 2px;
+  border-radius: 50%;
   margin-right: 6px;
   vertical-align: -1px;
 }
@@ -547,20 +547,36 @@ textarea {
   cursor: pointer;
   outline: none;
 }
-.chart-bar.tone-ok {
+.chart-line {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart-crosshair {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+/* A ring in the surface colour parts a point from the line under it. */
+.chart-point {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.chart-point.tone-ok {
   fill: var(--ok);
 }
-.chart-bar.tone-bad {
+.chart-point.tone-bad {
   fill: var(--bad);
 }
-.chart-bar.tone-active {
+.chart-point.tone-active {
   fill: var(--active);
 }
-.chart-bar.tone-muted {
+.chart-point.tone-muted {
   fill: var(--muted);
 }
-.chart-mark.is-hovered .chart-bar {
-  opacity: 0.75;
+.chart-mark.is-hovered .chart-point {
+  r: 6px;
 }
 .chart-mark:focus-visible .chart-hit {
   fill: var(--muted-bg);
