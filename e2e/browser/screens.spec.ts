@@ -38,12 +38,12 @@ test.describe("console screens", () => {
     await expect(page).toHaveURL(/\/executions\?job=extract$/);
     await expect(page.getByText("manual (user:google_alice)").first()).toBeVisible();
 
-    // The job's page charts how long its recent executions took, each column opening its run.
+    // The job's page charts how long its recent executions took, each point opening its run.
     await page.goto("/jobs/extract");
     const chart = page.getByRole("group", { name: "Duration of recent executions" });
-    const column = chart.getByRole("button", { name: /^SUCCEEDED, / }).last();
-    await expect(column).toBeVisible();
-    await column.click();
+    const point = chart.getByRole("button", { name: /^SUCCEEDED, / }).last();
+    await expect(point).toBeVisible();
+    await point.click();
     await expect(page).toHaveURL(/\/executions\/[0-9a-f-]{36}$/);
   });
 
