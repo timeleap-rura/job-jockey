@@ -47,7 +47,7 @@ test.describe("console screens", () => {
     await expect(page).toHaveURL(/\/executions\/[0-9a-f-]{36}$/);
   });
 
-  test("stop a running job from its execution", async ({ page }) => {
+  test("stop a running job from its execution, and run it again", async ({ page }) => {
     await signInAs(page, operator);
     await page.goto("/jobs/extract");
     await page.getByLabel(/^Input/).fill('{"sleepSeconds": 60}');
@@ -65,6 +65,17 @@ test.describe("console screens", () => {
     await page.getByRole("button", { name: "Stop" }).click();
     await expect(page.getByText("ABORTED", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+
+    // Run it again with the same input: a new execution that runs (and is stopped again).
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Re-run" }).click();
+    await expect(page).not.toHaveURL(execution);
+    await expect(page).toHaveURL(/\/executions\/[0-9a-f-]{36}$/);
+    await expect(page.getByText('"sleepSeconds": 60')).toBeVisible();
+    await expect(page.getByText("RUNNING", { exact: true })).toBeVisible({ timeout: 60_000 });
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Stop" }).click();
+    await expect(page.getByText("ABORTED", { exact: true })).toBeVisible();
   });
 
   test("run a pipeline and watch its nodes finish in the graph", async ({ page }) => {

@@ -237,6 +237,91 @@ describe("an execution", () => {
   });
 });
 
+describe("re-running an execution", () => {
+  const NEW_ID = "55555555-5555-4555-8555-555555555555";
+
+  it("runs the job again with the same input and timeout after confirming, and opens the new run", async () => {
+    const api = fakeApi();
+    api.getExecution.mockImplementation(async (id) =>
+      id === ID
+        ? execution({ status: ExecutionStatus.FAILED, input: { day: "x" }, timeoutSeconds: 60 })
+        : execution({ id, status: ExecutionStatus.RUNNING }),
+    );
+    api.runJob.mockResolvedValue(execution({ id: NEW_ID, status: ExecutionStatus.PENDING }));
+    const { history } = renderConsole(`/executions/${ID}`, api);
+    const button = await screen.findByRole("button", { name: "Re-run" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+
+    confirm.mockReturnValueOnce(false);
+    fireEvent.click(button);
+    expect(api.runJob).not.toHaveBeenCalled();
+
+    fireEvent.click(button);
+    expect(confirm).toHaveBeenLastCalledWith("Run extract again with the same input?");
+    await waitFor(() => expect(history.location.pathname).toBe(`/executions/${NEW_ID}`));
+    expect(api.getJob).toHaveBeenCalledWith("extract");
+    expect(api.runJob).toHaveBeenCalledWith(
+      "extract",
+      { input: { day: "x" }, timeoutSeconds: 60 },
+      expect.any(String),
+    );
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeDefined();
+  });
+
+  it("sends no override when the execution used the job's own values", async () => {
+    const api = fakeApi();
+    api.getExecution.mockResolvedValue(execution());
+    api.runJob.mockResolvedValue(execution({ id: NEW_ID }));
+    renderConsole(`/executions/${ID}`, api);
+    const button = await screen.findByRole("button", { name: "Re-run" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(api.runJob).toHaveBeenCalledWith("extract", {}, expect.any(String)));
+  });
+
+  it("says which values cannot be kept when the job does not allow overriding them", async () => {
+    const api = fakeApi();
+    api.getJob.mockResolvedValue(job({ manualRun: { overridable: [] } }));
+    api.getExecution.mockResolvedValue(execution({ input: { day: "x" }, timeoutSeconds: 60 }));
+    api.runJob.mockResolvedValue(execution({ id: NEW_ID }));
+    renderConsole(`/executions/${ID}`, api);
+    const button = await screen.findByRole("button", { name: "Re-run" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    expect(confirm).toHaveBeenLastCalledWith(
+      "Run extract again with the same input?\n\nThe job does not allow overriding input, timeoutSeconds, so its current values are used.",
+    );
+    await waitFor(() => expect(api.runJob).toHaveBeenCalledWith("extract", {}, expect.any(String)));
+  });
+
+  it("shows why a re-run failed", async () => {
+    const api = fakeApi();
+    api.getExecution.mockResolvedValue(execution());
+    api.runJob.mockRejectedValue(new ApiError(409, "POST /jobs/extract/run failed: 409 (busy)"));
+    renderConsole(`/executions/${ID}`, api);
+    const button = await screen.findByRole("button", { name: "Re-run" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toContain("409 (busy)");
+  });
+
+  it("is not offered while the execution runs, nor to viewers", async () => {
+    const api = fakeApi();
+    api.getExecution.mockResolvedValue(execution({ status: ExecutionStatus.RUNNING }));
+    renderConsole(`/executions/${ID}`, api);
+    await screen.findByRole("button", { name: "Stop" });
+    expect(screen.queryByRole("button", { name: "Re-run" })).toBeNull();
+    cleanup();
+
+    const viewing = fakeApi(viewer);
+    viewing.getExecution.mockResolvedValue(execution());
+    renderConsole(`/executions/${ID}`, viewing);
+    await screen.findByText("Summary");
+    expect(screen.queryByRole("button", { name: "Re-run" })).toBeNull();
+    expect(viewing.getJob).not.toHaveBeenCalled();
+  });
+});
+
 describe("a running execution", () => {
   it("counts its duration up each second", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

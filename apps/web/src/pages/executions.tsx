@@ -1,10 +1,10 @@
 // Executions: the history (filtered by job and status, paged), and one execution with its
-// attempts, input / output, logs and a stop button while it runs.
+// attempts, input / output, logs, a stop button while it runs and a re-run button once it ends.
 
-import { ExecutionStatus } from "@job-jockey/proto";
+import { ExecutionStatus, type Execution, type Job } from "@job-jockey/proto";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import {
   Duration,
   ErrorInfo,
@@ -22,7 +22,15 @@ import {
   useCanExecute,
   useConsole,
 } from "../components.tsx";
-import { formatTime, isActive, STATUSES, type StatusLabel, valueJson } from "../format.ts";
+import type { RunOverride } from "../data.ts";
+import {
+  formatTime,
+  isActive,
+  overridableFields,
+  STATUSES,
+  type StatusLabel,
+  valueJson,
+} from "../format.ts";
 import { LogViewer } from "../LogViewer.tsx";
 
 // How often a running execution or pipeline run is read again.
@@ -135,6 +143,24 @@ export function ExecutionsPage() {
   );
 }
 
+// How to run an execution's job again with what the execution used: its input and timeout go as
+// overrides where they differ from the job's current definition. `kept` lists the ones the job
+// does not let a manual run override, so the job's current values are used for those instead.
+function rerunOf(job: Job, e: Execution): { override: RunOverride; kept: string[] } {
+  const overridable = overridableFields(job.manualRun);
+  const override: RunOverride = {};
+  const kept: string[] = [];
+  if (e.input && JSON.stringify(e.input) !== JSON.stringify(job.input ?? {})) {
+    if (overridable.includes("input")) override.input = e.input;
+    else kept.push("input");
+  }
+  if (e.timeoutSeconds && e.timeoutSeconds !== job.timeoutSeconds) {
+    if (overridable.includes("timeoutSeconds")) override.timeoutSeconds = e.timeoutSeconds;
+    else kept.push("timeoutSeconds");
+  }
+  return { override, kept };
+}
+
 export function ExecutionPage() {
   const { id } = useParams({ from: "/executions/$id" });
   const { api, traceUrl } = useConsole();
@@ -150,6 +176,33 @@ export function ExecutionPage() {
     mutationFn: () => api.stopExecution(id),
     onSuccess: (stopped) => queryClient.setQueryData(["execution", id], stopped),
   });
+  const navigate = useNavigate();
+  const finished = execution.data && !isActive(execution.data.status);
+  const jobName = execution.data?.job ?? "";
+  // The job's current definition decides what a re-run may override.
+  const job = useQuery({
+    queryKey: ["job", jobName],
+    queryFn: () => api.getJob(jobName),
+    enabled: canExecute && !!finished,
+  });
+  // One Idempotency-Key per execution shown, so a double click starts one run.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new key for each execution
+  const rerunKey = useMemo(() => crypto.randomUUID(), [id]);
+  const rerun = useMutation({
+    mutationFn: (override: RunOverride) => api.runJob(jobName, override, rerunKey),
+    onSuccess: (started) => {
+      void queryClient.invalidateQueries({ queryKey: ["executions"] });
+      void navigate({ to: "/executions/$id", params: { id: started.id } });
+    },
+  });
+  const confirmRerun = (j: Job, e: Execution) => {
+    const { override, kept } = rerunOf(j, e);
+    const note =
+      kept.length > 0
+        ? `\n\nThe job does not allow overriding ${kept.join(", ")}, so its current ${kept.length > 1 ? "values are" : "value is"} used.`
+        : "";
+    if (window.confirm(`Run ${e.job} again with the same input?${note}`)) rerun.mutate(override);
+  };
 
   return (
     <>
@@ -178,11 +231,23 @@ export function ExecutionPage() {
                   Stop
                 </button>
               )}
+              {canExecute && !isActive(e.status) && (
+                <button
+                  type="button"
+                  disabled={!job.data || rerun.isPending}
+                  onClick={() => job.data && confirmRerun(job.data, e)}
+                >
+                  {rerun.isPending ? "Starting…" : "Re-run"}
+                </button>
+              )}
             </div>
-            {stop.error && (
-              <p role="alert" className="error">
-                {stop.error.message}
-              </p>
+            {[stop.error, rerun.error, job.error].map(
+              (error) =>
+                error && (
+                  <p key={error.message} role="alert" className="error">
+                    {error.message}
+                  </p>
+                ),
             )}
             <ErrorInfo error={e.error} />
             <Section title="Summary">
