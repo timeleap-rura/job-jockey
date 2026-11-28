@@ -4,6 +4,12 @@ terraform {
   }
 }
 
+variable "permissions_boundary" {
+  description = "Permissions boundary set on the IAM roles this module creates (output workload_boundary_arn of infra/bootstrap). None when null."
+  type        = string
+  default     = null
+}
+
 variable "name" {
   type = string
 }
@@ -29,6 +35,8 @@ module "function" {
   policy_jsons = var.policy_jsons
   timeout      = 29
   memory_size  = 1024
+
+  permissions_boundary = var.permissions_boundary
 }
 
 # Reached only through CloudFront: the URL accepts IAM-signed requests only, and only the

@@ -8,6 +8,12 @@ terraform {
   }
 }
 
+variable "permissions_boundary" {
+  description = "Permissions boundary set on the IAM roles this module creates (output workload_boundary_arn of infra/bootstrap). None when null."
+  type        = string
+  default     = null
+}
+
 variable "name" {
   type = string
 }
@@ -113,6 +119,8 @@ resource "aws_iam_role" "chatbot" {
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "chatbot.amazonaws.com" }, Action = "sts:AssumeRole" }]
   })
+
+  permissions_boundary = var.permissions_boundary
 }
 
 resource "aws_iam_role_policy_attachment" "chatbot" {

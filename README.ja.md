@@ -247,7 +247,7 @@ config/                     ジョブ / パイプライン / 通知先 / 環境�
 
 ### 環境の立ち上げ (AWS アカウントごとに 1 回)
 
-1. 管理者が `infra/bootstrap` を apply する。tfstate のバケットと、運用リポジトリの GitHub Actions 用の OIDC ロールができる。1 つのアカウントに複数の環境を置く場合は、`envs` にすべて並べて 1 回だけ apply する (例: `-var 'envs=["dev","stg","prd"]'`)。tfstate は環境ごとに `job-jockey/<env>/terraform.tfstate` に分かれる。アカウントに GitHub Actions の OIDC プロバイダがすでにある場合 (`EntityAlreadyExists`) は、`-var use_existing_github_oidc_provider=true` を付けてそれを使う。運用リポジトリの OIDC の `sub` が不変 (immutable) 形式の場合は、`gh api repos/<owner>/<運用リポジトリ>/actions/oidc/customization/sub` の `sub_claim_prefix` を `-var github_subject_prefix=...` に渡す (渡さないと deploy で `Not authorized to perform sts:AssumeRoleWithWebIdentity` になる)。
+1. 管理者が `infra/bootstrap` を apply する。tfstate のバケットと、運用リポジトリの GitHub Actions 用の OIDC ロール、スタックの IAM ロールに付ける permissions boundary (`job-jockey-workload-boundary`) ができる。deploy 用のロールはスタックが使うサービスに限られ、IAM ロールはその boundary 付きで `/job-jockey/` の下にしか作れないので、`infra/envs/<env>` から `permissions_boundary` として渡す (`infra/envs/example` を参照)。1 つのアカウントに複数の環境を置く場合は、`envs` にすべて並べて 1 回だけ apply する (例: `-var 'envs=["dev","stg","prd"]'`)。tfstate は環境ごとに `job-jockey/<env>/terraform.tfstate` に分かれる。アカウントに GitHub Actions の OIDC プロバイダがすでにある場合 (`EntityAlreadyExists`) は、`-var use_existing_github_oidc_provider=true` を付けてそれを使う。運用リポジトリの OIDC の `sub` が不変 (immutable) 形式の場合は、`gh api repos/<owner>/<運用リポジトリ>/actions/oidc/customization/sub` の `sub_claim_prefix` を `-var github_subject_prefix=...` に渡す (渡さないと deploy で `Not authorized to perform sts:AssumeRoleWithWebIdentity` になる)。
 
    ```sh
    cd infra/bootstrap
