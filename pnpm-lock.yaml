@@ -327,7 +327,7 @@ importers:
         version: 2.16.0
       '@hono/node-server':
         specifier: ^2.1.5
-        version: 2.1.6(hono@4.13.16)
+        version: 2.1.11(hono@4.13.16)
       '@job-jockey/api':
         specifier: workspace:*
         version: link:../apps/api
@@ -439,7 +439,7 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: ^2.1.5
-        version: 2.1.6(hono@4.13.16)
+        version: 2.1.11(hono@4.13.16)
       '@job-jockey/api':
         specifier: workspace:*
         version: link:../../apps/api
@@ -1177,8 +1177,8 @@ packages:
     engines: {node: '>=6'}
     hasBin: true
 
-  '@hono/node-server@2.1.6':
-    resolution: {integrity: sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==}
+  '@hono/node-server@2.1.11':
+    resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
     engines: {node: '>=20'}
     peerDependencies:
       hono: ^4 || ^5.0.0-0
@@ -3729,7 +3729,7 @@ snapshots:
       protobufjs: 7.6.6
       yargs: 17.7.3
 
-  '@hono/node-server@2.1.6(hono@4.13.16)':
+  '@hono/node-server@2.1.11(hono@4.13.16)':
     dependencies:
       hono: 4.13.16
 
