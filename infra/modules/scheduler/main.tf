@@ -7,6 +7,12 @@ terraform {
   }
 }
 
+variable "permissions_boundary" {
+  description = "Permissions boundary set on the IAM roles this module creates (output workload_boundary_arn of infra/bootstrap). None when null."
+  type        = string
+  default     = null
+}
+
 variable "name" {
   type = string
 }
@@ -50,6 +56,8 @@ resource "aws_iam_role" "scheduler" {
       Condition = { StringEquals = { "aws:SourceAccount" = local.account_id } }
     }]
   })
+
+  permissions_boundary = var.permissions_boundary
 }
 
 resource "aws_iam_role_policy" "scheduler" {

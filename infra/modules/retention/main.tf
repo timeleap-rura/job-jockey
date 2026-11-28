@@ -8,6 +8,12 @@ terraform {
   }
 }
 
+variable "permissions_boundary" {
+  description = "Permissions boundary set on the IAM roles this module creates (output workload_boundary_arn of infra/bootstrap). None when null."
+  type        = string
+  default     = null
+}
+
 variable "name" {
   type = string
 }
@@ -104,6 +110,8 @@ module "function" {
   # It stops starting batches a minute before this; a backlog is worked off over several days.
   timeout = 900
   tags    = { "job-jockey:managed" = "true" }
+
+  permissions_boundary = var.permissions_boundary
 }
 
 output "function_name" {

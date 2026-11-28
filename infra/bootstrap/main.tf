@@ -126,10 +126,134 @@ resource "aws_iam_role" "deploy" {
   assume_role_policy = data.aws_iam_policy_document.deploy_assume.json
 }
 
-# TODO: narrow down once the set of managed services settles.
+# Every role the stack creates (path /job-jockey/system/) carries this boundary, so whatever inline
+# policy the deploy role writes, those roles stay within the services job-jockey runs on. Jobs' own
+# roles (created outside the stack) are not affected.
+resource "aws_iam_policy" "workload_boundary" {
+  name = "job-jockey-workload-boundary"
+  path = "/job-jockey/"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "dsql:*",
+        "ecs:*",
+        "events:*",
+        "iam:PassRole",
+        "lambda:*",
+        "logs:*",
+        "s3:*",
+        "scheduler:*",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:GetSecretValue",
+        "sqs:*",
+        "states:*",
+        "kms:Decrypt",
+        "kms:GenerateDataKey*",
+        # The Amazon Q Developer role (CloudWatchReadOnlyAccess) renders alarms.
+        "cloudwatch:Describe*",
+        "cloudwatch:Get*",
+        "cloudwatch:List*",
+      ]
+      Resource = "*"
+    }]
+  })
+}
+
+locals {
+  account_role_prefix = "arn:aws:iam::${var.aws_account_id}:role"
+  stack_roles         = "${local.account_role_prefix}/job-jockey/*"
+}
+
+# Terraform apply of infra/envs/<env>, migrations, `jojo apply` and the console upload. Limited to
+# the services the stack uses; IAM only for the stack's roles under /job-jockey/, which must carry
+# the workload boundary, so the role cannot grant itself or anything else more than that.
+data "aws_iam_policy_document" "deploy" {
+  statement {
+    sid = "Services"
+    actions = [
+      "acm:*",
+      "chatbot:*",
+      "cloudfront:*",
+      "cloudwatch:*",
+      "cognito-idp:*",
+      "dsql:*",
+      "events:*",
+      "kms:*",
+      "lambda:*",
+      "logs:*",
+      "route53:*",
+      "scheduler:*",
+      "sns:*",
+      "sqs:*",
+      "states:*",
+      "wafv2:*",
+    ]
+    resources = ["*"]
+  }
+
+  # Terraform state, the console and the archive buckets.
+  statement {
+    sid       = "Buckets"
+    actions   = ["s3:*"]
+    resources = ["arn:aws:s3:::job-jockey-*", "arn:aws:s3:::job-jockey-*/*"]
+  }
+
+  statement {
+    sid       = "IamRead"
+    actions   = ["iam:Get*", "iam:List*"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "StackRolesWithBoundary"
+    actions = [
+      "iam:CreateRole",
+      "iam:PutRolePolicy",
+      "iam:AttachRolePolicy",
+      "iam:PutRolePermissionsBoundary",
+    ]
+    resources = [local.stack_roles]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PermissionsBoundary"
+      values   = [aws_iam_policy.workload_boundary.arn]
+    }
+  }
+
+  statement {
+    sid = "StackRoles"
+    actions = [
+      "iam:DeleteRole",
+      "iam:UpdateRole",
+      "iam:UpdateRoleDescription",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:TagRole",
+      "iam:UntagRole",
+      "iam:DeleteRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:PassRole",
+    ]
+    resources = [local.stack_roles]
+  }
+
+  # DSQL and Amazon Q Developer create their service-linked roles on first use.
+  statement {
+    sid       = "ServiceLinkedRoles"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["${local.account_role_prefix}/aws-service-role/*"]
+  }
+}
+
+resource "aws_iam_policy" "deploy" {
+  name   = "job-jockey-deploy"
+  policy = data.aws_iam_policy_document.deploy.json
+}
+
 resource "aws_iam_role_policy_attachment" "deploy" {
   role       = aws_iam_role.deploy.name
-  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+  policy_arn = aws_iam_policy.deploy.arn
 }
 
 # Pull request workflows preview config changes with `jojo diff`. Any pull request in the
@@ -179,6 +303,10 @@ output "tfstate_bucket" {
 
 output "deploy_role_arn" {
   value = aws_iam_role.deploy.arn
+}
+
+output "workload_boundary_arn" {
+  value = aws_iam_policy.workload_boundary.arn
 }
 
 output "config_plan_role_arn" {

@@ -7,6 +7,12 @@ terraform {
   }
 }
 
+variable "permissions_boundary" {
+  description = "Permissions boundary set on the IAM roles this module creates (output workload_boundary_arn of infra/bootstrap). None when null."
+  type        = string
+  default     = null
+}
+
 variable "name" {
   type = string
 }
@@ -80,6 +86,8 @@ module "notifier" {
       },
     ]
   })]
+
+  permissions_boundary = var.permissions_boundary
 }
 
 resource "aws_lambda_event_source_mapping" "notifier" {

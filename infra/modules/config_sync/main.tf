@@ -7,6 +7,12 @@ terraform {
   }
 }
 
+variable "permissions_boundary" {
+  description = "Permissions boundary set on the IAM roles this module creates (output workload_boundary_arn of infra/bootstrap). None when null."
+  type        = string
+  default     = null
+}
+
 variable "name" {
   type = string
 }
@@ -78,6 +84,8 @@ module "config_apply" {
   environment  = local.config_environment
   policy_jsons = [var.db_policy_json, var.inspect_policy_json, var.sync_policy_json]
   timeout      = 300
+
+  permissions_boundary = var.permissions_boundary
 }
 
 # Same code, but it refuses to apply and cannot write schedules. PR workflows may only invoke this one.
@@ -88,6 +96,8 @@ module "config_plan" {
   environment  = merge(local.config_environment, { CONFIG_APPLY_MODE = "plan" })
   policy_jsons = [var.db_policy_json, var.inspect_policy_json]
   timeout      = 300
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "reconciler" {
@@ -97,6 +107,8 @@ module "reconciler" {
   environment  = merge(local.environment, var.notification_environment)
   policy_jsons = concat([var.db_policy_json, var.sync_policy_json, var.executions_policy_json], var.notification_policy_jsons)
   timeout      = 300
+
+  permissions_boundary = var.permissions_boundary
 }
 
 # An EventBridge rule rather than a schedule, so that it is not in the group the sync owns.

@@ -128,6 +128,10 @@ module "stack" {
   database              = var.database
   alarm_emails          = var.alarm_emails
   alarm_slack_channels  = var.alarm_slack_channels
+
+  # Created by infra/bootstrap (output workload_boundary_arn); the deploy role cannot create IAM
+  # roles without it.
+  permissions_boundary = "arn:aws:iam::${var.aws_account_id}:policy/job-jockey/job-jockey-workload-boundary"
 }
 
 output "console_url" {

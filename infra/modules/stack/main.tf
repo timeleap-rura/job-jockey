@@ -8,6 +8,12 @@ terraform {
   }
 }
 
+variable "permissions_boundary" {
+  description = "Permissions boundary set on the IAM roles this module creates (output workload_boundary_arn of infra/bootstrap). None when null."
+  type        = string
+  default     = null
+}
+
 variable "env" {
   type = string
 }
@@ -124,6 +130,8 @@ module "api" {
     # Missing executions older than this are answered as archived (410).
     EXECUTION_RETENTION_DAYS = tostring(var.execution_retention_days)
   })
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "frontend" {
@@ -151,6 +159,8 @@ module "auth" {
   m2m_clients                     = var.m2m_clients
   pre_token_generation_source_dir = "${local.repo_root}/apps/workers/dist/pre-token-generation"
   deletion_protection             = var.database.deletion_protection
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "migrate" {
@@ -160,11 +170,15 @@ module "migrate" {
   environment  = local.db_environment
   policy_jsons = [module.database.connect_policy_json]
   timeout      = 300
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "scheduler" {
   source = "../scheduler"
   name   = local.name
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "notifications" {
@@ -172,6 +186,8 @@ module "notifications" {
   name                = local.name
   notifier_source_dir = "${local.repo_root}/apps/workers/dist/notifier"
   console_url         = module.frontend.origin
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "runner" {
@@ -185,6 +201,8 @@ module "runner" {
 
   notification_environment  = module.notifications.environment
   notification_policy_jsons = [module.notifications.send_policy_json]
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "config_sync" {
@@ -203,6 +221,8 @@ module "config_sync" {
 
   notification_environment  = module.notifications.environment
   notification_policy_jsons = [module.notifications.send_policy_json]
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "retention" {
@@ -213,6 +233,8 @@ module "retention" {
   db_policy_json           = module.database.connect_policy_json
   execution_retention_days = var.execution_retention_days
   archive_expiration_days  = var.archive_expiration_days
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "observability" {
@@ -235,6 +257,8 @@ module "observability" {
   dsql_cluster_identifier = module.database.cluster_identifier
   alarm_emails            = var.alarm_emails
   alarm_slack_channels    = var.alarm_slack_channels
+
+  permissions_boundary = var.permissions_boundary
 }
 
 # Runtime config for the console. CI must exclude this key when syncing the build to the bucket.

@@ -8,6 +8,12 @@ terraform {
   }
 }
 
+variable "permissions_boundary" {
+  description = "Permissions boundary set on the IAM roles this module creates (output workload_boundary_arn of infra/bootstrap). None when null."
+  type        = string
+  default     = null
+}
+
 variable "name" {
   type = string
 }
@@ -84,6 +90,8 @@ module "runner_steps" {
   environment  = local.environment
   policy_jsons = var.db_policy_jsons
   timeout      = 60
+
+  permissions_boundary = var.permissions_boundary
 }
 
 module "orchestrator" {
@@ -93,6 +101,8 @@ module "orchestrator" {
   environment  = merge(local.pipeline_environment, var.notification_environment)
   policy_jsons = concat(var.db_policy_jsons, [local.start_nodes_policy_json], var.notification_policy_jsons)
   timeout      = 60
+
+  permissions_boundary = var.permissions_boundary
 }
 
 # The scheduler module targets this name (its pipeline_starter_arn).
@@ -103,6 +113,8 @@ module "pipeline_starter" {
   environment  = local.pipeline_environment
   policy_jsons = concat(var.db_policy_jsons, [local.start_nodes_policy_json])
   timeout      = 60
+
+  permissions_boundary = var.permissions_boundary
 }
 
 resource "aws_iam_role" "job_runner" {
@@ -117,6 +129,8 @@ resource "aws_iam_role" "job_runner" {
       Condition = { StringEquals = { "aws:SourceAccount" = local.account_id } }
     }]
   })
+
+  permissions_boundary = var.permissions_boundary
 }
 
 # Jobs can only be Lambda functions and task definitions tagged job-jockey:managed=true (the

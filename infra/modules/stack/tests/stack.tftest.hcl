@@ -295,3 +295,28 @@ run "the_lambdas_reach_the_dsql_cluster" {
     error_message = "The Lambdas must be allowed to connect to the cluster."
   }
 }
+
+# The deploy role (infra/bootstrap) can only create roles that carry the workload boundary.
+run "function_roles_carry_the_permissions_boundary" {
+  command = plan
+
+  module {
+    source = "../lambda_function"
+  }
+
+  override_data {
+    target = data.archive_file.this
+    values = { output_path = "mock.zip", output_base64sha256 = "bW9jaw==" }
+  }
+
+  variables {
+    name                 = "job-jockey-test-boundary"
+    source_dir           = "."
+    permissions_boundary = "arn:aws:iam::000000000000:policy/job-jockey/job-jockey-workload-boundary"
+  }
+
+  assert {
+    condition     = aws_iam_role.this.permissions_boundary == var.permissions_boundary
+    error_message = "Function roles must carry the permissions boundary."
+  }
+}
