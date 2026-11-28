@@ -1,29 +1,31 @@
-# ジョブの載せ方
+# Adding a job
 
-自分のチームの Lambda / ECS Fargate のタスクを job-jockey で動かすまでの手順。各項目の細かい書き方は [config.md](config.md) を参照。
+English | [日本語](adding-a-job.ja.md)
+
+The steps to run your team's Lambda / ECS Fargate task with job-jockey. For the details of each field, see [config.md](config.md).
 
 ```
-1. ジョブを用意する (自分のチームでデプロイする)
-2. 通知先を用意する (通知が要るときだけ)
-3. config/ に YAML を書く
-4. 手元で validate する
-5. PR を出す (CI が環境ごとの diff をコメントする)
-6. マージする (dev に反映される。stg / prd は deploy ワークフローで反映する)
-7. コンソールで動作を確かめる
+1. Prepare the job (your team deploys it)
+2. Prepare a notification destination (only if you need notifications)
+3. Write YAML in config/
+4. Validate locally
+5. Open a PR (CI comments the diff for each environment)
+6. Merge (applied to dev. stg / prd are applied with the deploy workflow)
+7. Check that it works in the console
 ```
 
-job-jockey はジョブ本体を作らない。Lambda / Task Definition は、各チームがいつもの方法でデプロイし、その ARN を `config/` に登録する。
+job-jockey does not create the job itself. Each team deploys its Lambda / Task Definition the usual way and registers its ARN in `config/`.
 
-## 1. ジョブを用意する
+## 1. Prepare the job
 
-共通の条件:
-- job-jockey と同じ AWS アカウント・リージョン (ap-northeast-1) に置く。環境ごとにアカウントが分かれているので、dev / stg / prd それぞれにデプロイする。
-- タグ `job-jockey:managed=true` を付ける。付いていないものは登録できず、起動もできない。
-- `retry` を使うなら、やり直しても困らないように作る (失敗やタイムアウトの後、同じ入力でもう一度呼ばれる)。
+Common requirements:
+- Put it in the same AWS account and region (ap-northeast-1) as job-jockey. Each environment has its own account, so deploy it to each of dev / stg / prd.
+- Add the tag `job-jockey:managed=true`. Without it, the job can be neither registered nor started.
+- If you use `retry`, make the job safe to rerun (after a failure or timeout, it is called again with the same input).
 
 ### Lambda
 
-- 次の event で同期的に呼ばれる。`input` が設定ファイルの `input` (とスケジュール・手動実行の上書き) になる。
+- Invoked synchronously with the following event. `input` is the `input` from the configuration file (plus schedule and manual run overrides).
 
   ```json
   {
@@ -41,30 +43,30 @@ job-jockey はジョブ本体を作らない。Lambda / Task Definition は、�
   }
   ```
 
-- `context.traceparent` は、この試行の span の W3C traceparent。OpenTelemetry で計装するなら、これを親にすると job-jockey の実行からジョブ内部までが 1 本のトレースになる (任意。詳しくは design.md §2.11)。
+- `context.traceparent` is the W3C traceparent of this attempt's span. If you instrument with OpenTelemetry, use it as the parent, and the job-jockey execution and the job's internals form a single trace (optional. See design.md §2.11 for details).
 
-- 返した値 (JSON、64 KiB まで) が実行結果として記録される。例外を投げると失敗になる。
-- 関数のタイムアウトは、設定ファイルの `timeoutSeconds` 以上にする。関数の方が短いと、job-jockey のタイムアウト (`TIMED_OUT`) より先に関数がタイムアウトし、失敗 (`FAILED`) として記録される。Lambda の上限は 15 分なので、それより長いジョブは ECS にする。
-- ログは `/aws/lambda/<関数名>` から読む。別のロググループに出しているときは、設定ファイルの `logs.logGroup` に書く。
+- The returned value (JSON, up to 64 KiB) is recorded as the execution result. Throwing an exception means failure.
+- Set the function timeout to at least `timeoutSeconds` in the configuration file. If the function's is shorter, the function times out before job-jockey's timeout (`TIMED_OUT`), and it is recorded as a failure (`FAILED`). The Lambda limit is 15 minutes, so use ECS for longer jobs.
+- Logs are read from `/aws/lambda/<function name>`. If the function writes to a different log group, set `logs.logGroup` in the configuration file.
 
 ### ECS Fargate
 
-- Task Definition にタグ `job-jockey:managed=true` を付ける。クラスターにはタグは要らないが、存在している必要がある。
-- タスクロールと実行ロールは、IAM パス `/job-jockey/` の下に作る (例: `arn:aws:iam::<account>:role/job-jockey/etl-task`)。それ以外のパスのロールは渡せない。`/job-jockey/system/` はこのシステム自身のロール用なので使えない。
-  - Task Definition にロールの ARN ではなく名前だけを書くと、パス `/` のロールになり、条件を満たさない。
-  - この条件は `jojo diff` で確かめるので、PR で分かる。
-- 入力はコンテナ `containerName` の環境変数で渡る: `JOB_INPUT` (JSON)、`JOB_EXECUTION_ID`、`JOB_NAME`、`JOB_TRIGGER`、`JOB_SCHEDULED_AT` (手動実行では空)、`JOB_ATTEMPT`、`JOB_PIPELINE_RUN_ID` / `JOB_PIPELINE_NODE_ID` (パイプラインのノードのときだけ)、`TRACEPARENT` (この試行の span。Lambda の `context.traceparent` と同じ)。
-- 終了コードが 0 なら成功、それ以外は失敗。
-- コンソールでログを見るには、コンテナに `awslogs` ログドライバーを、`awslogs-group` と `awslogs-stream-prefix` を付けて設定する。
-- タスクを置くサブネットとセキュリティグループは、設定ファイルの `target` に書く。イメージの pull などに必要な通信経路は、各チームで用意する。
-- Task Definition の ARN にリビジョン (`:3`) を書くと、そのリビジョンに固定される。新しいリビジョンを使うには、設定ファイルの ARN も変える。
+- Add the tag `job-jockey:managed=true` to the Task Definition. The cluster needs no tag, but it must exist.
+- Create the task role and execution role under the IAM path `/job-jockey/` (e.g. `arn:aws:iam::<account>:role/job-jockey/etl-task`). Roles on other paths cannot be passed. `/job-jockey/system/` is for this system's own roles and cannot be used.
+  - If the Task Definition has only the role name instead of its ARN, it resolves to a role on path `/` and does not meet the requirement.
+  - `jojo diff` checks this, so it shows up in the PR.
+- Input is passed to the container `containerName` as environment variables: `JOB_INPUT` (JSON), `JOB_EXECUTION_ID`, `JOB_NAME`, `JOB_TRIGGER`, `JOB_SCHEDULED_AT` (empty for manual runs), `JOB_ATTEMPT`, `JOB_PIPELINE_RUN_ID` / `JOB_PIPELINE_NODE_ID` (only for pipeline nodes), `TRACEPARENT` (this attempt's span. Same as Lambda's `context.traceparent`).
+- Exit code 0 means success; anything else means failure.
+- To see logs in the console, configure the `awslogs` log driver on the container with `awslogs-group` and `awslogs-stream-prefix`.
+- Set the subnets and security groups for the task in `target` in the configuration file. Each team provides the network paths needed for pulling images and so on.
+- A revision in the Task Definition ARN (`:3`) pins that revision. To use a new revision, change the ARN in the configuration file too.
 
-## 2. 通知先を用意する (任意)
+## 2. Prepare a notification destination (optional)
 
-失敗などを Slack に送るときだけ。既にある通知先 (`config/notifications/`) を使うなら飛ばしてよい。
-1. Slack で Incoming Webhook を作る。
-2. 各環境のアカウントの Secrets Manager に、Webhook の URL をそのまま値にしたシークレットを作る。名前は `job-jockey/slack/<通知先の名前>`。
-3. `config/notifications/<通知先の名前>.yaml` を書く。
+Only if you send failures and similar events to Slack. If you use an existing destination (`config/notifications/`), skip this.
+1. Create an Incoming Webhook in Slack.
+2. In Secrets Manager in each environment's account, create a secret whose value is the webhook URL as is. Name it `job-jockey/slack/<destination name>`.
+3. Write `config/notifications/<destination name>.yaml`.
 
    ```yaml
    apiVersion: job-jockey/v1
@@ -77,11 +79,11 @@ job-jockey はジョブ本体を作らない。Lambda / Task Definition は、�
        channelLabel: "#data-platform-alerts"
    ```
 
-URL はリポジトリに書かない。
+Do not write the URL in the repository.
 
-## 3. 設定を書く
+## 3. Write the configuration
 
-`config/jobs/<ジョブ名>.yaml` を作る。ファイル名と `metadata.name` は同じにする (英小文字、数字、ハイフン)。最小限の例:
+Create `config/jobs/<job name>.yaml`. The file name must match `metadata.name` (lowercase letters, digits, and hyphens). A minimal example:
 
 ```yaml
 apiVersion: job-jockey/v1
@@ -89,7 +91,7 @@ kind: Job
 metadata:
   name: daily-report
   ownerTeam: data-platform
-  description: 日次レポートを作る
+  description: Builds the daily report
 spec:
   runner: lambda
   target:
@@ -106,65 +108,65 @@ spec:
     overridable: [input]
 ```
 
-- アカウント ID は `${AWS_ACCOUNT_ID}` と書く。環境ファイル (`config/envs/<env>.yaml`) の `variables` で環境ごとの値に置き換わる。
-- `cron` は EventBridge Scheduler の形式 (6 フィールド。日と曜日のどちらか一方を `?` にする)。タイムゾーンを書かないと UTC になる。
-- `manualRun.overridable` に書いた項目だけ、コンソールや API から手動実行するときに上書きできる。書かないと、手動実行は定義のままでしか動かせない。
-- リトライ、同時実行の制御、ECS の書き方などは [config.md](config.md) の「Job」節を参照。
+- Write the account ID as `${AWS_ACCOUNT_ID}`. It is replaced with each environment's value from `variables` in the environment file (`config/envs/<env>.yaml`).
+- `cron` uses the EventBridge Scheduler format (6 fields; set either day-of-month or day-of-week to `?`). Without a timezone, it is UTC.
+- Only the fields listed in `manualRun.overridable` can be overridden in a manual run from the console or the API. Without it, a manual run can only use the definition as is.
+- For retries, concurrency control, ECS configuration, and so on, see the "Job" section of [config.md](config.md).
 
-特定の環境にまだ載せたくないときは、その環境のファイルで止める:
+If you do not want the job in a particular environment yet, disable it in that environment's file:
 
 ```yaml
 # config/envs/prd.yaml
 spec:
   jobs:
     daily-report:
-      enabled: false # prd にはまだ作らない
+      enabled: false # Not created in prd yet
 ```
 
-スケジュールだけを止めることもできる (`jobs.<名前>.schedules.<スケジュール名>.enabled: false`)。
+You can also pause only a schedule (`jobs.<name>.schedules.<schedule name>.enabled: false`).
 
-## 4. 手元で validate する
+## 4. Validate locally
 
 ```sh
 pnpm jojo validate
 ```
 
-構文、名前とファイル名の一致、変数の置換、参照 (通知先やジョブの名前) を、全環境について確かめる。AWS には触れないので、認証情報は要らない。CI でも同じものが動く。
+Checks syntax, that names match file names, variable substitution, and references (destination and job names), for every environment. It does not touch AWS, so no credentials are needed. CI runs the same check.
 
-## 5. PR を出す
+## 5. Open a PR
 
-`config/` を変える PR では、CI が環境ごとに `jojo diff` を実行し、何が変わるかを PR にコメントする。`diff` は各環境のアカウントも確かめるので、ジョブをまだデプロイしていない環境があると、ここでエラーになる。
+On a PR that changes `config/`, CI runs `jojo diff` for each environment and comments what will change on the PR. `diff` also checks each environment's account, so it fails here if the job is not yet deployed to some environment.
 
-よくあるエラー:
+Common errors:
 
-| メッセージ                                                                        | 対処                                                                                                                      |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `... does not exist`                                                              | その環境にジョブ (Lambda / Task Definition / クラスター) がまだない。デプロイするか、その環境では `enabled: false` にする |
-| `... must have the tag job-jockey:managed=true`                                   | Lambda / Task Definition にタグを付ける                                                                                   |
-| `must be in account ... and region ...`                                           | ARN のアカウントかリージョンが違う。アカウント ID は `${AWS_ACCOUNT_ID}` で書く                                           |
-| `secret "..." does not exist`                                                     | その環境に通知先のシークレットを作る                                                                                      |
-| `task role ... must be under the IAM path /job-jockey/` (`execution role` も同じ) | Task Definition のロールを `/job-jockey/` の下のものにする (ロールは作り直しになる。IAM のパスは後から変えられない)       |
-| `... is one of job-jockey's own roles`                                            | `/job-jockey/system/` の下のロールは使えない。ジョブ用のロールを別に作る                                                  |
-| `... must be a role of account ...`                                               | 別のアカウントのロールは使えない。その環境のアカウントにロールを作る                                                      |
+| Message | Fix |
+| --- | --- |
+| `... does not exist` | The job (Lambda / Task Definition / cluster) does not exist in that environment yet. Deploy it, or set `enabled: false` for that environment |
+| `... must have the tag job-jockey:managed=true` | Add the tag to the Lambda / Task Definition |
+| `must be in account ... and region ...` | The ARN has the wrong account or region. Write the account ID as `${AWS_ACCOUNT_ID}` |
+| `secret "..." does not exist` | Create the destination's secret in that environment |
+| `task role ... must be under the IAM path /job-jockey/` (same for `execution role`) | Use a role under `/job-jockey/` in the Task Definition (the role must be recreated. An IAM path cannot be changed later) |
+| `... is one of job-jockey's own roles` | Roles under `/job-jockey/system/` cannot be used. Create a separate role for the job |
+| `... must be a role of account ...` | Roles from another account cannot be used. Create the role in that environment's account |
 
-## 6. マージする
+## 6. Merge
 
-- main にマージすると、dev に自動で反映される。
-- stg / prd には、`deploy` ワークフローを手動で実行して反映する (承認が要る)。
-- 反映の結果 (変わったリソースと項目) は、ワークフローのサマリーと、コンソールの監査ログ (`/audit`) から見られる。
+- Merging to main applies the change to dev automatically.
+- For stg / prd, run the `deploy` workflow by hand (requires approval).
+- The result (changed resources and fields) is shown in the workflow summary and in the console's audit log (`/audit`).
 
-## 7. 動作を確かめる
+## 7. Check that it works
 
-1. コンソールの `/jobs/<ジョブ名>` を開き、定義とスケジュールが出ていることを確かめる。
-2. 手動実行フォームから 1 回動かす (`operator` ロールが要る)。
-3. 実行の詳細 (`/executions/<id>`) で、状態、入力と出力、エラー、ログを見る。実行中はログが追従する。
+1. Open `/jobs/<job name>` in the console and check that the definition and schedules are shown.
+2. Run it once from the manual run form (requires the `operator` role).
+3. On the execution details (`/executions/<id>`), check the status, input and output, errors, and logs. Logs follow while the execution runs.
 
-スケジュールの実行は、次の予定時刻に始まる。
+Scheduled executions start at the next scheduled time.
 
-## ジョブを変える・止める・消す
+## Changing, pausing, or deleting a job
 
-どれも `config/` を変える PR で行う。コンソールや API からは変えられない。
-- **定義を変える**: YAML を直す。次の実行から新しい定義が使われる (実行中のものは、始まったときの定義のまま動く)。
-- **一時停止**: スケジュールに `enabled: false` を書く。緊急時も同じ。実行中のものを止めるのは、コンソールの停止ボタン。
-- **消す**: YAML を消す。スケジュールは消え、ジョブは一覧から消えるが、実行履歴は残る。
-- **名前を変える**: 古い名前のジョブを消して、新しい名前のジョブを作ることになる。それまでの実行履歴は古い名前のジョブに残る。
+All of these are done with a PR that changes `config/`. They cannot be done from the console or the API.
+- **Change the definition**: Edit the YAML. The new definition is used from the next execution (running executions keep the definition they started with).
+- **Pause**: Set `enabled: false` on the schedule. The same applies in an emergency. To stop a running execution, use the stop button in the console.
+- **Delete**: Delete the YAML. The schedules are deleted and the job disappears from the list, but its execution history remains.
+- **Rename**: This deletes the job with the old name and creates a job with the new name. Past execution history stays with the old job.
