@@ -10,7 +10,7 @@
 
 | 項目                        | 決定                                                                                                                                |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| リージョン                  | ap-northeast-1                                                                                                                      |
+| リージョン                  | 環境ごとに 1 つ。`region` で選ぶ (既定値は ap-northeast-1。[deployment.md](deployment.ja.md))。CloudFront の WAF と証明書は us-east-1 |
 | ネットワーク                | CloudFront (WAF で許可した IP (オフィスや VPN の egress IP など) に制限) → `/*` は S3、`/api/*` は OAC 付き Lambda Function URL → API Lambda               |
 | IdP                         | Google Workspace を Cognito User Pool に SAML フェデレーション                                                                      |
 | API のプログラム利用        | あり。Cognito の client credentials (M2M)                                                                                           |
@@ -310,7 +310,7 @@ MiniStack 上の Lambda (`runner-steps`、`orchestrator`、`pipeline-starter`) �
 
 ### 2.10 監視
 
-ジョブの失敗は Slack 通知でジョブの持ち主に届く。CloudWatch のアラームは、このシステム自身の不調を運用者に知らせる (`infra/modules/observability`、SNS トピック → `alarm_emails` のメールと、Amazon Q Developer in chat applications 経由の Slack チャンネル `alarm_slack_channels`)。トピックはカスタマーマネージドキーで暗号化する。AWS マネージドキー (`alias/aws/sns`) のキーポリシーは CloudWatch に使わせられず、アラームが publish できないため。Amazon Q Developer の API は東京リージョンにないので、チャンネルの設定は `us-west-2` に作る (設定自体はグローバルで、どのリージョンのトピックも購読できる)。
+ジョブの失敗は Slack 通知でジョブの持ち主に届く。CloudWatch のアラームは、このシステム自身の不調を運用者に知らせる (`infra/modules/observability`、SNS トピック → `alarm_emails` のメールと、Amazon Q Developer in chat applications 経由の Slack チャンネル `alarm_slack_channels`)。トピックはカスタマーマネージドキーで暗号化する。AWS マネージドキー (`alias/aws/sns`) のキーポリシーは CloudWatch に使わせられず、アラームが publish できないため。Amazon Q Developer の API はすべてのリージョンにはない (東京にもない) ので、チャンネルの設定は常に `us-west-2` に作る (設定自体はグローバルで、どのリージョンのトピックも購読できる)。
 
 | アラーム                 | 条件                                                                                                                                            |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -396,7 +396,7 @@ Step Functions・EventBridge・SQS をまたぐと、W3C Trace Context は自動
 
 ## 4. 設定ファイル
 
-デプロイする組織の運用リポジトリの `config/` に集約する。このリポジトリには組織固有の値を置かない (README の「デプロイ」)。
+デプロイする組織の運用リポジトリの `config/` に集約する。このリポジトリには組織固有の値を置かない ([deployment.md](deployment.ja.md))。
 
 ```
 config/
@@ -416,7 +416,7 @@ metadata:
 spec:
   runner: lambda
   target:
-    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:jobs-daily-report
+    functionArn: arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:jobs-daily-report
   input: { reportType: daily }
   timeoutSeconds: 600
   retry: { maxAttempts: 2, intervalSeconds: 30, backoffRate: 2 }

@@ -19,7 +19,7 @@ job-jockey does not create the job itself. Each team deploys its Lambda / Task D
 ## 1. Prepare the job
 
 Common requirements:
-- Put it in the same AWS account and region (ap-northeast-1) as job-jockey. Each environment has its own account, so deploy it to each of dev / stg / prd.
+- Put it in the same AWS account and region as job-jockey (`region` in its `terraform.tfvars`). Each environment has its own account, so deploy it to each of dev / stg / prd.
 - Add the tag `job-jockey:managed=true`. Without it, the job can be neither registered nor started.
 - If you use `retry`, make the job safe to rerun (after a failure or timeout, it is called again with the same input).
 
@@ -95,7 +95,7 @@ metadata:
 spec:
   runner: lambda
   target:
-    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:jobs-daily-report
+    functionArn: arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:jobs-daily-report
   timeoutSeconds: 600
   schedules:
     - name: weekday-morning

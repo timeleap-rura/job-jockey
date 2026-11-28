@@ -21,7 +21,7 @@ job-jockey はジョブ本体を作らない。Lambda / Task Definition は、�
 ## 1. ジョブを用意する
 
 共通の条件:
-- job-jockey と同じ AWS アカウント・リージョン (ap-northeast-1) に置く。環境ごとにアカウントが分かれているので、dev / stg / prd それぞれにデプロイする。
+- job-jockey と同じ AWS アカウント・リージョン (`terraform.tfvars` の `region`) に置く。環境ごとにアカウントが分かれているので、dev / stg / prd それぞれにデプロイする。
 - タグ `job-jockey:managed=true` を付ける。付いていないものは登録できず、起動もできない。
 - `retry` を使うなら、やり直しても困らないように作る (失敗やタイムアウトの後、同じ入力でもう一度呼ばれる)。
 
@@ -97,7 +97,7 @@ metadata:
 spec:
   runner: lambda
   target:
-    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:jobs-daily-report
+    functionArn: arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:jobs-daily-report
   timeoutSeconds: 600
   schedules:
     - name: weekday-morning

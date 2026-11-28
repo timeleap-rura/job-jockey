@@ -1,0 +1,38 @@
+name: ci
+
+# Copy of job-jockey/examples/ops-repo/.github/workflows/ci.yml (job-jockey/docs/deployment.md).
+# Checks config/ for every environment and the Terraform roots, without AWS credentials.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          ssh-key: ${{ secrets.JOB_JOCKEY_DEPLOY_KEY }}
+      - run: pnpm -C job-jockey jojo validate --config-dir ../config # config/ for every environment
+      - run: terraform fmt -check -recursive infra
+      - name: validate
+        run: |
+          for dir in infra/envs/*; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+      # Environments differ only in terraform.tfvars; main.tf follows job-jockey/infra/envs/example.
+      - name: env roots are identical
+        run: |
+          first=""
+          for f in infra/envs/*/main.tf; do
+            if [ -z "$first" ]; then first="$f"; else diff "$first" "$f"; fi
+          done

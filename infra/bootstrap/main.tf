@@ -1,5 +1,5 @@
 # One-time setup per AWS account, applied by an administrator with local state:
-#   terraform init && terraform apply -var 'envs=["dev"]' -var aws_account_id=... -var github_repository=...
+#   terraform init && terraform apply -var 'envs=["dev"]' -var region=... -var aws_account_id=... -var github_repository=...
 # Creates the Terraform state bucket and the roles GitHub Actions assumes via OIDC. An account that
 # hosts several environments lists them all in envs (one apply, one state); each keeps its own
 # Terraform state (key job-jockey/<env>/terraform.tfstate) in the same bucket.
@@ -8,6 +8,13 @@ terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
   }
+}
+
+# The region the environments of this account are deployed to; the state bucket lives there too.
+# It has to offer Aurora DSQL (docs/deployment.md).
+variable "region" {
+  type    = string
+  default = "ap-northeast-1"
 }
 
 # The environments (dev / stg / prd) deployed to this account.
@@ -38,7 +45,7 @@ variable "github_subject_prefix" {
 }
 
 provider "aws" {
-  region              = "ap-northeast-1"
+  region              = var.region
   allowed_account_ids = [var.aws_account_id]
   default_tags {
     tags = { Project = "job-jockey", Env = join(" ", var.envs), ManagedBy = "terraform-bootstrap" }
@@ -292,9 +299,13 @@ resource "aws_iam_role_policy" "config_plan" {
     Statement = [{
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
-      Resource = [for env in var.envs : "arn:aws:lambda:ap-northeast-1:${var.aws_account_id}:function:job-jockey-${env}-config-plan"]
+      Resource = [for env in var.envs : "arn:aws:lambda:${var.region}:${var.aws_account_id}:function:job-jockey-${env}-config-plan"]
     }]
   })
+}
+
+output "region" {
+  value = var.region
 }
 
 output "tfstate_bucket" {

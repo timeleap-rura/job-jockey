@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-A job scheduler on AWS for use within an organization. It runs Lambda / ECS Fargate jobs with EventBridge Scheduler + Step Functions. See [docs/design.md](docs/design.md) for the design, [docs/config.md](docs/config.md) for how to write config files, and [docs/adding-a-job.md](docs/adding-a-job.md) for how to add a job. Job definitions and per-environment values live in the ops repository of the organization that deploys it (see "Deployment").
+A job scheduler on AWS for use within an organization. It runs Lambda / ECS Fargate jobs with EventBridge Scheduler + Step Functions. See [docs/design.md](docs/design.md) for the design, [docs/config.md](docs/config.md) for how to write config files, and [docs/adding-a-job.md](docs/adding-a-job.md) for how to add a job. Job definitions and per-environment values live in the ops repository of the organization that deploys it (see [docs/deployment.md](docs/deployment.md)).
 
 The English documents (this README and `docs/*.md`) are canonical. Each has a Japanese translation next to it (`*.ja.md`); change both together. `pnpm lint` checks that every document has its pair and that their headings match (`scripts/check-docs.mjs`).
 
@@ -163,9 +163,9 @@ ECS jobs do not run locally (item 5 in docs/design.md §2.9). You can still try 
    spec:
      runner: ecs
      target:
-       clusterArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:cluster/jobs
+       clusterArn: arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:cluster/jobs
        # No revision. Revisions restart from 1 when MiniStack restarts.
-       taskDefinitionArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:task-definition/sample-ecs-job
+       taskDefinitionArn: arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:task-definition/sample-ecs-job
        containerName: main
        subnets: [subnet-00000000] # Not used by MiniStack, but must pass format validation
        securityGroups: [sg-00000000]
@@ -225,45 +225,7 @@ To apply it only to the local DB, use `pnpm dev:migrate`.
 
 ## Deployment
 
-This repository holds no organization-specific values (account IDs, IPs, domains, group names, job definitions, and so on). The deploying organization creates a separate ops repository that includes this repository as a submodule.
-
-```
-job-jockey/                 This repository (a submodule. Pin the commit; bump it via PR)
-infra/envs/<env>/           Root module per environment. Copy infra/envs/example and set the module source to
-  main.tf                   ../../../job-jockey/infra/modules/stack
-  terraform.tfvars          A filled-in copy of infra/envs/example/terraform.tfvars.example
-  .terraform.lock.hcl
-config/                     Definitions of jobs / pipelines / notification targets / environments (docs/config.md)
-.github/workflows/
-  deploy.yml                Builds job-jockey/, applies Terraform, then runs migrations and jojo apply
-  config.yml                Comments jojo diff on PRs that change config/
-```
-
-- Run the build and `jojo` inside `job-jockey/` (`pnpm -C job-jockey build`, `pnpm -C job-jockey jojo apply --config-dir ../config ...`). Terraform reads the bundles in `job-jockey/apps/*/dist`.
-- The deploy workflow uses `job-jockey/scripts/deploy-scope.sh` to only apply config when nothing but `config/` has changed since the last deployment. Bumping the submodule commit deploys everything.
-- If this repository is private, register a read-only deploy key and store its private key as a secret in the ops repository, so the ops repository's workflows can fetch the submodule.
-
-### Setting up an environment (once per AWS account)
-
-1. An administrator applies `infra/bootstrap`. This creates the tfstate bucket, the OIDC role for the ops repository's GitHub Actions, and the permissions boundary (`job-jockey-workload-boundary`) the stack's IAM roles carry. The deploy role is limited to the services the stack uses and can only create IAM roles under `/job-jockey/` with that boundary, so `infra/envs/<env>` must pass it as `permissions_boundary` (see `infra/envs/example`). To put multiple environments in one account, list them all in `envs` and apply once (e.g. `-var 'envs=["dev","stg","prd"]'`). The tfstate is split per environment into `job-jockey/<env>/terraform.tfstate`. If the account already has a GitHub Actions OIDC provider (`EntityAlreadyExists`), add `-var use_existing_github_oidc_provider=true` to use it. If the ops repository's OIDC `sub` uses the immutable format, pass the `sub_claim_prefix` from `gh api repos/<owner>/<ops repo>/actions/oidc/customization/sub` to `-var github_subject_prefix=...` (without it, deploy fails with `Not authorized to perform sts:AssumeRoleWithWebIdentity`).
-
-   ```sh
-   cd infra/bootstrap
-   terraform init
-   terraform apply -var 'envs=["dev"]' -var aws_account_id=<account id> -var github_repository=<owner>/<ops repo>
-   ```
-
-2. Create GitHub environments (`dev` / `stg` / `prd`) in the ops repository, and set the variables `AWS_DEPLOY_ROLE_ARN` and `TFSTATE_BUCKET` to the bootstrap outputs. Add required reviewers to `stg` and `prd`.
-   - Set the ops repository variables `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` to the output `config_plan_role_arn`. These are used to comment `jojo diff` on PRs. Environments without them are skipped.
-3. Fill in `infra/envs/<env>/terraform.tfvars` and `config/envs/<env>.yaml` in the ops repository (account ID, allowed IPs, domain, group names, alarm destinations, and so on).
-   - For a custom domain, if the domain's Route 53 hosted zone is in the same account, set `domain_name` and `route53_zone_id`. An ACM certificate in us-east-1 (DNS validation) and a record pointing to CloudFront are created. If the zone is in another account, pass a us-east-1 certificate as `acm_certificate_arn` and create the record by hand.
-   - Run `pnpm -C job-jockey jojo init --config-dir ../config` at the root of the ops repository, and commit the generated `config/jobs/job-jockey-retention.yaml` (the retention job that cleans up old execution history; see docs/config.md). Without it, `jojo diff` / `jojo apply` fail.
-4. Deploy. `dev` deploys automatically on push to main in the ops repository; for `stg` and `prd`, run the `deploy` workflow manually. `config/` is applied at the end of the deployment.
-5. Create a SAML app in Google Workspace.
-   - Set the ACS URL and Entity ID to the values from `terraform output saml_sp_settings`.
-   - In the attribute mapping, send `email` (Primary email) and group membership (`groups`).
-   - Put the IdP metadata XML in `infra/envs/<env>/` in the ops repository, set `saml_metadata_file`, and redeploy.
-6. Get the M2M client credentials with `terraform output -json m2m_clients`, and register them as secrets on the client side.
+This repository holds no organization-specific values (account IDs, IPs, domains, group names, job definitions, and so on). The deploying organization creates a separate ops repository that includes this repository as a submodule and deploys it from GitHub Actions. [docs/deployment.md](docs/deployment.md) walks through setting up an environment, from `infra/bootstrap` to the Google Workspace SAML app, and [examples/ops-repo](examples/ops-repo) is a template of the ops repository (workflows included). The region is chosen with `region` of `infra/bootstrap` and `infra/envs/<env>` (default `ap-northeast-1`).
 
 ## License
 

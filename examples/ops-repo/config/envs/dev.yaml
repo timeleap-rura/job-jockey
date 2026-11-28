@@ -1,0 +1,10 @@
+# Values of the dev environment that config/ refers to as ${NAME} (job-jockey/docs/config.md).
+apiVersion: job-jockey/v1
+kind: Environment
+metadata:
+  name: dev
+spec:
+  variables:
+    # TODO: the same as region and aws_account_id in infra/envs/dev/terraform.tfvars.
+    AWS_REGION: ap-northeast-1
+    AWS_ACCOUNT_ID: "000000000000"

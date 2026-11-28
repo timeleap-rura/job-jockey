@@ -129,7 +129,7 @@ describe("system jobs", () => {
       ...withRetention(),
       "envs/dev.yaml": envFile(
         "dev",
-        `variables:\n  AWS_ACCOUNT_ID: "${ACCOUNT}"\njobs:\n  job-jockey-retention:\n    enabled: false`,
+        `variables:\n  AWS_REGION: ${REGION}\n  AWS_ACCOUNT_ID: "${ACCOUNT}"\njobs:\n  job-jockey-retention:\n    enabled: false`,
       ),
     };
     expect(await applyConfig(deps, disabled, info)).toMatchObject({ ok: false, errors: [error] });

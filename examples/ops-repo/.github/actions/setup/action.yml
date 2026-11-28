@@ -1,0 +1,38 @@
+name: setup
+description: >-
+  Checks out job-jockey at the commit of the submodule, installs the tools of its mise.toml and its
+  dependencies. Run after checking out this repository.
+
+inputs:
+  ssh-key:
+    description: >-
+      Private key of a read-only deploy key of the job-jockey repository. Only needed when that
+      repository is private; leave it empty for a public one.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - id: core
+      shell: bash
+      run: |
+        url="$(git config -f .gitmodules submodule.job-jockey.url)"
+        # https://github.com/<owner>/<name>(.git) or git@github.com:<owner>/<name>(.git)
+        repository="$(sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##' <<< "$url")"
+        echo "repository=$repository" >> "$GITHUB_OUTPUT"
+        echo "sha=$(git rev-parse HEAD:job-jockey)" >> "$GITHUB_OUTPUT"
+    # Not with `submodules: true` on the first checkout: the default token cannot read a private
+    # job-jockey repository, so it is checked out on its own, with the deploy key when given.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: ${{ steps.core.outputs.repository }}
+        ref: ${{ steps.core.outputs.sha }}
+        path: job-jockey
+        ssh-key: ${{ inputs.ssh-key }}
+        persist-credentials: false
+    - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      with:
+        working_directory: job-jockey
+    - shell: bash
+      run: pnpm -C job-jockey install --frozen-lockfile

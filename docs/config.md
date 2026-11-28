@@ -2,7 +2,7 @@
 
 English | [日本語](config.ja.md)
 
-Definitions of jobs, pipelines, and notification destinations. They live in `config/` of the ops repository (see "Deployment" in the README). A sample for local development is in `packages/local-stack/config`. For the steps to add your first job, see [adding-a-job.md](adding-a-job.md). Changes are reviewed in a PR, and merging to main applies them to dev. stg and prd are updated with the `deploy` workflow. Definitions cannot be changed from the console or the API ([design.md](design.md) §4).
+Definitions of jobs, pipelines, and notification destinations. They live in `config/` of the ops repository (see [deployment.md](deployment.md)). A sample for local development is in `packages/local-stack/config`. For the steps to add your first job, see [adding-a-job.md](adding-a-job.md). Changes are reviewed in a PR, and merging to main applies them to dev. stg and prd are updated with the `deploy` workflow. Definitions cannot be changed from the console or the API ([design.md](design.md) §4).
 
 ```
 config/
@@ -46,7 +46,7 @@ metadata:
 spec:
   runner: lambda
   target:
-    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:jobs-daily-report
+    functionArn: arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:jobs-daily-report
   input: { reportType: daily } # Input passed to the job (default: {})
   timeoutSeconds: 600 # Default: 3600
   retry: { maxAttempts: 2, intervalSeconds: 30, backoffRate: 2 } # Default: no retry
@@ -75,8 +75,8 @@ An ECS Fargate job:
 spec:
   runner: ecs
   target:
-    clusterArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:cluster/jobs
-    taskDefinitionArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:task-definition/etl:3
+    clusterArn: arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:cluster/jobs
+    taskDefinitionArn: arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:task-definition/etl:3
     containerName: main
     subnets: [subnet-0123456789abcdef0]
     securityGroups: [sg-0123456789abcdef0]
@@ -141,7 +141,7 @@ metadata:
 spec:
   runner: lambda
   target:
-    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:job-jockey-${ENV}-retention
+    functionArn: arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:job-jockey-${ENV}-retention
   timeoutSeconds: 900 # The function's timeout. The rest carries over to the next run
   concurrency: { policy: skip, max: 1 }
   schedules:
@@ -230,6 +230,7 @@ metadata:
   name: dev
 spec:
   variables:
+    AWS_REGION: ap-northeast-1 # jojo init's retention job uses AWS_REGION and AWS_ACCOUNT_ID
     AWS_ACCOUNT_ID: "123456789012"
   jobs:
     daily-report:
