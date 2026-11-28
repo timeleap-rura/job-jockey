@@ -1,114 +1,116 @@
-# Job Jockey 設計ドキュメント (Draft)
+# Job Jockey Design Document (Draft)
 
-社内エンジニア向けの AWS 上のジョブスケジューラー。管理コンソールと API から、ジョブ/パイプラインの参照、手動実行、実行履歴・ログの参照ができる。ジョブ・スケジュール・パイプラインの定義はこのリポジトリの設定ファイルで宣言的に管理する。
+English | [日本語](design.ja.md)
 
-## 1. 決定事項
+A job scheduler on AWS for engineers in an organization. From the management console and the API, users can view jobs and pipelines, run them manually, and view execution history and logs. Job, schedule, and pipeline definitions are managed declaratively in config files in this repository.
 
-| 項目                        | 決定                                                                                                                                |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| リージョン                  | ap-northeast-1                                                                                                                      |
-| ネットワーク                | CloudFront (WAF で社内 IP / VPN egress IP に制限) → `/*` は S3、`/api/*` は OAC 付き Lambda Function URL → API Lambda               |
-| IdP                         | Google Workspace を Cognito User Pool に SAML フェデレーション                                                                      |
-| API のプログラム利用        | あり。Cognito の client credentials (M2M)                                                                                           |
-| CI                          | GitHub Actions。API を叩くジョブは WireGuard で社内 VPN に参加し、VPN の egress IP から CloudFront にアクセスする                   |
-| ジョブ登録                  | 各チームがデプロイした Lambda / ECS Task Definition の ARN を、このリポジトリの設定ファイルに登録する                               |
-| コンソール / API からの変更 | 永続的な変更は不可 (読み取り専用)。手動実行時のワンショットの上書き (input など) だけ許可し、その上書きは定義に保存しない           |
-| アカウント                  | ジョブは同一 AWS アカウント内。環境ごと (dev / stg / prd) に AWS アカウントを分ける                                                 |
-| 規模                        | まずは最小構成                                                                                                                      |
-| 同時実行制御                | ジョブごとに設定                                                                                                                    |
-| 依存関係                    | パイプライン (DAG) で定義する。fan-out と fan-in に対応                                                                             |
-| 通知                        | Slack Incoming Webhook。宛先はジョブ / パイプラインごとに指定                                                                       |
-| ログ                        | コンソールと API からジョブのログを参照できる                                                                                       |
-| IaC                         | Terraform                                                                                                                           |
-| API                         | TypeScript + Hono                                                                                                                   |
-| DB                          | Aurora DSQL。node-postgres + IAM 認証で接続する (§2.8)                                                                              |
-| ローカルでの AWS の再現     | ハイブリッド。AWS の呼び出しはポート (インターフェース) の背後に隠し、ローカルでは AWS 実装を MiniStack (MIT) に向けて動かす (§2.9) |
+## 1. Decisions
 
-## 2. アーキテクチャ
+| Item                          | Decision |
+| ----------------------------- | -------- |
+| Region                        | ap-northeast-1 |
+| Network                       | CloudFront (restricted by WAF to allowed IPs, such as office or VPN egress IPs) → `/*` goes to S3, `/api/*` goes to a Lambda Function URL with OAC → API Lambda |
+| IdP                           | Google Workspace federated into a Cognito User Pool via SAML |
+| Programmatic API use          | Yes. Cognito client credentials (M2M) |
+| CI                            | GitHub Actions. Jobs that call the API go through a VPN or similar and reach CloudFront from an egress IP allowed by WAF |
+| Job registration              | Each team registers the ARN of the Lambda / ECS Task Definition it deployed in a config file in this repository |
+| Changes from console / API    | No persistent changes (read-only). Only one-shot overrides on a manual run (input etc.) are allowed, and they are not saved to the definition |
+| Accounts                      | Jobs live in the same AWS account. Each environment (dev / stg / prd) has its own AWS account |
+| Scale                         | Start with a minimal setup |
+| Concurrency control           | Per job |
+| Dependencies                  | Defined as pipelines (DAG). Supports fan-out and fan-in |
+| Notifications                 | Slack Incoming Webhook. Destination set per job / pipeline |
+| Logs                          | Job logs can be viewed from the console and the API |
+| IaC                           | Terraform |
+| API                           | TypeScript + Hono |
+| DB                            | Aurora DSQL. Connected with node-postgres + IAM authentication (§2.8) |
+| Reproducing AWS locally       | Hybrid. AWS calls are hidden behind ports (interfaces); locally, the AWS implementations are pointed at MiniStack (MIT) (§2.9) |
+
+## 2. Architecture
 
 ```
-[Browser / GitHub Actions(WireGuard)] ─▶ CloudFront + WAF(IP制限) ─┬─ /*     ─▶ S3 (React SPA, OAC)
-                                                                   └─ /api/* ─▶ Function URL (OAC) ───────────▶ API Lambda (Hono)
+[Browser / GitHub Actions(VPN)]       ─▶ CloudFront + WAF(IP allowlist) ─┬─ /*     ─▶ S3 (React SPA, OAC)
+                                                                         └─ /api/* ─▶ Function URL (OAC) ─────▶ API Lambda (Hono)
                                                                                                                 │
- Cognito User Pool ◀─ SAML ─ Google Workspace                         JWT 検証 (aws-jwt-verify) ◀───────────────┤
-   ├ App client (SPA, PKCE)                                                                                     ├─▶ Aurora DSQL (node-postgres + IAM 認証)
+ Cognito User Pool ◀─ SAML ─ Google Workspace                 JWT verification (aws-jwt-verify) ◀───────────────┤
+   ├ App client (SPA, PKCE)                                                                                     ├─▶ Aurora DSQL (node-postgres + IAM auth)
    └ App client (M2M, client credentials, scopes)                                                               ├─▶ Step Functions (StartExecution / StopExecution)
-                                                                                                                └─▶ CloudWatch Logs (ジョブログ取得)
+                                                                                                                └─▶ CloudWatch Logs (fetch job logs)
 
-GitHub Actions ─(OIDC/IAM)─▶ config-apply Lambda ─▶ DSQL / EventBridge Scheduler   (設定の反映。VPN 不要)
+GitHub Actions ─(OIDC/IAM)─▶ config-apply Lambda ─▶ DSQL / EventBridge Scheduler   (applies config; no VPN needed)
 
-EventBridge Scheduler ─▶ Step Functions (Standard) "job-runner"       (ジョブ単体の実行)
-                     └─▶ pipeline-starter Lambda                       (パイプラインの実行。ノードは job-runner で動く)
+EventBridge Scheduler ─▶ Step Functions (Standard) "job-runner"       (single job runs)
+                     └─▶ pipeline-starter Lambda                       (pipeline runs; nodes run on job-runner)
 
-job-runner: Prepare ─▶ (Choice) ─┬─▶ lambda:invoke    ─┬─▶ FinishAttempt ─┬─▶ 成功
-                                 └─▶ ecs:runTask.sync ─┘                   ├─▶ Wait ─▶ (Choice へ戻ってリトライ)
-                                                                           └─▶ 失敗
+job-runner: Prepare ─▶ (Choice) ─┬─▶ lambda:invoke    ─┬─▶ FinishAttempt ──┬─▶ succeed
+                                 └─▶ ecs:runTask.sync ─┘                   ├─▶ Wait ─▶ (back to Choice to retry)
+                                                                           └─▶ fail
 
 Step Functions Execution Status Change ─▶ EventBridge Rule ─▶ orchestrator Lambda
-                                                                 ├─▶ DSQL (確定ステータス)
-                                                                 ├─▶ パイプラインの下流ノードの起動 (fan-in 評価)
+                                                                 ├─▶ DSQL (final status)
+                                                                 ├─▶ start downstream pipeline nodes (fan-in evaluation)
                                                                  └─▶ SQS ─▶ notifier Lambda ─▶ Slack Incoming Webhook
 
-reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検出・修復、取りこぼしたイベントの補正
+reconciler Lambda (periodic): detects and repairs drift between the DB and EventBridge Scheduler, corrects missed events
 ```
 
-### 2.1 ネットワーク / 認証
+### 2.1 Network / authentication
 
-- CloudFront は `/api/*` を API Lambda の Function URL (`AuthType=AWS_IAM`) に HTTPS で送る。Origin Access Control (OAC) がリクエストに SigV4 で署名し、Lambda の resource policy はこのディストリビューションからの呼び出し (`lambda:InvokeFunctionUrl`、Function URL 経由の `lambda:InvokeFunction`) だけを許可する。そのため Function URL を直接呼んでも 403 になり、入口は CloudFront (と WAF) だけになる。SPA と API が同一オリジンになるので CORS は不要。
-- OAC は署名を `Authorization` ヘッダに入れ、呼び出し元の Bearer トークンを上書きする。そこで `/api/*` の viewer request の CloudFront Function (`infra/modules/frontend/api-request.js`) がトークンを `X-Forwarded-Authorization` に移し、API はそちらを読む。このヘッダを付けられるのはこの関数だけで、`Authorization` がないリクエストの `X-Forwarded-Authorization` は消す (トークンは API で検証するので、偽装されても権限は増えない)。
-- CloudFront はボディのハッシュを計算できないので、`POST` のクライアントがボディの SHA-256 (hex) を `x-amz-content-sha256` で送る。ないか一致しなければ Function URL が 403 を返す。生成したクライアント (`packages/proto` の `createClient`) は自動で付ける。
-- VPC は持たない。Lambda は VPC 外で動き、AWS API (Step Functions、Logs など) と Aurora DSQL の公開エンドポイントに直接出るので、NAT Gateway や VPC Endpoint も不要。以前は CloudFront VPC Origin → Internal ALB → Lambda だったが、ALB の固定費と VPC / Internet Gateway をなくすために Function URL + OAC にした。
-- WAF: 社内 egress IP と VPN egress IP の IP set で allow し、それ以外は block。マネージドルール (Common / KnownBadInputs) も付ける。
-- 人の認証: Cognito Managed Login → Google Workspace SAML。SAML の group membership 属性を Pre Token Generation トリガーで `roles` claim に変換する。
-  - ロール: `operator` (手動実行・停止) / `viewer`。定義の変更は PR で行うので admin ロールは不要。
-- 機械の認証: Cognito resource server を作り、scope (`read`, `execute`) を持つ M2M クライアントを Terraform で払い出す。トークンは期限まで呼び出し側でキャッシュする (Cognito M2M はトークン発行ごとに課金されるため)。
-- API Lambda は Hono のミドルウェアで JWT を検証し、ユーザーの `roles` / クライアントの `scope` で認可する。
+- CloudFront sends `/api/*` over HTTPS to the API Lambda's Function URL (`AuthType=AWS_IAM`). Origin Access Control (OAC) signs the request with SigV4, and the Lambda resource policy allows calls only from this distribution (`lambda:InvokeFunctionUrl`, and `lambda:InvokeFunction` via the Function URL). Calling the Function URL directly returns 403, so CloudFront (and WAF) is the only entry point. The SPA and the API share one origin, so CORS is not needed.
+- OAC puts its signature in the `Authorization` header, overwriting the caller's Bearer token. So a viewer request CloudFront Function on `/api/*` (`infra/modules/frontend/api-request.js`) moves the token to `X-Forwarded-Authorization`, and the API reads that instead. Only this function can set the header; it drops `X-Forwarded-Authorization` from requests that have no `Authorization` (the API verifies the token, so spoofing it grants nothing).
+- CloudFront cannot compute the body hash, so `POST` clients send the body's SHA-256 (hex) in `x-amz-content-sha256`. If it is missing or does not match, the Function URL returns 403. The generated client (`createClient` in `packages/proto`) adds it automatically.
+- There is no VPC. Lambdas run outside a VPC and go directly to AWS APIs (Step Functions, Logs, etc.) and the public Aurora DSQL endpoint, so no NAT Gateway or VPC Endpoint is needed either. This used to be CloudFront VPC Origin → Internal ALB → Lambda; it moved to Function URL + OAC to drop the fixed cost of the ALB and the VPC / Internet Gateway.
+- WAF: allows an IP set of permitted egress IPs (office, VPN, etc., set by the deploying organization in `allowed_cidrs` in tfvars) and blocks everything else. Managed rules (Common / KnownBadInputs) are attached too.
+- Human authentication: Cognito Managed Login → Google Workspace SAML. A Pre Token Generation trigger turns the SAML group membership attribute into a `roles` claim.
+  - Roles: `operator` (manual runs, stops) / `viewer`. Definitions change through PRs, so no admin role is needed.
+- Machine authentication: a Cognito resource server is created, and M2M clients with scopes (`read`, `execute`) are issued by Terraform. Callers cache the token until it expires (Cognito M2M charges per token issued).
+- The API Lambda verifies the JWT in Hono middleware and authorizes by the user's `roles` / the client's `scope`.
 
-### 2.2 GitHub Actions からのアクセス
+### 2.2 Access from GitHub Actions
 
-- **設定の反映 (apply)**: VPN を使わず、OIDC で AssumeRole した IAM ロールで `config-apply` Lambda を直接 Invoke する。CloudFront を通らないので WAF の影響を受けず、M2M のトークンも要らない。
-- **API を叩くワークフロー** (他リポジトリからの手動実行など): WireGuard で社内 VPN に参加し、VPN の egress IP から CloudFront にアクセスする。
-  - WireGuard の peer は公開鍵で識別される。同じ鍵を並行実行するジョブで共有すると、endpoint が奪い合いになって通信が不安定になるので、次のどちらかで回避する。
-    - (a) `concurrency` group で、同じ peer を使うジョブを直列化する
-    - (b) peer を複数用意し、matrix などで割り当てる
-  - 秘密鍵は GitHub Environments の secret に置き、protection rule をかける。
-  - 将来的には ephemeral な鍵を発行できる仕組み (Tailscale など) も検討の余地がある。
-- Terraform の plan / apply は AWS API を叩くだけなので VPN は不要。DB マイグレーションも `migrate` Lambda が IAM 認証で DSQL につないで行うので不要 (§2.8)。
+- **Applying config (apply)**: no VPN. The workflow assumes an IAM role via OIDC and invokes the `config-apply` Lambda directly. It does not go through CloudFront, so WAF does not apply and no M2M token is needed.
+- **Workflows that call the API** (manual runs from other repositories, etc.): they must reach CloudFront from an egress IP allowed by WAF. For example, join the VPN with WireGuard and use the VPN's egress IP.
+  - With WireGuard, a peer is identified by its public key. If jobs running in parallel share the same key, they fight over the endpoint and the connection becomes unstable. Avoid this in one of two ways:
+    - (a) Serialize jobs that use the same peer with a `concurrency` group
+    - (b) Prepare multiple peers and assign them with a matrix or similar
+  - Keep the private key in a GitHub Environments secret with a protection rule.
+  - A mechanism that issues ephemeral keys (Tailscale, etc.) may be worth considering in the future.
+- Terraform plan / apply only calls AWS APIs, so no VPN is needed. DB migrations do not need it either, since the `migrate` Lambda connects to DSQL with IAM authentication (§2.8).
 
-### 2.3 ジョブの実行 (Step Functions)
+### 2.3 Running jobs (Step Functions)
 
-- ステートマシンは汎用の `job-runner` を 1 本 (Standard Workflow) にする。ジョブごとには作らない。定義は `infra/modules/runner/job-runner.asl.json`。
-- 入力: スケジュールからは `{ trigger: "scheduled", jobId, scheduleId, scheduledAt }`。手動実行 (とパイプラインのノード) は先に `executions` を `PENDING` で作り、`{ trigger: "manual" | "pipeline", executionId }` を渡す。実行名は execution の id にする (同名の実行は 90 日間作れないので二重起動を防げる。起動した側が直後に落ちても reconciler が ARN を割り出せる)。
-- `Prepare` (Lambda `runner-steps`): ジョブ定義を DB から解決し、スケジュールの `input` を重ねるか手動実行の上書きで置き換え、同時実行ポリシーを評価し (§2.4)、`executions` を `RUNNING` (または `SKIPPED`) にする。実際に使った定義は `job_snapshot` に保存する。Step Functions がこのステップをリトライしても結果は変わらない (同じ実行 ARN の execution があればそれを返す)。
-- `Run`: runner に応じて `lambda:invoke` または `ecs:runTask.sync`。タイムアウトは定義の値を `TimeoutSecondsPath` で使う。
-  - Lambda には `{ input, context: { executionId, jobName, trigger, scheduledAt, attempt, pipelineRunId, nodeId, traceparent } }` を渡す (`pipelineRunId`・`nodeId` はパイプラインのノードのときだけ値が入る。`traceparent` は §2.11)。
-  - ECS には環境変数 (`JOB_INPUT`、`TRACEPARENT` など) で渡し、タスクの `group` を `job-jockey:<execution id>` にする (実行中のタスクをログ取得のために探せるように)。Step Functions の ECS 連携は `startedBy` を受け付けないので、`group` を使う。終了コードが 0 以外なら失敗にする。
-- `FinishAttempt` (Lambda `runner-steps`): 試行の結果 (成功時の出力、失敗時のエラー、ログを探すための Lambda RequestId / ECS task ARN) を `executions.attempts` に記録し、成功・リトライ・失敗を決める。リトライの回数と間隔はジョブごとに違うので、ステートマシンの `Retry` ではなくここで決め、`Wait` で待って `Run` に戻る。
-- 確定ステータス: 成功・失敗・タイムアウトは `FinishAttempt` が記録する。停止 (`ABORTED`)、ステートマシン自体のタイムアウト、ステップの外での失敗 (`Prepare` が失敗したなど) は、**Execution Status Change イベント**を受ける orchestrator が記録する。どちらも確定済みの execution は上書きしない。イベントの取りこぼしは reconciler が `DescribeExecution` で補正する。
-- 停止: API が `StopExecution` を呼び、その場で結果を記録する (イベントを待たない)。誰が止めたかを `error.cause` に残す。
-- 権限の境界: Step Functions のロールが起動できるのは、タグ `job-jockey:managed=true` を持つ Lambda / Task Definition だけにする。`iam:PassRole` はパス `/job-jockey/` 配下のロールに限り、このシステム自身のロール (`/job-jockey/system/`) は明示的に拒否する。plan / apply 時にも同じ検証 (タグと、Task Definition のタスクロール・実行ロールのパス) をする。
+- There is a single generic `job-runner` state machine (Standard Workflow), not one per job. The definition is `infra/modules/runner/job-runner.asl.json`.
+- Input: from a schedule, `{ trigger: "scheduled", jobId, scheduleId, scheduledAt }`. Manual runs (and pipeline nodes) first create an `executions` row as `PENDING` and pass `{ trigger: "manual" | "pipeline", executionId }`. The execution name is the execution's id (an execution with the same name cannot be created for 90 days, which prevents double starts; if the starter crashes right after, the reconciler can still work out the ARN).
+- `Prepare` (Lambda `runner-steps`): resolves the job definition from the DB, layers the schedule's `input` on top or replaces it with the manual-run override, evaluates the concurrency policy (§2.4), and sets the `executions` row to `RUNNING` (or `SKIPPED`). The definition actually used is saved in `job_snapshot`. Retries of this step by Step Functions give the same result (if an execution with the same execution ARN exists, it is returned).
+- `Run`: `lambda:invoke` or `ecs:runTask.sync`, depending on the runner. The timeout comes from the definition via `TimeoutSecondsPath`.
+  - The Lambda receives `{ input, context: { executionId, jobName, trigger, scheduledAt, attempt, pipelineRunId, nodeId, traceparent } }` (`pipelineRunId` and `nodeId` are set only for pipeline nodes; for `traceparent` see §2.11).
+  - ECS receives them as environment variables (`JOB_INPUT`, `TRACEPARENT`, etc.), and the task's `group` is set to `job-jockey:<execution id>` (so running tasks can be found to fetch logs). The Step Functions ECS integration does not accept `startedBy`, so `group` is used. A non-zero exit code is a failure.
+- `FinishAttempt` (Lambda `runner-steps`): records the attempt's result (output on success, error on failure, and the Lambda RequestId / ECS task ARN for finding logs) in `executions.attempts`, and decides between success, retry, and failure. Retry count and interval differ per job, so they are decided here instead of in the state machine's `Retry`; the state machine waits in `Wait` and goes back to `Run`.
+- Final status: success, failure, and timeout are recorded by `FinishAttempt`. Stops (`ABORTED`), timeouts of the state machine itself, and failures outside the steps (e.g. `Prepare` failed) are recorded by the orchestrator, which receives **Execution Status Change events**. Neither overwrites an execution that is already final. The reconciler corrects missed events with `DescribeExecution`.
+- Stop: the API calls `StopExecution` and records the result right away (it does not wait for the event). Who stopped it is kept in `error.cause`.
+- Permission boundary: the Step Functions role can only start Lambdas / Task Definitions tagged `job-jockey:managed=true`. `iam:PassRole` is limited to roles under the path `/job-jockey/`, and this system's own roles (`/job-jockey/system/`) are explicitly denied. The same checks (the tag, and the paths of the Task Definition's task role and execution role) also run at plan / apply time.
 
-### 2.4 同時実行制御 (ジョブごと)
+### 2.4 Concurrency control (per job)
 
 ```yaml
 concurrency:
   policy: allow | skip | queue
   max: 1
-  maxWaitSeconds: 3600 # queue だけ。既定 3600
+  maxWaitSeconds: 3600 # queue only. Default 3600
 ```
 
-- `Prepare` で `SELECT ... FOR UPDATE` (ジョブ行ロック) を取り、実行中 (`RUNNING`) の件数を数える。同時に始まった実行どうしも互いを数えられる。
-- `allow`: 常に実行する (`max` は見ない)。
-- `skip`: 実行中が `max` 件以上なら、実行を `SKIPPED` として記録し、正常終了する。
-- `queue`: 空きがなければ、execution を `PENDING` のまま `queued_at` を記録し、`Queued` (Wait、20 秒) を経て `Prepare` に戻る。`Prepare` は毎回 `$$.Execution.Input` を読むので、何度戻っても同じ入力で判定できる。
-  - 空きは、待っている時間が長いものから順に渡す (自分より前の `queued_at` を持つ待ちの数 + 実行中の数 < `max` のときだけ実行する)。
-  - `maxWaitSeconds` を過ぎても空かなければ `SKIPPED` (`QueueTimeout`)。待っている間はジョブの `timeoutSeconds` に数えない。
-- パイプラインにも同じ設定を持たせる (パイプライン run 単位。pipeline-starter / API が `pipelines` 行をロックして、実行中の run を数える)。ノードの実行には、それぞれのジョブの設定も効く (ジョブの `skip` で飛ばされたノードは `SKIPPED`)。
-  - パイプラインの `queue`: 空きがなければ run を `PENDING` (`started_at` なし) で記録する。run が終わる (成功・失敗・停止・タイムアウト) たびに、同じ `pipelines` 行のロックの下で、古いものから空きの数だけ `RUNNING` にしてノードを起動する。`maxWaitSeconds` を過ぎた run は `SKIPPED` にする。取りこぼしは reconciler が拾う。待っている run は停止できる。
+- `Prepare` takes `SELECT ... FOR UPDATE` (a lock on the job row) and counts running (`RUNNING`) executions. Executions that start at the same time also count each other.
+- `allow`: always runs (`max` is ignored).
+- `skip`: if `max` or more are running, the execution is recorded as `SKIPPED` and ends normally.
+- `queue`: if there is no free slot, the execution stays `PENDING`, `queued_at` is recorded, and it goes through `Queued` (Wait, 20 seconds) back to `Prepare`. `Prepare` always reads `$$.Execution.Input`, so it decides on the same input however many times it loops.
+  - Free slots go to the longest-waiting first (it runs only when the number of waiting executions with an earlier `queued_at` + the number running < `max`).
+  - If no slot frees up within `maxWaitSeconds`, it becomes `SKIPPED` (`QueueTimeout`). Time spent waiting does not count toward the job's `timeoutSeconds`.
+- Pipelines have the same setting (per pipeline run; pipeline-starter / the API lock the `pipelines` row and count running runs). Each node's execution is also subject to its job's setting (a node skipped by the job's `skip` is `SKIPPED`).
+  - Pipeline `queue`: if there is no free slot, the run is recorded as `PENDING` (no `started_at`). Each time a run ends (success, failure, stop, timeout), under the lock on the same `pipelines` row, the oldest runs are set to `RUNNING`, as many as there are free slots, and their nodes are started. Runs past `maxWaitSeconds` become `SKIPPED`. The reconciler picks up anything missed. Waiting runs can be stopped.
 
-### 2.5 パイプライン (依存関係, fan-out / fan-in)
+### 2.5 Pipelines (dependencies, fan-out / fan-in)
 
-依存関係はパイプライン (DAG) として定義する。ジョブ単体の定義には依存を書かない。
+Dependencies are defined as pipelines (DAG). Single job definitions do not declare dependencies.
 
 ```yaml
 apiVersion: job-jockey/v1
@@ -144,55 +146,55 @@ spec:
       destination: data-platform-alerts
 ```
 
-**実行モデル: DB 上の状態機械 + イベント駆動**
+**Execution model: a state machine in the DB + event-driven**
 
-任意の DAG は Step Functions の Parallel / Map にきれいに対応しないため、ノードごとの状態は DB で管理する。各ノードの実行は `job-runner` に任せる (`packages/core/src/pipelines/`)。
-1. **開始**: スケジュールからは EventBridge Scheduler が `pipeline-starter` Lambda を `{ trigger: "scheduled", pipelineId, scheduleId, scheduledAt }` で起動する。手動実行は API が同じ処理を行う。`pipelines` 行をロックして同時実行ポリシーを評価し、`pipeline_runs` を 1 行 (`RUNNING`、または `SKIPPED`) と、全ノードを `pipeline_run_nodes` に `PENDING` で作る。実際に使った定義 (ノードとジョブの id、run の入力、タイムアウト) は `pipeline_snapshot` に保存する。
-   - Scheduler は少なくとも 1 回届ける (重複がありうる) ので、`(schedule_id, scheduled_at)` に一意制約を置き、2 回目は最初の run を返す。
-2. **前進 (advance)**: `pipeline_runs` の行を `SELECT ... FOR UPDATE` でロックし、1 トランザクションで次を行う。ロックするのは、複数の上流が同時に完了したときに下流を二重起動しないため。
-   - ノードの状態を execution の状態に合わせる。
-   - `PENDING` のノードのうち、上流の状態で決まるものを決める。起動するノードには execution を `PENDING` で作り、ノードを `RUNNING` にする。起動できないことが確定したノードは `UPSTREAM_FAILED` / `SKIPPED` にする (推移的に伝播させる)。
-   - 全ノードが終端状態になったら、run のステータスを確定させる。
-   - コミット後に、作った execution の job-runner を起動する (実行名 = execution の id)。起動前に `DescribeExecution` で確認するので、同じノードを 2 回起動しない。起動に失敗した execution は `PENDING` のまま残り、次の前進で起動される。
-3. **イベント**: ノードの job-runner 実行が終わると、orchestrator が Execution Status Change イベントを受け、確定ステータスを記録してから、その run を前進させる。orchestrator が失敗すると EventBridge が再実行する (前進は何度実行しても結果が同じ)。
-4. **停止 / タイムアウト**: run を `ABORTED` / `TIMED_OUT` にし、`PENDING` のノードを `ABORTED` にしてから、実行中のノードを `StopExecution` で止める。確定した run は前進しても何も起動しない。
-5. **reconciler**: 10 分ごとに、`timeoutSeconds` を過ぎた run をタイムアウトさせ、5 分以上更新のない `RUNNING` の run を前進させる (イベントの取りこぼし、起動に失敗したノード、reconciler 自身が確定させたノードの execution に対応する)。そのため、run のタイムアウトは最大で 10 分ほど遅れて効く。
+An arbitrary DAG does not map cleanly onto Step Functions Parallel / Map, so per-node state is kept in the DB. Each node's execution is handed to `job-runner` (`packages/core/src/pipelines/`).
+1. **Start**: from a schedule, EventBridge Scheduler invokes the `pipeline-starter` Lambda with `{ trigger: "scheduled", pipelineId, scheduleId, scheduledAt }`. For manual runs, the API does the same. It locks the `pipelines` row, evaluates the concurrency policy, and creates one `pipeline_runs` row (`RUNNING`, or `SKIPPED`) and all nodes in `pipeline_run_nodes` as `PENDING`. The definition actually used (node and job ids, run input, timeout) is saved in `pipeline_snapshot`.
+   - Scheduler delivers at least once (duplicates are possible), so `(schedule_id, scheduled_at)` has a unique constraint and the second delivery returns the first run.
+2. **Advance**: locks the `pipeline_runs` row with `SELECT ... FOR UPDATE` and does the following in one transaction. The lock prevents double-starting a downstream node when several upstream nodes finish at the same time.
+   - Sync each node's state with its execution's state.
+   - Resolve the `PENDING` nodes whose outcome is decided by their upstream states. For nodes to start, create an execution as `PENDING` and set the node to `RUNNING`. Nodes that can definitely not start become `UPSTREAM_FAILED` / `SKIPPED` (propagated transitively).
+   - When all nodes are in a terminal state, finalize the run's status.
+   - After commit, start job-runner for the created executions (execution name = the execution's id). It checks with `DescribeExecution` before starting, so the same node is not started twice. An execution that failed to start stays `PENDING` and is started by the next advance.
+3. **Events**: when a node's job-runner execution ends, the orchestrator receives the Execution Status Change event, records the final status, then advances the run. If the orchestrator fails, EventBridge retries it (advance gives the same result however many times it runs).
+4. **Stop / timeout**: set the run to `ABORTED` / `TIMED_OUT`, set `PENDING` nodes to `ABORTED`, then stop running nodes with `StopExecution`. Advancing a final run starts nothing.
+5. **reconciler**: every 10 minutes, times out runs past `timeoutSeconds` and advances `RUNNING` runs that have not been updated for 5 minutes or more (covering missed events, nodes that failed to start, and executions of nodes the reconciler itself finalized). So a run's timeout can take effect up to about 10 minutes late.
 
-`triggerRule` (上流の状態による判定):
+`triggerRule` (decision based on upstream states):
 
-| `triggerRule`        | 起動する                        | 起動しないことが確定する                                                                             |
-| -------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `all_success` (既定) | 全上流が `SUCCEEDED`            | 上流が 1 つでも失敗したら、他を待たずに `UPSTREAM_FAILED`。失敗はないが `SKIPPED` を含めば `SKIPPED` |
-| `all_done`           | 全上流が終端状態                | なし                                                                                                 |
-| `one_failed`         | 上流が 1 つでも失敗したら即座に | 全上流が終端状態で、失敗がなければ `SKIPPED`                                                         |
-- 「失敗」は `FAILED` / `TIMED_OUT` / `ABORTED` / `UPSTREAM_FAILED`。`SKIPPED` は成功でも失敗でもない。
-- run のステータス: 全ノードが終わった時点で、失敗したノードが 1 つでもあれば `FAILED` (`error.cause` に失敗したノード)、なければ `SUCCEEDED`。`one_failed` のノードで後始末をしても、run は `FAILED` になる。停止は `ABORTED`、タイムアウトは `TIMED_OUT`、同時実行ポリシーで飛ばされたら `SKIPPED`。
-- ノードの入力: ジョブの `input` → ノードの `input` → run の入力 (スケジュールの `input`、手動実行の `override.input`) の順に浅くマージする。run の入力は全ノードに渡る。日付などはジョブ側で `context.scheduledAt` (run の予定時刻) から求める (テンプレート展開はしない)。
-- apply 時に、循環の検出、存在しないジョブやノードの参照、未知の `triggerRule` を検証する。
-- **失敗したノードからの再実行** (`POST /pipeline-runs/{id}/retry`): 失敗・タイムアウト・停止した run を元に、新しい run を作る (`retry_of` に元の run)。定義と入力は元の run のスナップショットを使い、元の run で `SUCCEEDED` だったノードは、その execution を引き継いで `SUCCEEDED` にする。それ以外のノード (`SKIPPED` を含む) は判定し直す。同時実行ポリシーは通常の run と同じく効く。ジョブ自体の定義は実行時の最新を使うので、ジョブを直してから再実行できる。
+| `triggerRule`           | Starts when                         | Definitely does not start when |
+| ----------------------- | ----------------------------------- | ------------------------------ |
+| `all_success` (default) | All upstream nodes are `SUCCEEDED`  | `UPSTREAM_FAILED` as soon as any upstream fails, without waiting for the rest. `SKIPPED` if none failed but any is `SKIPPED` |
+| `all_done`              | All upstream nodes are terminal     | Never |
+| `one_failed`            | Immediately when any upstream fails | `SKIPPED` if all upstream nodes are terminal and none failed |
+- "Failed" means `FAILED` / `TIMED_OUT` / `ABORTED` / `UPSTREAM_FAILED`. `SKIPPED` is neither success nor failure.
+- Run status: once all nodes are done, `FAILED` if any node failed (the failed nodes go in `error.cause`), otherwise `SUCCEEDED`. A run is still `FAILED` even if a `one_failed` node cleans up. A stop is `ABORTED`, a timeout is `TIMED_OUT`, and a run skipped by the concurrency policy is `SKIPPED`.
+- Node input: a shallow merge of the job's `input` → the node's `input` → the run input (the schedule's `input`, or the manual run's `override.input`), in that order. The run input goes to every node. Dates and the like are derived by the job from `context.scheduledAt` (the run's scheduled time) (no template expansion).
+- At apply time, cycles, references to nonexistent jobs or nodes, and unknown `triggerRule` values are validated.
+- **Retry from failed nodes** (`POST /pipeline-runs/{id}/retry`): creates a new run from a failed, timed-out, or stopped run (`retry_of` points to the original run). The definition and input come from the original run's snapshot. Nodes that were `SUCCEEDED` in the original run take over that execution and become `SUCCEEDED`. All other nodes (including `SKIPPED`) are decided again. The concurrency policy applies as for a normal run. The job definitions themselves are the latest at run time, so a job can be fixed before retrying.
 
-### 2.6 ログ
+### 2.6 Logs
 
-- Lambda: 関数のロググループ (定義で上書き可、デフォルト `/aws/lambda/<name>`) を `FilterLogEvents` で読む。全試行の RequestId が分かっていれば (AWS で成功した試行) RequestId で絞り込み、そうでなければ (失敗した試行、実行中、MiniStack) 実行の開始〜終了の時間帯で絞り込む。後者では、同じ関数の別の呼び出しのログも混ざりうる。JSON ログ形式を推奨する。
-- ECS: Task Definition の `logConfiguration` (awslogs) から、ロググループと stream (`<prefix>/<container>/<taskId>`) を確定させる。タスクは試行の記録 (終了後) と、実行中はタスク定義のファミリーで `ListTasks` したうえで `DescribeTasks` の `group` が `job-jockey:<execution id>` のもの、から求める (`ListTasks` は group で絞り込めないため)。
-- API: `GET /api/v1/executions/{id}/logs?nextToken=&since=` で先頭から前向きにページング。`nextToken` は最初のページの条件を持ち、その execution のロググループ・stream・時間帯の内側に限って受け付ける (クライアントが細工して他のログを読めないように)。
-- `?tail=true` で末尾の 50 件、続けて `?olderToken=` でそれより前の 200 件ずつを後ろ向きに読む。CloudWatch Logs は前向きにしか読めないので、カーソルの直前で数ページに収まり十分な件数がある時間帯を探す (直前 1 分から始め、少なければ広げ、多すぎれば狭める)。見つからないほど密な区間は、ページを読み進めつつ末尾の件数だけを残す。`olderToken` は時刻 (と同じミリ秒で読み済みの件数) だけを持ち、時間帯はサーバ側で求め直すので、execution の外は読めない。
-- コンソールは末尾を表示し、古い方は「Load older」で読む。実行中は `since` でポーリングして追従表示する。保持するのは新しい方から 5,000 件までで、超えた分は古い方から捨てる (長時間動くジョブでもブラウザのメモリが増え続けないように)。
+- Lambda: reads the function's log group (overridable in the definition, default `/aws/lambda/<name>`) with `FilterLogEvents`. If the RequestIds of all attempts are known (attempts that succeeded on AWS), it filters by RequestId; otherwise (failed attempts, still running, MiniStack) it filters by the time range from the execution's start to its end. In the latter case, logs from other invocations of the same function may be mixed in. The JSON log format is recommended.
+- ECS: the log group and stream (`<prefix>/<container>/<taskId>`) are determined from the Task Definition's `logConfiguration` (awslogs). The task is found from the attempt records (after it ends), or while running, by `ListTasks` on the task definition family and then picking the one whose `DescribeTasks` `group` is `job-jockey:<execution id>` (`ListTasks` cannot filter by group).
+- API: `GET /api/v1/executions/{id}/logs?nextToken=&since=` pages forward from the start. `nextToken` carries the conditions of the first page and is accepted only within that execution's log group, stream, and time range (so a client cannot tamper with it to read other logs).
+- `?tail=true` reads the last 50 events, then `?olderToken=` reads backward 200 events at a time before that. CloudWatch Logs can only read forward, so it searches for a time range just before the cursor that fits in a few pages and has enough events (start with the last minute, widen if too few, narrow if too many). For sections too dense to find such a range, it reads through the pages and keeps only the last events. `olderToken` holds only a timestamp (and the number of events already read in the same millisecond); the server recomputes the time range, so nothing outside the execution can be read.
+- The console shows the tail and loads older logs with "Load older". While running, it polls with `since` and follows. It keeps up to 5,000 events, newest first, and drops the oldest beyond that (so browser memory does not keep growing for long-running jobs).
 
-### 2.7 通知
+### 2.7 Notifications
 
-- Incoming Webhook の URL は 1 チャンネルに紐づく。設定ファイルでは、宛先を名前付きの `NotificationDestination` として定義し、ジョブ / パイプラインからは名前で参照する。
-- Webhook の URL はリポジトリに置かない。Secrets Manager (`job-jockey/slack/<destination>`) に格納し、設定ファイルにはシークレット名だけを書く。値の投入は手動か別途の運用手順で行う。
-- 通知イベントは `failure` (`FAILED`) / `success` (`SUCCEEDED`) / `timeout` (`TIMED_OUT`) / `skipped` (`SKIPPED`) / `long_running`。`ABORTED` (人が止めた、または run の停止・タイムアウトに巻き込まれた) は通知しない。
-  - ジョブの通知設定は、そのジョブの execution すべて (パイプラインのノードを含む) に効く。パイプラインの設定は run の結果に効く。
-  - `long_running` は宛先ごとに `longRunningAfterSeconds` を持ち、実行中の execution / run が `started_at` からその時間を過ぎたら 1 回送る。判定は reconciler (10 分ごと) なので、その分遅れる。
-- 経路: 生産者 → SQS → notifier Lambda → Slack。リトライと DLQ は SQS で持つ (5 回で DLQ。notifier は失敗したメッセージだけを返す `ReportBatchItemFailures`)。notifier は VPC 外で動かす。
-- **生産者**: 個々のイベントではなく、DB を掃除する (`packages/core/src/notifications`)。終了した (`finished_at` がある) のに `notified_at` が空の execution / run を、条件付き UPDATE で `notified_at` を立てて確保してから、メッセージを SQS に送る。送れなければ確保を戻す。
-  - orchestrator がイベントのたびに、reconciler が 10 分ごとに掃除する。これで、job-runner・停止・reconciler・queue のタイムアウトなど、どの経路で終わっても同じコードで 1 回だけ通知される (API だけで終わったもの、たとえば手動の停止で飛ばされた queue の run は、次の掃除まで遅れる)。
-  - `long_running` は `long_running_notified` (送ったしきい値の配列) を同じく条件付きで更新して確保する。
-  - 通知の仕組みを入れる前に終わっていた行は、マイグレーションで通知済みにする (デプロイ直後に過去分を送らない)。
-- メッセージ: `:x: Job *daily-report* FAILED after 3m` のような 1 行目、エラーの要約 (引用)、コンソールへのリンク (`CONSOLE_URL`)。
-- ローカル: `local-stack` が `/__dev/slack` で Webhook の代わりに受けてログに出す。MiniStack の中の notifier は `host.docker.internal` 経由で届く (compose.yaml の `extra_hosts`)。
+- An Incoming Webhook URL is tied to one channel. In the config files, destinations are defined as named `NotificationDestination`s, and jobs / pipelines reference them by name.
+- Webhook URLs are not kept in the repository. They are stored in Secrets Manager (`job-jockey/slack/<destination>`), and the config files contain only the secret name. Values are put in manually or by a separate operational procedure.
+- Notification events are `failure` (`FAILED`) / `success` (`SUCCEEDED`) / `timeout` (`TIMED_OUT`) / `skipped` (`SKIPPED`) / `long_running`. `ABORTED` (stopped by a person, or caught up in a run's stop or timeout) is not notified.
+  - A job's notification settings apply to all of that job's executions (including pipeline nodes). A pipeline's settings apply to the run's result.
+  - `long_running` has `longRunningAfterSeconds` per destination, and is sent once when a running execution / run passes that time since `started_at`. The check is done by the reconciler (every 10 minutes), so it is late by up to that much.
+- Path: producer → SQS → notifier Lambda → Slack. Retries and the DLQ are handled by SQS (DLQ after 5 attempts; the notifier returns only the failed messages with `ReportBatchItemFailures`). The notifier runs outside a VPC.
+- **Producer**: instead of reacting to individual events, it sweeps the DB (`packages/core/src/notifications`). For executions / runs that have ended (have `finished_at`) but have an empty `notified_at`, it claims them by setting `notified_at` with a conditional UPDATE, then sends the message to SQS. If sending fails, the claim is reverted.
+  - The orchestrator sweeps on every event, and the reconciler every 10 minutes. This way, however it ends (job-runner, stop, reconciler, queue timeout, etc.), the same code notifies exactly once (things that end only through the API, such as a queued run skipped by a manual stop, are delayed until the next sweep).
+  - `long_running` is claimed the same way by conditionally updating `long_running_notified` (an array of thresholds already sent).
+  - Rows that had ended before the notification mechanism was introduced are marked as notified by a migration (so past ones are not sent right after deploy).
+- Message: a first line like `:x: Job *daily-report* FAILED after 3m`, an error summary (quoted), and a link to the console (`CONSOLE_URL`).
+- Local: `local-stack` receives at `/__dev/slack` in place of the Webhook and logs it. The notifier inside MiniStack reaches it via `host.docker.internal` (`extra_hosts` in compose.yaml).
 
 ```yaml
 apiVersion: job-jockey/v1
@@ -201,207 +203,205 @@ metadata:
   name: data-platform-alerts
 spec:
   slack:
-    webhookSecret: job-jockey/slack/data-platform-alerts # 値は Secrets Manager
-    channelLabel: "#data-platform-alerts" # 表示用
+    webhookSecret: job-jockey/slack/data-platform-alerts # value lives in Secrets Manager
+    channelLabel: "#data-platform-alerts" # for display
 ```
 
 ### 2.8 DB
 
-- Aurora DSQL (PostgreSQL 16 互換のサーバーレス DB、`infra/modules/database`)。課金は使った分 (DPU) とストレージだけで、容量の設定も停止・再開もない。
-- アクセスは node-postgres + Drizzle ORM (`packages/core/src/db/client.ts`)。パスワードの代わりに IAM 認証トークン (`@aws-sdk/dsql-signer`、DB ロール `admin`、IAM の `dsql:DbConnectAdmin`) を使い、公開エンドポイントに TLS でつなぐ。Lambda は VPC の外のままでよい。DSQL は接続を 1 時間で切るので、50 分で張り替える。
-- 同時実行制御は楽観的 (OCC)。競合した側のトランザクションは commit 時に 40001 で失敗するので、`createDb` がトランザクションごと (トランザクションの外の文は文ごと) 最大 8 回までやり直す。そのため、トランザクションのコールバックには DB 以外の副作用 (span の記録、AWS の呼び出し) を書かない。
-  - DSQL は `SELECT ... FOR UPDATE` を書き込みとして扱う。ジョブ行・パイプライン行・`locks` 行による直列化 (§2.4、config-apply) は、後から commit した側が失敗してやり直すことで効く。ローカルの PostgreSQL (read committed) では、行ロックで待たせて同じことをする。repeatable read にすると、ロックを待った後も古いスナップショットのまま進んでしまうので使わない。
-- DSQL にないものは使わない。enum 型は CHECK 付きの text に、`uuidv7()` はアプリで作る id (`db/uuid.ts`) に、advisory lock は `locks` テーブルの行の FOR UPDATE に置き換える。`SKIP LOCKED` とシーケンスも使わない。1 トランザクションで変更できるのは 3,000 行までなので、一括の削除はそれ以下に分ける。
-- マイグレーションは drizzle-kit で生成し、CI から Invoke する `migrate` Lambda が独自のマイグレーター (`packages/core/src/db/migrate.ts`) で当てる。
-  - DSQL は DDL を 1 文ずつ別のトランザクションで実行し、DDL と DML を混ぜられない。そこで 1 文ずつ当てて、どこまで当てたかを `job_jockey_migrations` に記録する。途中で失敗しても、続きから再開できる。
-  - DSQL 向けには、インデックスを `CREATE INDEX ASYNC IF NOT EXISTS` にして作り終わるまで待ち (`CALL sys.wait_for_job`。記録する前に失敗した試行で作られていれば、有効かを確かめて先に進む)、既存のテーブルへの外部キーは `NOT VALID` で足す。
-  - DSQL が対応していない構文は、ユニットテストですべてのマイグレーションについて検出する。
-- **保持期間**: `retention` Lambda が次を行う (`packages/core/src/retention`、`infra/modules/retention`)。job-jockey 自身のジョブ `job-jockey-retention` として毎日 03:00 JST に動く。関数にはタグ `job-jockey:managed=true` を付け、EventBridge のルールは持たない。実行の履歴・手動実行はほかのジョブと同じようにコンソールで扱える。
-  - 定義はほかのジョブと同じく運用リポジトリの `config/` に置く。動いているものはすべて `config/` にある状態を保つため、暗黙に足すことはしない。`jojo init` がファイルを書き出し (`packages/core/src/config/system.ts`)、運用リポジトリにコミットする。
-  - 載せ忘れると実行履歴が溜まり続けるので、config-apply / config-plan は retention 関数 (Terraform が `RETENTION_FUNCTION_ARN` で渡す) を動かすジョブがない config をエラーにする。名前は問わない。`jojo validate` は AWS に触れず関数を知らないので、この検査はしない (PR の `jojo diff` で分かる)。
-  - reconciler は job-jockey 自身から起動しない。スケジューラや job-runner が壊れたときに直す役なので、それらに頼ると一緒に止まる (EventBridge のルールのまま)。
-  - `idempotency_keys` のうち 7 日 (`IDEMPOTENCY_KEY_RETENTION_DAYS`) より前のものを消す。キーが意味を持つのは同じリクエストの再送の間だけなので、書き出さない。完了しなかったリクエストのキー (`pending`) も同じく消える。
-  - 終了してから 180 日 (`EXECUTION_RETENTION_DAYS`、stack の `execution_retention_days`) を過ぎた execution と pipeline run を、アーカイブ用のバケットに書き出してから消す。パイプラインのノードの execution は run と一緒に扱う。
-  - 再実行 (`retry_of`) は、成功したノードの execution を前の run から引き継ぐので、元の run と、そこから再実行された run (再帰的に) をひとまとまりにする。まとまりの run とその execution がすべて期限より前に終わったときだけ消す。
-  - 書き出し先は `<テーブル>/<yyyy>/<mm>/<dd>/<先頭の行の id>.jsonl.gz` (日付は先頭の行の `created_at`)。1 行が 1 レコードの gzip した JSON Lines で、列名は Drizzle のプロパティ名 (camelCase)。書き出した後に消せなかったときは、次の回に同じ行を同じキーへ書き直す。Athena などで読むときは `id` で重複を除く。
-  - バケットは非公開。30 日後に Glacier Instant Retrieval に移す。既定では消さない (stack の `archive_expiration_days` で期限を付けられる)。
-  - 消えた execution / run は、API が 404 ではなく 410 を返し、コンソールは「Archived」と表示する。API も保持期間 (`EXECUTION_RETENTION_DAYS`) を受け取り、DB にない id のうち、UUIDv7 に入っている作成時刻が保持期間より前のものをアーカイブ済みとみなす (作成より前に終わることはないので、期限より後に作られたものは消えていない)。存在しなかった id でも、その時刻が古ければアーカイブ済みと答える。監査ログの `resource_id` はそのまま残る。
-  - execution は 1 行が大きくなりうるので 10 行ずつ読む。DSQL の 3,000 行の上限に収めるため、Idempotency-Key は 1,000 件ずつ、run のまとまりは行数が収まる数ずつ消す (1 つのまとまりだけで超えるときはエラーにする。分けて消すと、半分だけアーカイブされた状態になるため)。Lambda のタイムアウト (15 分) の 1 分前になったら新しいまとまりを始めずに終わり、残りは次の回に回す。
-  - ローカルでは定期実行せず、`pnpm dev:retention` で同じ処理を動かす (MiniStack のバケット `job-jockey-local-archive`)。
+- Aurora DSQL (a PostgreSQL 16 compatible serverless DB, `infra/modules/database`). It charges only for usage (DPU) and storage, with no capacity settings and no stop / resume.
+- Access is via node-postgres + Drizzle ORM (`packages/core/src/db/client.ts`). Instead of a password it uses an IAM auth token (`@aws-sdk/dsql-signer`, DB role `admin`, IAM `dsql:DbConnectAdmin`) and connects to the public endpoint over TLS. Lambdas can stay outside a VPC. DSQL drops connections after 1 hour, so they are reopened every 50 minutes.
+- Concurrency control is optimistic (OCC). The losing transaction fails at commit with 40001, so `createDb` retries each transaction (and each statement outside a transaction) up to 8 times. So transaction callbacks must not contain non-DB side effects (recording spans, AWS calls).
+  - DSQL treats `SELECT ... FOR UPDATE` as a write. Serialization by job rows, pipeline rows, and `locks` rows (§2.4, config-apply) works because the side that commits later fails and retries. Local PostgreSQL (read committed) achieves the same by making the other side wait on the row lock. Repeatable read is not used, since after waiting for the lock it would carry on with the old snapshot.
+- Nothing DSQL lacks is used. Enum types are replaced with text plus CHECK, `uuidv7()` with ids generated in the app (`db/uuid.ts`), and advisory locks with FOR UPDATE on rows in the `locks` table. `SKIP LOCKED` and sequences are not used either. One transaction can modify at most 3,000 rows, so bulk deletes are split below that.
+- Migrations are generated with drizzle-kit and applied by the `migrate` Lambda, invoked from CI, using a custom migrator (`packages/core/src/db/migrate.ts`).
+  - DSQL runs each DDL statement in its own transaction and cannot mix DDL and DML. So statements are applied one at a time, and progress is recorded in `job_jockey_migrations`. If it fails midway, it resumes from where it stopped.
+  - For DSQL, indexes become `CREATE INDEX ASYNC IF NOT EXISTS` and it waits until they are built (`CALL sys.wait_for_job`; if one was created by an attempt that failed before recording, it checks that the index is valid and moves on), and foreign keys to existing tables are added with `NOT VALID`.
+  - Syntax DSQL does not support is detected for every migration by a unit test.
+- **Retention**: the `retention` Lambda does the following (`packages/core/src/retention`, `infra/modules/retention`). It runs daily at 03:00 JST as job-jockey's own job `job-jockey-retention`. The function is tagged `job-jockey:managed=true` and has no EventBridge rule. Its run history and manual runs are handled in the console like any other job.
+  - Its definition lives in `config/` of the ops repository like any other job. To keep everything that runs in `config/`, it is not added implicitly. `jojo init` writes the file (`packages/core/src/config/system.ts`), and it is committed to the ops repository.
+  - If it is left out, execution history keeps piling up, so config-apply / config-plan reject a config with no job that runs the retention function (passed in by Terraform as `RETENTION_FUNCTION_ARN`). The name does not matter. `jojo validate` does not touch AWS and does not know the function, so it skips this check (the PR's `jojo diff` shows it).
+  - The reconciler is not started by job-jockey itself. Its role is to fix things when the scheduler or job-runner breaks, so depending on them would make it stop with them (it stays an EventBridge rule).
+  - Deletes `idempotency_keys` older than 7 days (`IDEMPOTENCY_KEY_RETENTION_DAYS`). A key only matters while the same request is being resent, so they are not archived. Keys of requests that never completed (`pending`) are deleted the same way.
+  - Executions and pipeline runs more than 180 days (`EXECUTION_RETENTION_DAYS`, `execution_retention_days` in the stack) past their end are written to the archive bucket, then deleted. Executions of pipeline nodes are handled together with their run.
+  - A retry (`retry_of`) takes over the executions of succeeded nodes from the previous run, so the original run and the runs retried from it (recursively) form one group. A group is deleted only when all its runs and their executions ended before the cutoff.
+  - The destination is `<table>/<yyyy>/<mm>/<dd>/<id of the first row>.jsonl.gz` (the date is the first row's `created_at`). It is gzipped JSON Lines with one record per line, and the column names are the Drizzle property names (camelCase). If deletion fails after writing, the next run rewrites the same rows to the same key. When reading with Athena or similar, deduplicate by `id`.
+  - The bucket is private. Objects move to Glacier Instant Retrieval after 30 days. By default they are never deleted (an expiration can be set with `archive_expiration_days` in the stack).
+  - For deleted executions / runs, the API returns 410 instead of 404, and the console shows "Archived". The API also receives the retention period (`EXECUTION_RETENTION_DAYS`) and treats an id that is not in the DB as archived if the creation time embedded in its UUIDv7 is older than the retention period (nothing can end before it is created, so anything created after the cutoff has not been deleted). Even an id that never existed is reported as archived if its time is old enough. `resource_id` in the audit log is left as is.
+  - An execution row can be large, so they are read 10 rows at a time. To stay within DSQL's 3,000-row limit, Idempotency-Keys are deleted 1,000 at a time, and run groups as many at a time as fit in the row count (a single group that exceeds it is an error, since deleting it in parts would leave it half archived). One minute before the Lambda timeout (15 minutes), it stops without starting a new group and leaves the rest for the next run.
+  - Locally it is not scheduled; `pnpm dev:retention` runs the same process (MiniStack bucket `job-jockey-local-archive`).
 
-### 2.9 ローカル開発環境
+### 2.9 Local development environment
 
-AWS アカウントなしで開発できることを必須とする。`pnpm dev` で次をまとめて起動する。
+Development without an AWS account is a requirement. `pnpm dev` starts the following together.
 
-| 役割       | ローカル                                                                                           | AWS                               |
-| ---------- | -------------------------------------------------------------------------------------------------- | --------------------------------- |
-| コンソール | Vite (HMR)                                                                                         | S3 + CloudFront                   |
-| API        | `packages/local-stack` (Node.js、`--watch` で自動再起動)                                           | Function URL → Lambda             |
-| 認証       | モック OIDC。Cognito のアクセストークンと同じ形の claim を発行し、ユーザーとロールを切り替えられる | Cognito + Google SAML             |
-| DB         | Docker Compose の PostgreSQL 16 (node-postgres)                                                    | Aurora DSQL (node-postgres + IAM) |
-| AWS        | Docker Compose の MiniStack。`infra/envs/local` を Terraform で apply する (下記)                  | 各サービス                        |
-| 設定       | `packages/local-stack/config` のサンプル設定を `jojo --local` で反映する                           | `config/` を config-apply で反映  |
-- DB ドライバーは `DATABASE_URL` の有無で切り替える (`packages/core/src/db/client.ts`)。アプリのコードは共通の `Db` 型だけに依存させる。
-- `infra/envs/local` は、本番と同じ `scheduler` モジュール (Scheduler グループ、ロール、DLQ) と `runner` モジュール (job-runner ステートマシン、`runner-steps`・`orchestrator`・`pipeline-starter` の Lambda、イベントルール)、`notifications` モジュール (キュー、DLQ、notifier) に、サンプルのジョブ用 Lambda とシークレットを加えたもの。Lambda のバンドルは `pnpm dev` が先にビルドする。config-apply などの Lambda はデプロイせず、`jojo --local` が同じコード (`packages/core` の config サービス) をプロセス内で動かす。
-- ローカルの API (local-stack) は、AWS アダプターを MiniStack に向けて手動実行・停止・ログ取得を行う。サンプル設定のジョブ `extract` は 5 分ごとにスケジュールで実行される。パイプライン `sample-etl` (2 つの `extract` が `load` に fan-in) は手動実行できる。
-- e2e (`e2e/`) も同じ local-stack を使う。CI では、ブラウザ e2e を開発環境 (`pnpm dev`) に対しても実行し、開発環境が壊れていないことを担保する。
+| Role     | Local | AWS |
+| -------- | ----- | --- |
+| Console  | Vite (HMR) | S3 + CloudFront |
+| API      | `packages/local-stack` (Node.js, auto-restarts with `--watch`) | Function URL → Lambda |
+| Auth     | Mock OIDC. Issues claims shaped like Cognito access tokens, with switchable users and roles | Cognito + Google SAML |
+| DB       | PostgreSQL 16 in Docker Compose (node-postgres) | Aurora DSQL (node-postgres + IAM) |
+| AWS      | MiniStack in Docker Compose. `infra/envs/local` is applied with Terraform (below) | Each service |
+| Config   | The sample config in `packages/local-stack/config` is applied with `jojo --local` | `config/` is applied by config-apply |
+- The DB driver is switched by whether `DATABASE_URL` is set (`packages/core/src/db/client.ts`). App code depends only on the shared `Db` type.
+- `infra/envs/local` is the same `scheduler` module (Scheduler group, roles, DLQ), `runner` module (job-runner state machine, the `runner-steps`, `orchestrator`, and `pipeline-starter` Lambdas, event rules), and `notifications` module (queue, DLQ, notifier) as production, plus Lambdas for sample jobs and secrets. `pnpm dev` builds the Lambda bundles first. config-apply and similar Lambdas are not deployed; `jojo --local` runs the same code (the config service in `packages/core`) in-process.
+- The local API (local-stack) points the AWS adapters at MiniStack for manual runs, stops, and log fetching. The sample config's job `extract` runs on a schedule every 5 minutes. The pipeline `sample-etl` (two `extract`s fan in to `load`) can be run manually.
+- e2e (`e2e/`) uses the same local-stack. In CI, browser e2e also runs against the development environment (`pnpm dev`) to make sure it is not broken.
 
-#### AWS サービスの再現 (マイルストーン2以降): ハイブリッド戦略
+#### Reproducing AWS services (milestone 2 onward): hybrid strategy
 
-EventBridge Scheduler / Step Functions / CloudWatch Logs / SQS / Secrets Manager / Lambda / ECS への依存は、次の 2 層で扱う。
-1. **ポート (抽象化)**: ドメインロジック (`packages/core`) は AWS SDK に直接依存せず、ポートとなるインターフェースだけに依存する。
-   - `ScheduleRegistry`: スケジュールの作成・更新・削除・一覧 (EventBridge Scheduler)
-   - `WorkflowEngine`: 実行の開始・停止・状態取得 (Step Functions)
-   - `LogStore`: ジョブのログの取得 (CloudWatch Logs)
-   - `EventQueue`: 通知イベントの送信 (SQS)
-   - `SecretStore`: Webhook URL などの取得 (Secrets Manager)
-   - `ResourceInspector`: 設定ファイルの ARN の存在とタグの確認 (Lambda / ECS)
-2. **アダプター**: ポートごとに AWS SDK を使う実装を 1 つだけ持つ (`aws` アダプター)。ローカルでも同じ実装を使い、`AWS_ENDPOINT_URL` で [MiniStack](https://github.com/ministackorg/ministack) に向ける。ローカル専用の実装は持たない。
+Dependencies on EventBridge Scheduler / Step Functions / CloudWatch Logs / SQS / Secrets Manager / Lambda / ECS are handled in two layers.
+1. **Ports (abstraction)**: domain logic (`packages/core`) does not depend on the AWS SDK directly, only on interfaces that serve as ports.
+   - `ScheduleRegistry`: create, update, delete, and list schedules (EventBridge Scheduler)
+   - `WorkflowEngine`: start, stop, and get the status of executions (Step Functions)
+   - `LogStore`: fetch job logs (CloudWatch Logs)
+   - `EventQueue`: send notification events (SQS)
+   - `SecretStore`: fetch Webhook URLs etc. (Secrets Manager)
+   - `ResourceInspector`: check that ARNs in config files exist and have the tags (Lambda / ECS)
+2. **Adapters**: each port has exactly one implementation, using the AWS SDK (the `aws` adapter). The same implementation is used locally, pointed at [MiniStack](https://github.com/ministackorg/ministack) with `AWS_ENDPOINT_URL`. There are no local-only implementations.
 
-これにより:
-- **ユニットテスト** はポートのインメモリ実装 (`packages/core` の testing 用エクスポート) で書く。AWS SDK のモックは使わない。
-- **アダプターのテスト** は testcontainers で MiniStack を立てて、実際の API を叩く (e2e の integration)。
-- **ローカル開発** (`pnpm dev`) では、MiniStack 上の Scheduler が実際に Step Functions を起動し、ジョブ (Lambda) が動くところまで通しで確認できる。MiniStack 上のリソース (ステートマシン、Scheduler グループ、キューなど) は、本番と同じ Terraform モジュールを MiniStack に apply して作る。ステートマシンの定義がずれないようにするため。
-- **クラウドの移行** が必要になった場合は、アダプターを差し替えればよい。
+As a result:
+- **Unit tests** are written against in-memory implementations of the ports (the testing exports of `packages/core`). AWS SDK mocks are not used.
+- **Adapter tests** start MiniStack with testcontainers and call the real APIs (the e2e integration tests).
+- **Local development** (`pnpm dev`) can be checked end to end: the Scheduler on MiniStack actually starts Step Functions, and the job (Lambda) runs. Resources on MiniStack (state machine, Scheduler group, queues, etc.) are created by applying the same Terraform modules as production to MiniStack, so the state machine definition does not drift.
+- **Moving to another cloud**, if it becomes necessary, is a matter of swapping the adapters.
 
-エミュレーターを使わないもの:
-- 認証: 引き続きモック OIDC を使う (Google SAML はどのエミュレーターでも再現できないため)。
-- DB: PostgreSQL 16 (DSQL の互換バージョン) を使う。DSQL のエミュレーターはないので、DSQL との違い (OCC、非同期のインデックス、使えない構文) は、マイグレーターとユニットテストで吸収・検出する (§2.8)。
+Things that do not use an emulator:
+- Auth: keeps using mock OIDC (no emulator can reproduce Google SAML).
+- DB: uses PostgreSQL 16 (the version DSQL is compatible with). There is no DSQL emulator, so the differences from DSQL (OCC, async indexes, unsupported syntax) are absorbed and detected by the migrator and unit tests (§2.8).
 
-エミュレーターの選定: LocalStack は 2026.03 以降 auth token が必須になり、無料プランは非商用に限られるため採用しない。無料の代替のうち MiniStack を採用する (MIT、利用者が最も多い、Node.js の Lambda を Docker なしで実行できる)。
+Emulator choice: LocalStack is not used, because since 2026.03 it requires an auth token and its free plan is limited to non-commercial use. Among the free alternatives, MiniStack is used (MIT, the most users, runs Node.js Lambdas without Docker).
 
-MiniStack 1.5.32 で確認した結果 (2026-10-24):
+Results checked with MiniStack 1.5.32 (2026-10-24):
 
-| 項目                                                                                             | 結果                                 |
-| ------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| Scheduler の `rate` / `at()` が発火して Step Functions を起動する (入力も渡る、実行後に自動削除) | 動く                                 |
-| Scheduler の cron + タイムゾーン、無効化、一覧、削除                                             | 動く                                 |
-| Step Functions → `lambda:invoke` (Node.js 24 の実コード)                                         | 動く                                 |
-| 実行の停止 (ABORTED)、Task の `TimeoutSeconds`、Catch                                            | 動く                                 |
-| Execution Status Change イベントが EventBridge のルール経由で届く                                | 動く (RUNNING / SUCCEEDED / ABORTED) |
-| Lambda のログが CloudWatch Logs に出る、SQS、Secrets Manager                                     | 動く                                 |
-| Terraform (AWS provider 6.x) で apply でき、再 plan で差分が出ない                               | 動く                                 |
-| MiniStack 上の Lambda から Docker Compose の PostgreSQL に接続する                               | 動く                                 |
-| ステータス変更イベント → EventBridge ルール → Lambda (orchestrator)                              | 動く (FAILED も届く)                 |
-| SQS → Lambda (イベントソースマッピング、notifier)                                                | 動く                                 |
-| MiniStack 上の Lambda から、ホストのサーバーへ (`host.docker.internal`、`extra_hosts` が必要)    | 動く                                 |
-| MiniStack 上の Lambda (orchestrator) から Step Functions を起動する (パイプラインの下流ノード)   | 動く                                 |
-| Scheduler の `rate` が Lambda (pipeline-starter) を起動する                                      | 動く                                 |
-| `ecs:runTask.sync`                                                                               | 未検証 (下記)                        |
+| Item | Result |
+| ---- | ------ |
+| Scheduler `rate` / `at()` fires and starts Step Functions (input is passed, auto-deleted after running) | Works |
+| Scheduler cron + timezone, disable, list, delete | Works |
+| Step Functions → `lambda:invoke` (real Node.js 24 code) | Works |
+| Stopping an execution (ABORTED), Task `TimeoutSeconds`, Catch | Works |
+| Execution Status Change events arrive via an EventBridge rule | Works (RUNNING / SUCCEEDED / ABORTED) |
+| Lambda logs go to CloudWatch Logs, SQS, Secrets Manager | Works |
+| Apply with Terraform (AWS provider 6.x), no diff on re-plan | Works |
+| Lambda on MiniStack connects to PostgreSQL in Docker Compose | Works |
+| Status change event → EventBridge rule → Lambda (orchestrator) | Works (FAILED arrives too) |
+| SQS → Lambda (event source mapping, notifier) | Works |
+| Lambda on MiniStack reaches a server on the host (`host.docker.internal`, needs `extra_hosts`) | Works |
+| Lambda on MiniStack (orchestrator) starts Step Functions (downstream pipeline nodes) | Works |
+| Scheduler `rate` starts a Lambda (pipeline-starter) | Works |
+| `ecs:runTask.sync` | Not verified (below) |
 
-AWS との差と、その対処:
-1. **Lambda のエラー名**: 関数が投げたエラーは、名前によらず `Runtime.HandlerError` になる (AWS では関数が付けた名前になる)。job-runner の Retry / Catch はエラー名に依存させず、`States.ALL` / `States.Timeout` / `States.TaskFailed` だけを使う。
-2. **タイムアウト**: ステートマシン全体の `TimeoutSeconds`、Task の `TimeoutSecondsPath` (と JSONata での指定) が効かない。効くのは Task に固定値で書いた `TimeoutSeconds` だけ。ジョブのタイムアウトはジョブごとに違うので `Run` ステートの `TimeoutSecondsPath` で実現し、ローカルでは効かない前提にする (タイムアウト時の記録はユニットテストでカバーする)。
-3. **`lambda:invoke` の出力に `SdkResponseMetadata.RequestId` がない**: ログ取得は RequestId での絞り込みを基本にし、RequestId がない場合は実行の開始〜終了時刻での絞り込みにフォールバックする。
-4. **Lambda のログ形式**: JSON 形式を指定してもプレーンテキストで出る。ログの読み取りは両方の形式に対応させる。
-5. **ECS**: MiniStack は Docker ソケット経由で本物のコンテナを起動するが、ソケットをマウントするとエミュレーターにホストの Docker の操作権限を渡すことになる。そのため既定ではマウントせず、ローカルでは ECS ジョブは実行しない (設定の反映と表示だけを試す手順は README の「ECS のジョブを載せる」)。ECS の経路は、ユニットテスト (ポートのインメモリ実装) と、デプロイ後の実環境での確認でカバーする。
-6. **Map ステート** (未検証): 外部の比較記事で、並列実行が不安定と報告されている。パイプラインの状態は DB で持つので Map は使わない。
-7. **Scheduler のコンテキスト属性**: 入力の `<aws.scheduler.scheduled-time>` が置き換わらない。`Prepare` は、予定時刻が日時として読めなければワークフローの開始時刻 (`$$.Execution.StartTime`) を使う。pipeline-starter は受け取った時刻を使う (このとき重複配信の検出は効かない)。
-8. **停止の理由**: `StopExecution` の `cause` が `DescribeExecution` とステータス変更イベントに出ない。誰が止めたかは API が自分で記録する。
-9. **ログのフィルターパターン**: `?term` (いずれかを含む) が使えない。RequestId での絞り込みでしか使わず、MiniStack では RequestId が取れない (3.) ので、ローカルでは使われない。
+Differences from AWS, and how they are handled:
+1. **Lambda error names**: errors thrown by a function become `Runtime.HandlerError` regardless of name (on AWS they keep the name the function gave). job-runner's Retry / Catch do not depend on error names and use only `States.ALL` / `States.Timeout` / `States.TaskFailed`.
+2. **Timeouts**: the state machine's overall `TimeoutSeconds` and a Task's `TimeoutSecondsPath` (and setting it with JSONata) have no effect. Only a fixed `TimeoutSeconds` written on a Task works. Job timeouts differ per job, so they are implemented with `TimeoutSecondsPath` on the `Run` state, on the assumption that they do not work locally (recording a timeout is covered by unit tests).
+3. **No `SdkResponseMetadata.RequestId` in `lambda:invoke` output**: log fetching filters by RequestId by default, and falls back to filtering by the execution's start-to-end time when there is no RequestId.
+4. **Lambda log format**: logs come out as plain text even when JSON format is set. Log reading supports both formats.
+5. **ECS**: MiniStack starts real containers through the Docker socket, but mounting the socket gives the emulator control over the host's Docker. So it is not mounted by default, and ECS jobs are not run locally (for steps to try only applying and displaying the config, see "Adding an ECS job" in the README). The ECS path is covered by unit tests (in-memory port implementations) and by checks in the real environment after deploy.
+6. **Map state** (not verified): an external comparison article reports that parallel execution is unstable. Pipeline state is kept in the DB, so Map is not used.
+7. **Scheduler context attributes**: `<aws.scheduler.scheduled-time>` in the input is not substituted. If the scheduled time cannot be parsed as a date, `Prepare` uses the workflow's start time (`$$.Execution.StartTime`). pipeline-starter uses the time it received (duplicate delivery detection does not work in this case).
+8. **Stop reason**: the `cause` of `StopExecution` does not appear in `DescribeExecution` or the status change event. The API records who stopped it itself.
+9. **Log filter patterns**: `?term` (contains any of) is not supported. It is used only when filtering by RequestId, and RequestIds are not available on MiniStack (3.), so it is never used locally.
 
-MiniStack 上の Lambda (`runner-steps`、`orchestrator`、`pipeline-starter`) は MiniStack のコンテナの中で動き、Docker Compose のネットワーク越しに PostgreSQL (`postgres:5432`) に接続する。e2e では testcontainers で同じ構成 (共有ネットワークとエイリアス) を作る。
+The Lambdas on MiniStack (`runner-steps`, `orchestrator`, `pipeline-starter`) run inside the MiniStack container and connect to PostgreSQL (`postgres:5432`) over the Docker Compose network. e2e builds the same setup (shared network and aliases) with testcontainers.
 
-上記以外の差や Scheduler のリトライ・`FlexibleTimeWindow` などは、デプロイ後に実環境で確認する。
+Other differences, and Scheduler retries, `FlexibleTimeWindow`, etc., are checked in the real environment after deploy.
 
-### 2.10 監視
+### 2.10 Monitoring
 
-ジョブの失敗は Slack 通知でジョブの持ち主に届く。CloudWatch のアラームは、このシステム自身の不調を運用者に知らせる (`infra/modules/observability`、SNS トピック → `alarm_emails` のメールと、Amazon Q Developer in chat applications 経由の Slack チャンネル `alarm_slack_channels`)。トピックはカスタマーマネージドキーで暗号化する。AWS マネージドキー (`alias/aws/sns`) のキーポリシーは CloudWatch に使わせられず、アラームが publish できないため。Amazon Q Developer の API は東京リージョンにないので、チャンネルの設定は `us-west-2` に作る (設定自体はグローバルで、どのリージョンのトピックも購読できる)。
+Job failures reach the job owners through Slack notifications. CloudWatch alarms tell operators when this system itself is unhealthy (`infra/modules/observability`; SNS topic → email to `alarm_emails`, and Slack channels `alarm_slack_channels` via Amazon Q Developer in chat applications). The topic is encrypted with a customer managed key. The key policy of the AWS managed key (`alias/aws/sns`) cannot grant CloudWatch access, so alarms could not publish. The Amazon Q Developer API is not available in the Tokyo region, so the channel configuration is created in `us-west-2` (the configuration itself is global and can subscribe to topics in any region).
 
-| アラーム                 | 条件                                                                                                                                            |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<role>-errors`          | システムの Lambda (API、config-apply、reconciler、runner-steps、orchestrator、pipeline-starter、notifier、retention) のエラーが 5 分で 1 件以上 |
-| `reconciler-not-running` | reconciler が 3 周期 (30 分) 呼ばれていない (データがないことも異常とみなす)                                                                    |
-| `<role>-dead-letters`    | 通知・Scheduler の DLQ にメッセージがある                                                                                                       |
-| `api-5xx`                | Function URL の 5xx (`Url5xxCount`) が 5 分で 5 件以上 (API は想定外のエラーを 500 で返すので Lambda のエラーにならない)                        |
+| Alarm                    | Condition |
+| ------------------------ | --------- |
+| `<role>-errors`          | 1 or more errors in 5 minutes on a system Lambda (API, config-apply, reconciler, runner-steps, orchestrator, pipeline-starter, notifier, retention) |
+| `reconciler-not-running` | The reconciler has not been invoked for 3 periods (30 minutes) (missing data is also treated as a breach) |
+| `<role>-dead-letters`    | There are messages in the notification or Scheduler DLQ |
+| `api-5xx`                | 5 or more Function URL 5xx (`Url5xxCount`) in 5 minutes (the API returns unexpected errors as 500, so they are not Lambda errors) |
 
-ダッシュボード (環境名と同じ名前) には、ジョブの実行数 (job-runner の Started / Succeeded / Failed / TimedOut / Aborted)、Lambda のエラーと p95 時間、API のリクエスト・5xx・p95 応答時間、DLQ、DSQL の DPU・トランザクション数・OCC の競合数を並べる。DSQL には容量の上限がないので、容量のアラームは置かない。競合はやり直しで吸収され、やり直しきれなかったときだけ Lambda のエラーとしてアラームになる。
+The dashboard (named after the environment) shows job execution counts (job-runner Started / Succeeded / Failed / TimedOut / Aborted), Lambda errors and p95 duration, API requests, 5xx, and p95 response time, DLQs, and DSQL DPU, transaction count, and OCC conflict count. DSQL has no capacity limit, so there are no capacity alarms. Conflicts are absorbed by retries and alarm only as Lambda errors when the retries run out.
 
-### 2.11 トレース (OpenTelemetry)
+### 2.11 Tracing (OpenTelemetry)
 
-OpenTelemetry は 2 つの用途で使う。
-1. **システム自身の観測**: 1 つの execution / パイプライン run が、スケジュール → `Prepare` (queue の待ちを含む) → 試行 → 確定 → 下流ノードの起動 → 通知 のどこで遅れた・詰まったかを、1 本のトレースで見られるようにする。§2.10 のメトリクスとアラームは、コンポーネントごとの健全性を見るためにそのまま残す。
-2. **ジョブとの接続**: ジョブに親 span の context を渡す。ジョブを OTel で計装すれば、job-jockey の実行からジョブ内部までが 1 本のトレースにつながる。job-jockey はジョブのテレメトリを**集めない**。ジョブを計装するのも、テレメトリを送るのも、各チームの責任とする (job-jockey をチーム横断の観測基盤にしないため)。
+OpenTelemetry is used for two purposes.
+1. **Observing the system itself**: show in one trace where an execution / pipeline run was slow or stuck, across schedule → `Prepare` (including queue wait) → attempts → finalization → starting downstream nodes → notification. The metrics and alarms in §2.10 stay as they are for per-component health.
+2. **Connecting to jobs**: pass the parent span context to the job. If a job is instrumented with OTel, the trace connects from the job-jockey execution into the job. job-jockey does **not collect** job telemetry. Instrumenting jobs and sending their telemetry is each team's responsibility (so job-jockey does not become a cross-team observability platform).
 
-#### トレースの単位と ID
+#### Trace units and IDs
 
-Step Functions・EventBridge・SQS をまたぐと、W3C Trace Context は自動では伝わらない (Step Functions が伝えるのは X-Ray のヘッダだけ)。伝播には頼らず、**trace ID と、親になる span の ID を、DB やメッセージにある id から決定的に計算する**。どの Lambda も、手元の id から同じ親を作って span をぶら下げられる。
+W3C Trace Context is not propagated automatically across Step Functions, EventBridge, and SQS (Step Functions only propagates the X-Ray header). Instead of relying on propagation, **the trace ID and the parent span ID are computed deterministically from ids in the DB or the message**. Any Lambda can build the same parent from the ids it has and attach spans to it.
 
-| 対象                   | trace ID                              | span ID                                                      |
-| ---------------------- | ------------------------------------- | ------------------------------------------------------------ |
-| パイプライン run       | `x(pipeline_runs.id)`                 | `h("run", runId)`                                            |
-| execution (ジョブ単体) | `x(executions.id)`                    | `h("execution", executionId)`                                |
-| execution (ノード)     | `x(run の id)` (run のトレースに入る) | `h("execution", executionId)`、親は run の span              |
-| 試行                   | execution と同じ                      | `h("attempt", executionId, attempt)`、親は execution の span |
-- `h(...)` は、引数を `:` でつないだ文字列の SHA-256 の先頭 8 バイト。
-- id は UUIDv7 (先頭 48 ビットが作成時刻のミリ秒で、作成順に並ぶ)。アプリ (`packages/core/src/db/uuid.ts`) で作って各テーブルの `id` にする (DSQL に `uuidv7()` はない)。同じミリ秒の中ではカウンターで順序を保つ。
-- trace ID は X-Ray の形式 (先頭 4 バイトが epoch 秒、残り 12 バイトが乱数) にする。X-Ray の OTLP エンドポイント (§7) が受け付けるため。`x(id)` は、id の作成時刻の epoch 秒 4 バイトに、id の下位 12 バイトをつないだもの。下位 12 バイトにはミリ秒の下位 16 ビットが残るので、秒と合わせると id に戻せる (trace ID と id は 1 対 1)。id から計算しない trace ID (API のリクエスト、reconciler の周期) も、epoch 秒 4 バイトと乱数 12 バイトで作る。
-- 右 7 バイトは乱数のままなので、W3C の random フラグの要件も満たす。trace ID で決める確率サンプリング (`TraceIdRatioBased`) は、どの Lambda でも同じ判定になる。
-- 失敗したノードからの再実行 (§2.5) で作った run は新しいトレースにし、`retry_of` の run の span への span link を張る。引き継いだ `SUCCEEDED` のノードの span は元の run のトレースに残す。
-- 計算は `packages/core/src/telemetry` に置く。ドメインロジックが使うのは `@opentelemetry/api` だけ。SDK の初期化 (`@job-jockey/core/telemetry/sdk`) は、各 Lambda のエントリポイント (`withTelemetry`) と local-stack で行う。SDK がなければ no-op になる。
-- 計算した ID を持つ span は、SDK の `IdGenerator` に、次に作る span の ID として渡して作る。span は時刻を指定して後から記録する (DB にある時刻を使う)。
+| Target                   | trace ID                                   | span ID |
+| ------------------------ | ------------------------------------------ | ------- |
+| Pipeline run             | `x(pipeline_runs.id)`                      | `h("run", runId)` |
+| Execution (single job)   | `x(executions.id)`                         | `h("execution", executionId)` |
+| Execution (node)         | `x(run id)` (joins the run's trace)        | `h("execution", executionId)`, parent is the run span |
+| Attempt                  | Same as the execution                      | `h("attempt", executionId, attempt)`, parent is the execution span |
+- `h(...)` is the first 8 bytes of the SHA-256 of the arguments joined with `:`.
+- ids are UUIDv7 (the first 48 bits are the creation time in milliseconds, so they sort by creation order). They are generated in the app (`packages/core/src/db/uuid.ts`) and used as each table's `id` (DSQL has no `uuidv7()`). Within the same millisecond, a counter keeps the order.
+- The trace ID uses the X-Ray format (first 4 bytes are epoch seconds, the remaining 12 bytes are random), because the X-Ray OTLP endpoint (§7) accepts it. `x(id)` is the 4 bytes of the id's creation time in epoch seconds followed by the low 12 bytes of the id. The low 12 bytes keep the low 16 bits of the milliseconds, so together with the seconds the id can be recovered (trace ID and id are one-to-one). Trace IDs not computed from an id (API requests, reconciler cycles) are also built from 4 bytes of epoch seconds and 12 random bytes.
+- The rightmost 7 bytes stay random, so the W3C random flag requirement is met too. Probability sampling decided by trace ID (`TraceIdRatioBased`) gives the same decision in every Lambda.
+- A run created by retry from failed nodes (§2.5) gets a new trace, with a span link to the span of the `retry_of` run. The spans of the `SUCCEEDED` nodes it took over stay in the original run's trace.
+- The computation lives in `packages/core/src/telemetry`. Domain logic uses only `@opentelemetry/api`. The SDK is initialized (`@job-jockey/core/telemetry/sdk`) in each Lambda's entry point (`withTelemetry`) and in local-stack. Without the SDK, it is a no-op.
+- A span with a computed ID is created by handing the ID to the SDK's `IdGenerator` as the ID of the next span. Spans are recorded afterward with explicit times (using the times in the DB).
 
-#### span
+#### Spans
 
-| span                 | 出す場所                                         | 時間                          | 主な属性 (`jobjockey.*`)                                                          |
-| -------------------- | ------------------------------------------------ | ----------------------------- | --------------------------------------------------------------------------------- |
-| span                 | 出す場所                                         | 時間                          | 主な属性 (`jobjockey.*`)                                                          |
-| -------------------- | ------------------------------------------------ | ----------------------------- | -------------------------------------------------------------------------------   |
-| `pipeline_run`       | 終わった run の掃除 (§2.7)                       | `created_at` 〜 `finished_at` | pipeline、trigger、status、schedule_lag_ms。再実行なら `retry_of` への link       |
-| `execution`          | 終わった execution の掃除 (§2.7)                 | `created_at` 〜 `finished_at` | job、trigger、status、attempts、schedule_lag_ms、queue_wait_ms                    |
-| `prepare`            | `Prepare` (判定したとき)                         | 呼び出しの間                  | action (`run`/`wait`/`skip`)、lock_wait_ms                                        |
-| `queue_wait`         | queue から抜けた `Prepare`                       | `queued_at` 〜 抜けた時刻     | action (`run`/`skip`)                                                             |
-| `attempt`            | `FinishAttempt`                                  | `attemptStartedAt` 〜 終了    | attempt、runner、outcome、`aws.lambda.request_id` / `aws.ecs.task.arn`            |
-| `orchestrator.event` | orchestrator のイベントごと                      | 処理の間                      | workflow_status、recorded、event_delay_ms (イベント時刻からの遅れ)、started_nodes |
-| `notify`             | notifier のメッセージごと                        | 処理の間                      | notification.event、notification.destination、notification.receive_count          |
-| `reconcile.fix`      | reconciler が確定させた execution ごと           | 補正の間                      | fix (`not_started` / `missed_outcome`)。reconciler の span への link              |
-- `execution`・`pipeline_run` の span は、通知の生産者 (§2.7) が、終わった行を確保したときに出す。どの経路で終わっても同じコードで 1 回だけ出るため。通知の掃除が動くまで (orchestrator のイベントか、reconciler の周期) は親 span がないので、トレースビューアには親のない子 span として出る。
-- 通知のメッセージには `traceparent` (対象の execution / run の span) を入れ、notifier はそれを親にする。
-- API のリクエストは、リクエスト単位の別のトレースにする (`apps/api/src/telemetry.ts`。span 名は `POST /jobs/{name}/runs` のような RPC のパス)。手動実行・停止・再実行では、対象の execution / run の span への span link を張る。
-- reconciler の 1 周期そのものも、別のトレースにする。
-- スケジュールの遅延・queue の待ち・ロック待ちは、まず span の属性として記録する。アラームが必要になったら、メトリクスに格上げする。
+| span                 | Emitted by                                     | Duration                        | Main attributes (`jobjockey.*`) |
+| -------------------- | ---------------------------------------------- | ------------------------------- | ------------------------------- |
+| `pipeline_run`       | Sweep of ended runs (§2.7)                     | `created_at` to `finished_at`   | pipeline, trigger, status, schedule_lag_ms. For a retry, a link to `retry_of` |
+| `execution`          | Sweep of ended executions (§2.7)               | `created_at` to `finished_at`   | job, trigger, status, attempts, schedule_lag_ms, queue_wait_ms |
+| `prepare`            | `Prepare` (when it decides)                    | During the call                 | action (`run`/`wait`/`skip`), lock_wait_ms |
+| `queue_wait`         | `Prepare` that leaves the queue                | `queued_at` to the time it left | action (`run`/`skip`) |
+| `attempt`            | `FinishAttempt`                                | `attemptStartedAt` to the end   | attempt, runner, outcome, `aws.lambda.request_id` / `aws.ecs.task.arn` |
+| `orchestrator.event` | Each orchestrator event                        | During processing               | workflow_status, recorded, event_delay_ms (delay from the event time), started_nodes |
+| `notify`             | Each notifier message                          | During processing               | notification.event, notification.destination, notification.receive_count |
+| `reconcile.fix`      | Each execution the reconciler finalized        | During the fix                  | fix (`not_started` / `missed_outcome`). A link to the reconciler span |
+- The `execution` and `pipeline_run` spans are emitted by the notification producer (§2.7) when it claims an ended row, so that however it ends, the same code emits them exactly once. Until the notification sweep runs (an orchestrator event or a reconciler cycle), there is no parent span, so trace viewers show the child spans without a parent.
+- Notification messages carry a `traceparent` (the span of the target execution / run), and the notifier uses it as the parent.
+- API requests get their own per-request trace (`apps/api/src/telemetry.ts`; the span name is the RPC path, like `POST /jobs/{name}/runs`). Manual runs, stops, and retries add a span link to the span of the target execution / run.
+- Each reconciler cycle also gets its own trace.
+- Schedule lag, queue wait, and lock wait are recorded as span attributes first. If an alarm becomes necessary, they are promoted to metrics.
 
-#### ジョブへの伝播
+#### Propagation to jobs
 
-- `Prepare` が 1 回目の試行の、`FinishAttempt` がリトライする次の試行の `traceparent` (`00-<trace ID>-<attempt の span ID>-<flags>`) を計算する。それぞれ Lambda の `context.traceparent` と、ECS の環境変数 `TRACEPARENT` に入れる。ステートマシンの定義は変えない (payload と環境変数はもともと `Prepare` / `FinishAttempt` が作っている)。
-- ジョブの約束事 (推奨): OTel で計装するなら、この `traceparent` を親にする。ログには `trace_id` を出す。
-- 同じ AWS アカウントの同じバックエンドに送れば、job-jockey の span とジョブの span が 1 本のトレースになる。
+- `Prepare` computes the `traceparent` (`00-<trace ID>-<attempt span ID>-<flags>`) for the first attempt, and `FinishAttempt` for the next attempt on retry. It goes into the Lambda's `context.traceparent` and the ECS environment variable `TRACEPARENT`. The state machine definition does not change (`Prepare` / `FinishAttempt` already build the payload and environment variables).
+- Job convention (recommended): if instrumenting with OTel, use this `traceparent` as the parent. Emit `trace_id` in logs.
+- If both are sent to the same backend in the same AWS account, the job-jockey spans and the job spans form one trace.
 
-#### 送信先とローカル
+#### Destination and local
 
-- Lambda は VPC 外にあるので、SDK から OTLP/HTTP で直接送る。Collector の Lambda extension (ADOT Layer) はコールドスタートが延びるので使わない。終了前に `forceFlush` する。
-- サンプリング: execution / run のトレースは件数が少ないので全件 (`jobjockey.execution.id` / `jobjockey.pipeline_run.id` を持つ span は必ず残し、その子は親に従う)。API のリクエストは比率で間引く (`OTEL_TRACES_SAMPLER_ARG`、既定 1)。
-- 送信先は `OTEL_EXPORTER_OTLP_ENDPOINT` だけで切り替える。未設定なら SDK を初期化しない。Terraform では `runner`・`notifications` モジュールの `telemetry_environment` で渡す。AWS 側のバックエンドは未決 (§7) なので、AWS の環境 (と API、reconciler) にはまだ渡していない。
-- ローカル: Docker Compose の Jaeger (UI は http://localhost:16686) に送る。local-stack の API は `localhost:43180`、MiniStack の中の Lambda は compose のネットワークで `jaeger:4318` に送る。
-- コンソール: 実行詳細と run 詳細に、トレースへのリンクを出す。trace ID は id から計算できるので、DB のカラムは足さない。API のレスポンス (`Execution` / `PipelineRun`) に `trace_id` を足し、リンクは `/config.json` の `traceUrlTemplate` (`{traceId}` を 32 桁の 16 進数に、`{xrayTraceId}` を X-Ray のコンソールの表記 `1-<先頭 8 桁>-<残り 24 桁>` に置き換える。X-Ray なら `https://<region>.console.aws.amazon.com/cloudwatch/home?region=<region>#xray:traces/{xrayTraceId}`。Terraform の `trace_url_template`、ローカルは Jaeger) から作る。未設定なら出さない。
-- ログ取得 (§2.6) は今のまま。ジョブのログが `trace_id` を出すようになれば、時間帯で絞り込むときに別の呼び出しのログを除けるので、そのときに検討する。
+- Lambdas are outside a VPC, so the SDK sends directly over OTLP/HTTP. The Collector Lambda extension (ADOT Layer) is not used because it lengthens cold starts. `forceFlush` is called before returning.
+- Sampling: execution / run traces are few, so all are kept (spans with `jobjockey.execution.id` / `jobjockey.pipeline_run.id` are always kept, and their children follow the parent). API requests are sampled by ratio (`OTEL_TRACES_SAMPLER_ARG`, default 1).
+- The destination is switched by `OTEL_EXPORTER_OTLP_ENDPOINT` alone. If it is unset, the SDK is not initialized. In Terraform it is passed via `telemetry_environment` of the `runner` and `notifications` modules. The AWS-side backend is undecided (§7), so it is not yet passed in AWS environments (or to the API and reconciler).
+- Local: sends to Jaeger in Docker Compose (UI at http://localhost:16686). The local-stack API sends to `localhost:43180`, and Lambdas inside MiniStack send to `jaeger:4318` over the compose network.
+- Console: execution details and run details show a link to the trace. The trace ID can be computed from the id, so no DB column is added. `trace_id` is added to the API responses (`Execution` / `PipelineRun`), and the link is built from `traceUrlTemplate` in `/config.json` (`{traceId}` is replaced with the 32-digit hex, `{xrayTraceId}` with the X-Ray console notation `1-<first 8 digits>-<remaining 24 digits>`. For X-Ray, `https://<region>.console.aws.amazon.com/cloudwatch/home?region=<region>#xray:traces/{xrayTraceId}`. Terraform's `trace_url_template`; Jaeger locally). If unset, no link is shown.
+- Log fetching (§2.6) stays as it is. Once job logs emit `trace_id`, logs from other invocations could be excluded when filtering by time range; this will be considered then.
 
-## 3. データモデル
+## 3. Data model
 
-| テーブル                    | 主なカラム                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `jobs`                      | id, name (unique), description, runner (`lambda`/`ecs`), target jsonb, default_input jsonb, timeout_sec, retry jsonb, concurrency jsonb, notifications jsonb, log_config jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                                                             |
-| `pipelines`                 | id, name (unique), description, nodes jsonb, concurrency jsonb, timeout_sec, notifications jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                                                                                                                                           |
-| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, description, expression, timezone, enabled, input jsonb, start_at, end_at, scheduler_name                                                                                                                                                                                                                                                                                      |
-| `notification_destinations` | id, name (unique), type (`slack_webhook`), secret_name, channel_label                                                                                                                                                                                                                                                                                                                                                               |
-| `executions`                | id, job_id, schedule_id, trigger (`scheduled`/`manual`/`pipeline`), triggered_by, pipeline_run_id, node_id, override jsonb, sfn_execution_arn, status (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`TIMED_OUT`/`ABORTED`/`SKIPPED`), scheduled_at, started_at, finished_at, error jsonb, output jsonb, attempts jsonb (試行ごとの結果と RequestId / task ARN), job_snapshot jsonb, queued_at, notified_at, long_running_notified jsonb |
-| `pipeline_runs`             | id, pipeline_id, schedule_id, trigger, triggered_by, override jsonb, status (`PENDING` は queue で待っている), pipeline_snapshot jsonb, retry_of, error jsonb (飛ばした・止めた・タイムアウトした・失敗したノード), scheduled_at, started_at, finished_at, notified_at, long_running_notified jsonb。`(schedule_id, scheduled_at)` は一意                                                                                           |
-| `pipeline_run_nodes`        | pipeline_run_id, node_id, status (+ `UPSTREAM_FAILED`), execution_id                                                                                                                                                                                                                                                                                                                                                                |
-| `config_revisions`          | id, git_sha, applied_by, applied_at, diff jsonb                                                                                                                                                                                                                                                                                                                                                                                     |
-| `audit_logs`                | id, actor, actor_type (`user`/`client`/`ci`), action, resource_type, resource_id, detail jsonb, at                                                                                                                                                                                                                                                                                                                                  |
+| Table                       | Main columns |
+| --------------------------- | ------------ |
+| `jobs`                      | id, name (unique), description, runner (`lambda`/`ecs`), target jsonb, default_input jsonb, timeout_sec, retry jsonb, concurrency jsonb, notifications jsonb, log_config jsonb, owner_team, config_revision, deleted_at |
+| `pipelines`                 | id, name (unique), description, nodes jsonb, concurrency jsonb, timeout_sec, notifications jsonb, owner_team, config_revision, deleted_at |
+| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, description, expression, timezone, enabled, input jsonb, start_at, end_at, scheduler_name |
+| `notification_destinations` | id, name (unique), type (`slack_webhook`), secret_name, channel_label |
+| `executions`                | id, job_id, schedule_id, trigger (`scheduled`/`manual`/`pipeline`), triggered_by, pipeline_run_id, node_id, override jsonb, sfn_execution_arn, status (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`TIMED_OUT`/`ABORTED`/`SKIPPED`), scheduled_at, started_at, finished_at, error jsonb, output jsonb, attempts jsonb (per-attempt results and RequestId / task ARN), job_snapshot jsonb, queued_at, notified_at, long_running_notified jsonb |
+| `pipeline_runs`             | id, pipeline_id, schedule_id, trigger, triggered_by, override jsonb, status (`PENDING` means waiting in the queue), pipeline_snapshot jsonb, retry_of, error jsonb (nodes that were skipped, stopped, timed out, or failed), scheduled_at, started_at, finished_at, notified_at, long_running_notified jsonb. `(schedule_id, scheduled_at)` is unique |
+| `pipeline_run_nodes`        | pipeline_run_id, node_id, status (+ `UPSTREAM_FAILED`), execution_id |
+| `config_revisions`          | id, git_sha, applied_by, applied_at, diff jsonb |
+| `audit_logs`                | id, actor, actor_type (`user`/`client`/`ci`), action, resource_type, resource_id, detail jsonb, at |
 
-削除されたジョブ / パイプラインは `deleted_at` を立てる論理削除にする。実行履歴から参照され続けるため。
+Deleted jobs / pipelines are soft-deleted by setting `deleted_at`, because execution history keeps referencing them.
 
-## 4. 設定ファイル
+## 4. Config files
 
-デプロイする組織の運用リポジトリの `config/` に集約する。このリポジトリには組織固有の値を置かない (README の「デプロイ」)。
+Config is collected in `config/` of the deploying organization's ops repository. This repository holds no organization-specific values ("Deployment" in the README).
 
 ```
 config/
   jobs/<name>.yaml
   pipelines/<name>.yaml
   notifications/<name>.yaml
-  envs/{dev,stg,prd}.yaml     # 環境差分 (変数、ジョブ単位の上書き、enabled など)
+  envs/{dev,stg,prd}.yaml     # per-environment differences (variables, per-job overrides, enabled, etc.)
 ```
 
 ```yaml
@@ -427,49 +427,49 @@ spec:
     - on: [failure, timeout]
       destination: data-platform-alerts
   manualRun:
-    overridable: [input, timeoutSeconds] # 手動実行時に上書きを許すフィールド
+    overridable: [input, timeoutSeconds] # fields that may be overridden on a manual run
 ```
 
-### 反映フロー
+### Apply flow
 
-- PR: CI が `jojo validate` (全環境の静的な検証) を実行する。`config/` を変える PR では、`jojo diff --env dev|stg|prd` の結果を環境ごとに PR にコメントする (運用リポジトリの `config.yml` ワークフロー)。
-- main へのマージ: dev に自動で apply する。stg / prd は GitHub Environments の承認を経て apply する (`deploy` ワークフロー)。
-  - その環境の最後に成功したデプロイから `config/` しか変わっていなければ、Terraform・マイグレーション・コンソールは飛ばし、`jojo apply` だけを行う。ほかにも変わっていれば、従来どおり全体をデプロイして最後に設定を反映する (マイグレーションの後に反映するため)。入力 `full` で全体のデプロイを強制できる。
-- `jojo` は `config/` の YAML を読んで Lambda に送るだけで、検証と反映はサーバー側で行う。クライアントを信用しないため。
-- **検証**: 静的な検証 (スキーマ、名前とファイル名の一致、変数の置換、参照、DAG の循環) と、AWS 側の確認 (ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり `job-jockey:managed=true` タグを持つこと、Task Definition のタスクロール・実行ロールが同じアカウントの `/job-jockey/` 配下 (`/job-jockey/system/` を除く) にあること、ECS クラスターと通知先シークレットがあること)。どちらも plan の時点で行うので、PR で分かる。
-- **apply**: `config-apply` Lambda が、`locks` テーブルの `config-apply` 行を FOR UPDATE で取った 1 トランザクションの中で、現在の状態の読み込み → 差分計算 → DB 更新を行う。変更があれば `config_revisions` に git SHA と差分を、`audit_logs` に実行者を記録する。
-- **Scheduler への反映**: DB のコミット後に、DB の状態に Scheduler を合わせる (作成・更新・削除)。DB が正であり、Scheduler の更新に失敗しても DB は戻さない。失敗は apply の結果として返し、次の apply か reconciler (10 分ごと) が直す。変更がない apply でも同期は行う。
-- **Scheduler グループはこのシステム専用**: Terraform が作るのはグループ (`infra/modules/scheduler`) だけで、中のスケジュールは config-apply と reconciler だけが管理する。同期は DB にないスケジュールをグループから削除するので、Terraform (`aws_scheduler_schedule`) や手でこのグループにスケジュールを足すと、10 分以内に消える。ジョブ以外のスケジュールは別のグループに置く。スケジュール自体にはタグを付けられないので、job-jockey の管理下であることはグループのタグ `job-jockey:managed=true` で示す。
-- 設定ファイルから消えたリソースは削除扱い (Scheduler も削除、DB は論理削除。通知先は参照されないので物理削除)。
-- Scheduler のスケジュール名は `<job|pipeline>.<名前>.<スケジュール名>`。64 文字を超える場合は切り詰めてハッシュを付ける。スケジュールの入力は id だけで、定義やスケジュールの `input` は実行時に DB から読む。
-- **権限の分離**: 同じコードを 2 つの Lambda としてデプロイする。`config-apply` (deploy ワークフローだけが呼べる) と、`config-plan` (`CONFIG_APPLY_MODE=plan` で apply を拒否し、Scheduler への書き込み権限も持たない)。PR のワークフローが引き受けられるロールは `config-plan` しか呼べないので、PR から設定を反映することはできない。
-- スケジュールのターゲットは名前を固定した ARN (`<name>-job-runner`、`<name>-pipeline-starter`) で、`runner` モジュールが同じ名前で job-runner と pipeline-starter を作る。
+- PR: CI runs `jojo validate` (static validation for all environments). For PRs that change `config/`, the result of `jojo diff --env dev|stg|prd` is commented on the PR for each environment (the `config.yml` workflow in the ops repository).
+- Merge to main: applied to dev automatically. stg / prd are applied after approval through GitHub Environments (the `deploy` workflow).
+  - If only `config/` changed since that environment's last successful deploy, Terraform, migrations, and the console are skipped and only `jojo apply` runs. If anything else changed, the whole thing is deployed as before and the config is applied last (so it is applied after migrations). The input `full` forces a full deploy.
+- `jojo` only reads the YAML in `config/` and sends it to the Lambda; validation and apply happen on the server side, because the client is not trusted.
+- **Validation**: static validation (schema, name matching the file name, variable substitution, references, DAG cycles) and checks on the AWS side (the job's Lambda / Task Definition is in the same account and region and has the `job-jockey:managed=true` tag, the Task Definition's task role and execution role are under `/job-jockey/` in the same account (excluding `/job-jockey/system/`), and the ECS cluster and destination secrets exist). Both run at plan time, so problems show up on the PR.
+- **apply**: the `config-apply` Lambda reads the current state → computes the diff → updates the DB, all in one transaction holding the `config-apply` row of the `locks` table with FOR UPDATE. If anything changed, the git SHA and diff are recorded in `config_revisions` and the actor in `audit_logs`.
+- **Syncing to Scheduler**: after the DB commit, Scheduler is brought in line with the DB state (create, update, delete). The DB is the source of truth; if updating Scheduler fails, the DB is not rolled back. The failure is returned as the apply result, and the next apply or the reconciler (every 10 minutes) fixes it. The sync runs even on an apply with no changes.
+- **The Scheduler group is dedicated to this system**: Terraform creates only the group (`infra/modules/scheduler`); the schedules in it are managed only by config-apply and the reconciler. The sync deletes schedules in the group that are not in the DB, so schedules added to this group by Terraform (`aws_scheduler_schedule`) or by hand disappear within 10 minutes. Put non-job schedules in a different group. Schedules themselves cannot be tagged, so job-jockey ownership is indicated by the group tag `job-jockey:managed=true`.
+- Resources removed from the config files are treated as deleted (deleted in Scheduler too; soft-deleted in the DB; destinations are hard-deleted since nothing references them).
+- Scheduler schedule names are `<job|pipeline>.<name>.<schedule name>`. If longer than 64 characters, they are truncated and a hash is appended. A schedule's input is only ids; the definition and the schedule's `input` are read from the DB at run time.
+- **Separation of permissions**: the same code is deployed as two Lambdas: `config-apply` (only the deploy workflow can call it) and `config-plan` (`CONFIG_APPLY_MODE=plan` rejects apply, and it has no write permission on Scheduler). The role the PR workflow can assume can only call `config-plan`, so config cannot be applied from a PR.
+- Schedule targets are ARNs with fixed names (`<name>-job-runner`, `<name>-pipeline-starter`), and the `runner` module creates job-runner and pipeline-starter with those names.
 
-### コンソール / API からの操作
+### Operations from the console / API
 
-- 永続的な変更 (定義、スケジュール、有効/無効) は一切できない。変更は PR で行う。
-- 許可する操作:
-  - ジョブ / パイプラインの手動実行。`manualRun.overridable` に列挙したフィールドだけ、その実行限りで上書きできる。上書き内容は `executions.override` に記録するが、定義には保存しない。
-  - 実行中の execution / pipeline run の停止。停止は定義の変更ではなく実行への操作なので許可する (`operator` ロール / `execute` scope)。
-- スケジュールの一時停止は、緊急時も含めて PR で `enabled: false` にして行う。
+- No persistent changes (definitions, schedules, enabled/disabled) can be made at all. Changes go through PRs.
+- Allowed operations:
+  - Manual runs of jobs / pipelines. Only the fields listed in `manualRun.overridable` can be overridden, for that run only. The override is recorded in `executions.override` but not saved to the definition.
+  - Stopping a running execution / pipeline run. A stop is an operation on a run, not a change to a definition, so it is allowed (`operator` role / `execute` scope).
+- Pausing a schedule, even in an emergency, is done by setting `enabled: false` in a PR.
 
-コンソールの画面 (`apps/web`):
+Console screens (`apps/web`):
 
-| パス                                       | 内容                                                                                                                   |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `/jobs`, `/jobs/{name}`                    | 一覧。詳細は定義、スケジュール、手動実行フォーム、最近の実行                                                           |
-| `/pipelines`, `/pipelines/{name}`          | 一覧。詳細はノードのグラフと表、定義、スケジュール、手動実行フォーム、最近の run                                       |
-| `/executions?job=&status=&cursor=`         | 実行履歴 (絞り込みとページはアドレスに持つ)                                                                            |
-| `/executions/{id}`                         | 概要、試行、入力 (上書き) と出力、エラー、ログ (実行中は追従)、停止                                                    |
-| `/pipeline-runs?pipeline=&status=&cursor=` | run の履歴                                                                                                             |
-| `/pipeline-runs/{id}`                      | ノードの状態を色分けしたグラフ (ノードから execution へ移動できる)、ノードの表、概要、停止、失敗したノードからの再実行 |
-| `/audit?action=&cursor=`                   | 監査ログ (手動実行・停止・再実行・設定の反映)。対象の execution / run / 設定の変更へのリンク                           |
-| `/config-revisions/{id}`                   | 設定の反映 1 回分の変更 (git SHA、変更したリソースとフィールド)                                                        |
-- 実行中の execution / run は 3 秒ごと、一覧は 10 秒ごとに読み直す。
-- 手動実行・停止のボタンは、`/me` の権限に `execute` があるときだけ出す (API 側でも拒否される)。停止は確認ダイアログを挟む。
-- 手動実行フォームは、開くたびに Idempotency-Key を 1 つ作る。二重送信や、応答が届かなかったときの再送で、run が 2 つできない。
-- グラフは、上流の深さで列を決める (左から右)。描画は SVG で、ライブラリは使わない。
-- UI ライブラリは使わず、スタイルは `src/styles.css` に置く (ライト / ダークはシステム設定に従う)。
+| Path                                       | Contents |
+| ------------------------------------------ | -------- |
+| `/jobs`, `/jobs/{name}`                    | List. Details show the definition, schedules, manual run form, and recent executions |
+| `/pipelines`, `/pipelines/{name}`          | List. Details show the node graph and table, definition, schedules, manual run form, and recent runs |
+| `/executions?job=&status=&cursor=`         | Execution history (filters and page are kept in the URL) |
+| `/executions/{id}`                         | Summary, attempts, input (override) and output, error, logs (followed while running), stop |
+| `/pipeline-runs?pipeline=&status=&cursor=` | Run history |
+| `/pipeline-runs/{id}`                      | Graph with nodes colored by state (nodes link to their executions), node table, summary, stop, retry from failed nodes |
+| `/audit?action=&cursor=`                   | Audit log (manual runs, stops, retries, config applies). Links to the target execution / run / config change |
+| `/config-revisions/{id}`                   | Changes from one config apply (git SHA, changed resources and fields) |
+- Running executions / runs are reloaded every 3 seconds, lists every 10 seconds.
+- Manual run and stop buttons are shown only when the permissions from `/me` include `execute` (the API rejects them too). A stop asks for confirmation in a dialog.
+- The manual run form creates one Idempotency-Key each time it opens. A double submit, or a resend when the response did not arrive, does not create two runs.
+- The graph places columns by upstream depth (left to right). It is drawn in SVG without a library.
+- No UI library is used; styles live in `src/styles.css` (light / dark follows the system setting).
 
 ## 5. API (v1)
 
@@ -478,66 +478,66 @@ GET    /api/v1/me
 GET    /api/v1/jobs                          GET /api/v1/jobs/{name}
 GET    /api/v1/pipelines                     GET /api/v1/pipelines/{name}
 GET    /api/v1/schedules?targetType=&target=
-POST   /api/v1/jobs/{name}/runs              (手動実行。override 付き。Idempotency-Key ヘッダ対応)
-POST   /api/v1/pipelines/{name}/runs         (手動実行。override 付き。Idempotency-Key ヘッダ対応)
+POST   /api/v1/jobs/{name}/runs              (manual run, with override, supports Idempotency-Key header)
+POST   /api/v1/pipelines/{name}/runs         (manual run, with override, supports Idempotency-Key header)
 GET    /api/v1/executions?job=&status=&from=&to=&cursor=
 GET    /api/v1/executions/{id}
 POST   /api/v1/executions/{id}/stop
 GET    /api/v1/executions/{id}/logs?nextToken=&since=&tail=&olderToken=
 GET    /api/v1/pipeline-runs?pipeline=&status=&cursor=
-GET    /api/v1/pipeline-runs/{id}            (ノードごとの状態を含む)
+GET    /api/v1/pipeline-runs/{id}            (includes per-node state)
 POST   /api/v1/pipeline-runs/{id}/stop
-POST   /api/v1/pipeline-runs/{id}/retry      (失敗したノードからの再実行。Idempotency-Key ヘッダ対応)
+POST   /api/v1/pipeline-runs/{id}/retry      (retry from failed nodes, supports Idempotency-Key header)
 GET    /api/v1/audit-logs?action=&actor=&resourceId=&cursor=
 GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 ```
 
-- 定義は `packages/proto/proto/jobjockey/v1/*.proto` (protobuf, buf で lint / 互換性チェック / コード生成)。gRPC は使わず、各 RPC に付けたオプション `(http)` (メソッドとパス) と `(permission)` から、ルート・認可・クライアントを導く。`/health` (死活確認) だけは proto の外の JSON。
-- ボディは `application/x-protobuf` か、protobuf の JSON 形式の `application/json`。応答は `Accept` に protobuf があればバイナリ、なければ JSON (curl 向け)。GET は path と query (キーは JSON のフィールド名) から、POST はボディからリクエストを組み立てる (path の値がボディより優先)。知らない query パラメータは 400。
-- 入力の形 (UUID、名前、範囲、enum) は protovalidate で検証する。DB や状態に依存する規則 (overridable、存在、409) は core のサービスで見る。`config/` の YAML の検証は API とは別で、zod のまま。
-- SPA と e2e は `@job-jockey/proto` の `createClient` で型安全に呼ぶ (バイナリ)。
-- リファレンスは `packages/proto/doc/api.md`。`buf generate` のときに自前のプラグイン (`packages/proto/src/doc.ts`) が `.proto` のコメント・`(http)`・`(permission)`・protovalidate のルールから生成し、CI で最新か確かめる。
-- エラーは `jobjockey.v1.Error { message }` で返す (入力の検証エラーも同じ形)。手動実行の `override` が `manualRun.overridable` にない項目を含むときは 400。
-- パイプラインの手動実行は、run を記録したあとノードの起動に失敗しても 202 を返す (起動できなかったノードは reconciler が起動する)。同時実行ポリシーで飛ばされたときも 202 で、run は `SKIPPED`。
-- `Idempotency-Key` は呼び出し元 (ユーザー / M2M クライアント) ごと。同じキーで同じリクエストなら最初の execution を返し、違うリクエストなら 400、最初のリクエストが処理中なら 409。起動に失敗したときはキーを解放する。
-- Hono の `hono/aws-lambda` アダプタで Function URL のイベント (payload format 2.0) を処理する。
+- Definitions are in `packages/proto/proto/jobjockey/v1/*.proto` (protobuf; lint, compatibility checks, and code generation with buf). gRPC is not used; routes, authorization, and the client are derived from the `(http)` (method and path) and `(permission)` options on each RPC. Only `/health` (liveness check) is JSON outside the proto.
+- Bodies are `application/x-protobuf`, or `application/json` in protobuf's JSON format. Responses are binary if `Accept` includes protobuf, otherwise JSON (for curl). GET builds the request from the path and query (keys are JSON field names), POST from the body (path values take precedence over the body). Unknown query parameters are 400.
+- The shape of the input (UUIDs, names, ranges, enums) is validated with protovalidate. Rules that depend on the DB or state (overridable, existence, 409) are checked in the core services. Validation of the YAML in `config/` is separate from the API and stays on zod.
+- The SPA and e2e call the API type-safely with `createClient` from `@job-jockey/proto` (binary).
+- The reference is `packages/proto/doc/api.md`. During `buf generate`, a custom plugin (`packages/proto/src/doc.ts`) generates it from the `.proto` comments, `(http)`, `(permission)`, and the protovalidate rules, and CI checks that it is up to date.
+- Errors are returned as `jobjockey.v1.Error { message }` (input validation errors have the same shape). A manual run whose `override` contains a field not in `manualRun.overridable` is 400.
+- A manual pipeline run returns 202 even if starting nodes fails after the run is recorded (the reconciler starts the nodes that could not be started). A run skipped by the concurrency policy also returns 202, and the run is `SKIPPED`.
+- `Idempotency-Key` is scoped to the caller (user / M2M client). The same key with the same request returns the first execution; with a different request it is 400; if the first request is still in progress it is 409. If starting fails, the key is released.
+- Hono's `hono/aws-lambda` adapter handles Function URL events (payload format 2.0).
 
-## 6. リポジトリ構成
+## 6. Repository layout
 
 ```
 apps/
   web/              React + Vite + TanStack Query/Router
-  api/              Hono (Function URL → Lambda)。packages/proto の RPC を HTTP で提供
-  workers/          config-apply, migrate, reconciler, runner-steps (job-runner の Prepare / FinishAttempt), orchestrator, pipeline-starter, notifier, retention
-  jojo/             設定ファイルの validate / diff / apply CLI
+  api/              Hono (Function URL → Lambda). Serves the RPCs from packages/proto over HTTP
+  workers/          config-apply, migrate, reconciler, runner-steps (job-runner's Prepare / FinishAttempt), orchestrator, pipeline-starter, notifier, retention
+  jojo/             CLI to validate / diff / apply config files
 packages/
-  proto/            API の .proto と生成コード, HTTP の送受信, 型付きクライアント
-  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), 通知, 監査ログ, 保持期間 (古い実行のアーカイブ), ポートと AWS アダプター
-  local-stack/      ローカル開発: モック IdP, API サーバー, サンプル設定
+  proto/            API .proto and generated code, HTTP encoding/decoding, typed client
+  core/             domain logic, Drizzle schema, config (schema, validation, plan, apply, Scheduler sync), executions (prepare, attempt, finalize, manual run, stop, logs), pipelines (run start, advance, stop, retry, triggerRule, queue), notifications, audit log, retention (archiving old executions), ports and AWS adapters
+  local-stack/      local development: mock IdP, API server, sample config
 infra/
   modules/          auth, database, api, frontend, scheduler, config_sync, runner, notifications, retention, observability
-  envs/example/     デプロイ環境の root module の雛形 (S3 backend + use_lockfile)。運用リポジトリの infra/envs/<env> にコピーする
-  envs/local/       MiniStack 用の root module (ローカル開発、e2e)
-  bootstrap/        tfstate バケット, GitHub Actions 用 OIDC ロール (deploy 用と config-plan 用)
+  envs/example/     template root module for deployed environments (S3 backend + use_lockfile). Copy to infra/envs/<env> in the ops repository
+  envs/local/       root module for MiniStack (local development, e2e)
+  bootstrap/        tfstate bucket, OIDC roles for GitHub Actions (for deploy and for config-plan)
 docs/
 ```
 
-- pnpm workspaces。Lambda は esbuild でバンドルする。
-- Terraform は Lambda の zip を参照する。CI でビルドしてから `terraform apply` する。
-- CI からは各アカウントに OIDC で AssumeRole する。
+- pnpm workspaces. Lambdas are bundled with esbuild.
+- Terraform references the Lambda zips. CI builds them before `terraform apply`.
+- CI assumes a role in each account via OIDC.
 
-## 7. 未決事項
+## 7. Open issues
 
-1. 環境ごとの AWS アカウント ID、CloudFront のカスタムドメインとその ACM 証明書、社内 / VPN の egress IP
-2. Google Workspace の SAML アプリ作成 (Workspace 管理者の作業) と、ロールに対応させる Google グループ名
-3. トレースのバックエンド (§2.11)。第一候補は X-Ray の OTLP エンドポイント (CloudWatch Transaction Search)。ジョブと同じアカウントに閉じ、チームが追加の契約なしに同じバックエンドへ送れるため。SigV4 の署名が要ることと、X-Ray の形式にした trace ID (§2.11) が実際に受け付けられることを確認する
+1. AWS account IDs per environment, the CloudFront custom domain and its ACM certificate, and the allowed egress IPs (office, VPN, etc.)
+2. Creating the Google Workspace SAML app (a task for the Workspace admin), and the Google group names to map to roles
+3. The trace backend (§2.11). The first candidate is the X-Ray OTLP endpoint (CloudWatch Transaction Search), because it stays within the same account as the jobs and teams can send to the same backend without an extra contract. Confirm that SigV4 signing is required and that trace IDs in the X-Ray format (§2.11) are actually accepted
 
-## 8. マイルストーン
+## 8. Milestones
 
-1. **基盤**: bootstrap, DB, Cognito (SAML + M2M), API の骨組み (Hono + JWT 認証), フロントエンド配信 (S3 + CloudFront + WAF + Function URL), CI, マイグレーション
-2. **設定と同期**: 設定スキーマ、`jojo` (validate / diff)、`config-apply`、Scheduler との同期、reconciler
-3. **ジョブの実行**: job-runner ステートマシン、手動実行 (override) と停止、実行の記録、同時実行制御 (allow / skip)、ログ取得
-4. **パイプライン**: DAG の検証、orchestrator、fan-out / fan-in、`triggerRule`
-5. **コンソール**: ジョブ / パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run の可視化、ログビューア
-6. **通知と運用**: Slack 通知、監査ログ、queue ポリシー、ダッシュボードとアラーム、long_running 通知、失敗したノードからの再実行
-7. **トレース**: trace ID / span ID の計算、システムの Lambda と API の span、ジョブへの `traceparent` の伝播、ローカルの Jaeger、コンソールのトレースへのリンク
+1. **Foundation**: bootstrap, DB, Cognito (SAML + M2M), API skeleton (Hono + JWT auth), frontend delivery (S3 + CloudFront + WAF + Function URL), CI, migrations
+2. **Config and sync**: config schema, `jojo` (validate / diff), `config-apply`, Scheduler sync, reconciler
+3. **Running jobs**: job-runner state machine, manual runs (override) and stops, execution records, concurrency control (allow / skip), log fetching
+4. **Pipelines**: DAG validation, orchestrator, fan-out / fan-in, `triggerRule`
+5. **Console**: job / pipeline lists and details, manual runs, execution history, pipeline run visualization, log viewer
+6. **Notifications and operations**: Slack notifications, audit log, queue policy, dashboard and alarms, long_running notifications, retry from failed nodes
+7. **Tracing**: trace ID / span ID computation, spans for system Lambdas and the API, `traceparent` propagation to jobs, local Jaeger, links to traces in the console

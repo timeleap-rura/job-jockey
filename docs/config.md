@@ -1,6 +1,8 @@
-# 設定ファイル
+# Configuration files
 
-ジョブ、パイプライン、通知先の定義。運用リポジトリの `config/` に置く (README の「デプロイ」)。ローカル開発用のサンプルは `packages/local-stack/config`。初めてジョブを載せるときの手順は [adding-a-job.md](adding-a-job.md)。PR でレビューし、main にマージすると dev に反映される。stg と prd には `deploy` ワークフローで反映する。コンソールや API からは定義を変えられない ([design.md](design.md) §4)。
+English | [日本語](config.ja.md)
+
+Definitions of jobs, pipelines, and notification destinations. They live in `config/` of the ops repository (see "Deployment" in the README). A sample for local development is in `packages/local-stack/config`. For the steps to add your first job, see [adding-a-job.md](adding-a-job.md). Changes are reviewed in a PR, and merging to main applies them to dev. stg and prd are updated with the `deploy` workflow. Definitions cannot be changed from the console or the API ([design.md](design.md) §4).
 
 ```
 config/
@@ -10,27 +12,27 @@ config/
   envs/<env>.yaml             Environment (dev / stg / prd)
 ```
 
-- ファイル名は `metadata.name` と同じにする。名前は英小文字、数字、ハイフンだけ。
-- 文字列の中の `${NAME}` は、環境ファイルの `variables` で置き換わる。`${ENV}` は環境名になる。`$${NAME}` と書くと、そのまま `${NAME}` になる。
-- 知らないキーはエラーになる (typo の検出のため)。
+- The file name must match `metadata.name`. Names use only lowercase letters, digits, and hyphens.
+- `${NAME}` in a string is replaced with the value from `variables` in the environment file. `${ENV}` becomes the environment name. `$${NAME}` becomes a literal `${NAME}`.
+- Unknown keys are errors (to catch typos).
 
-## 確認と反映
+## Validating and applying
 
 ```sh
-pnpm jojo validate                    # 構文と参照の検証 (AWS には触れない)。CI で全環境について実行する
+pnpm jojo validate                    # Checks syntax and references (does not touch AWS). CI runs it for every environment
 ```
 
-PR では CI が `jojo diff` を環境ごとに実行し、差分を PR にコメントする。`diff` は AWS 側の確認もする:
-- ジョブの Lambda / Task Definition が同じアカウント・リージョンにあり、タグ `job-jockey:managed=true` が付いていること
-- ECS のタスクロール・実行ロールが、同じアカウントの IAM パス `/job-jockey/` の下にあること (`/job-jockey/system/` は不可)
-- ECS のクラスターがあること
-- 通知先のシークレットがあること
+On a PR, CI runs `jojo diff` for each environment and posts the diff as a PR comment. `diff` also checks the AWS side:
+- The job's Lambda / Task Definition is in the same account and region, and has the tag `job-jockey:managed=true`
+- The ECS task role and execution role are under the IAM path `/job-jockey/` in the same account (`/job-jockey/system/` is not allowed)
+- The ECS cluster exists
+- The notification destination's secret exists
 
-マージ後の `deploy` ワークフローは、`config/` しか変わっていなければ設定の反映だけを行う (Terraform は動かない)。
+If only `config/` changed, the `deploy` workflow after the merge only applies the configuration (Terraform does not run).
 
-スケジュールは、Terraform が作る EventBridge Scheduler のグループ (このシステム専用) に入る。このグループに Terraform や手でスケジュールを足すと、DB にないものとして消される。
+Schedules go into the EventBridge Scheduler group created by Terraform (dedicated to this system). Schedules added to this group by Terraform or by hand are deleted as not being in the DB.
 
-ローカルでは `pnpm dev:jojo diff --config-dir config` のように、MiniStack に対して試せる (README の「ローカル開発環境」を参照)。
+Locally, you can try it against MiniStack, e.g. `pnpm dev:jojo diff --config-dir config` (see "Local development environment" in the README).
 
 ## Job
 
@@ -40,34 +42,34 @@ kind: Job
 metadata:
   name: daily-report
   ownerTeam: data-platform
-  description: 日次レポートを作る # 任意
+  description: Builds the daily report # Optional
 spec:
   runner: lambda
   target:
     functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:jobs-daily-report
-  input: { reportType: daily } # ジョブに渡す入力 (既定: {})
-  timeoutSeconds: 600 # 既定: 3600
-  retry: { maxAttempts: 2, intervalSeconds: 30, backoffRate: 2 } # 既定: リトライしない
-  concurrency: { policy: skip, max: 1 } # allow (既定) / skip / queue
+  input: { reportType: daily } # Input passed to the job (default: {})
+  timeoutSeconds: 600 # Default: 3600
+  retry: { maxAttempts: 2, intervalSeconds: 30, backoffRate: 2 } # Default: no retry
+  concurrency: { policy: skip, max: 1 } # allow (default) / skip / queue
   schedules:
     - name: weekday-morning
-      cron: "0 9 ? * MON-FRI *" # EventBridge Scheduler の cron (6 フィールド)
-      timezone: Asia/Tokyo # 既定: UTC
+      cron: "0 9 ? * MON-FRI *" # EventBridge Scheduler cron (6 fields)
+      timezone: Asia/Tokyo # Default: UTC
     - name: every-15-minutes
       rate: 15 minutes
-      enabled: false # 一時停止
+      enabled: false # Paused
   notifications:
     - on: [failure, timeout] # failure / success / timeout / skipped / long_running
       destination: data-platform-alerts
     - on: [long_running]
       destination: data-platform-oncall
-      longRunningAfterSeconds: 1800 # long_running のときは必須
-  logs: { logGroup: /custom/log-group } # 任意。既定は /aws/lambda/<関数名>
+      longRunningAfterSeconds: 1800 # Required for long_running
+  logs: { logGroup: /custom/log-group } # Optional. Default: /aws/lambda/<function name>
   manualRun:
-    overridable: [input, timeoutSeconds] # 手動実行で、その実行限り上書きを許す項目
+    overridable: [input, timeoutSeconds] # Fields a manual run may override for that run only
 ```
 
-ECS Fargate のジョブ:
+An ECS Fargate job:
 
 ```yaml
 spec:
@@ -78,15 +80,15 @@ spec:
     containerName: main
     subnets: [subnet-0123456789abcdef0]
     securityGroups: [sg-0123456789abcdef0]
-    assignPublicIp: false # 既定
+    assignPublicIp: false # Default
 ```
 
-スケジュールには `description`、`input`、`startAt`、`endAt` (ISO 8601) も書ける。
+A schedule can also have `description`, `input`, `startAt`, and `endAt` (ISO 8601).
 
-### ジョブの実行
+### Running a job
 
-ジョブが受け取るもの:
-- **Lambda**: 次の event で同期的に呼ばれる。返した値 (JSON、64 KiB まで) が実行結果として記録される。例外を投げると失敗になる。
+What the job receives:
+- **Lambda**: Invoked synchronously with the following event. The returned value (JSON, up to 64 KiB) is recorded as the execution result. Throwing an exception means failure.
 
   ```json
   {
@@ -103,32 +105,32 @@ spec:
   }
   ```
 
-  `pipelineRunId` / `nodeId` は、パイプラインのノードとして実行されたときに入る。
+  `pipelineRunId` / `nodeId` are set when the job runs as a pipeline node.
 
-- **ECS**: コンテナ `containerName` に環境変数で渡る: `JOB_INPUT` (JSON)、`JOB_EXECUTION_ID`、`JOB_NAME`、`JOB_TRIGGER`、`JOB_SCHEDULED_AT` (手動実行では空)、`JOB_ATTEMPT`、`JOB_PIPELINE_RUN_ID` / `JOB_PIPELINE_NODE_ID` (パイプラインのノードのときだけ)。終了コードが 0 なら成功。ログをコンソールで見るには、コンテナに `awslogs` ログドライバー (`awslogs-stream-prefix` 付き) を設定する。
+- **ECS**: Passed to the container `containerName` as environment variables: `JOB_INPUT` (JSON), `JOB_EXECUTION_ID`, `JOB_NAME`, `JOB_TRIGGER`, `JOB_SCHEDULED_AT` (empty for manual runs), `JOB_ATTEMPT`, `JOB_PIPELINE_RUN_ID` / `JOB_PIPELINE_NODE_ID` (only for pipeline nodes). Exit code 0 means success. To see logs in the console, configure the `awslogs` log driver (with `awslogs-stream-prefix`) on the container.
 
-実行のされ方:
-- `input` は、ジョブの `input` にスケジュールの `input` を重ねる (トップレベルのキー単位)。手動実行で `input` を上書きすると、ジョブの `input` は使わず、上書きした内容がそのまま入力になる。
-- `timeoutSeconds` は 1 回の試行ごとの上限。超えると `TIMED_OUT`。
-- `retry`: 失敗 (タイムアウトを含む) すると、最大 `maxAttempts` 回やり直す。n 回目の失敗の後は `intervalSeconds × backoffRate^(n-1)` 秒待つ。
-- `concurrency`: `skip` だと、実行中のものが `max` 件以上あるときは実行せず `SKIPPED` として記録する。`allow` は常に実行する。`queue` だと空くまで待ち (`PENDING`、20 秒ごとに確認)、待っているものの古い順に動く。`maxWaitSeconds` (既定 3600、60 以上) を過ぎても空かなければ `SKIPPED`。待っている時間は `timeoutSeconds` に数えない。
+How it runs:
+- `input` is the job's `input` with the schedule's `input` layered on top (per top-level key). If a manual run overrides `input`, the job's `input` is not used, and the override becomes the input as is.
+- `timeoutSeconds` is the limit per attempt. Exceeding it means `TIMED_OUT`.
+- `retry`: On failure (including timeout), it retries up to `maxAttempts` times. After the n-th failure, it waits `intervalSeconds × backoffRate^(n-1)` seconds.
+- `concurrency`: With `skip`, if `max` or more executions are running, it does not run and is recorded as `SKIPPED`. `allow` always runs. With `queue`, it waits until a slot frees up (`PENDING`, checked every 20 seconds), and waiting executions run oldest first. If no slot frees up within `maxWaitSeconds` (default 3600, at least 60), it becomes `SKIPPED`. Waiting time does not count toward `timeoutSeconds`.
 
   ```yaml
   concurrency: { policy: queue, max: 1, maxWaitSeconds: 7200 }
   ```
 
-### 通知
+### Notifications
 
-- `notifications` の各項目は、`on` のイベントが起きたら `destination` (NotificationDestination) の Slack チャンネルに送る。
-  - `failure`: `FAILED`、`timeout`: `TIMED_OUT`、`success`: `SUCCEEDED`、`skipped`: `SKIPPED` (同時実行の制限や queue の待ち時間切れ)。止めた実行 (`ABORTED`) は送らない。
-  - `long_running`: 実行が `longRunningAfterSeconds` を過ぎてもまだ動いていたら 1 回送る。判定は 10 分ごとなので、その分遅れる。
-- ジョブの通知はそのジョブのすべての実行 (パイプラインのノードとして動いたものも) に、パイプラインの通知は run の結果に効く。
-- メッセージには結果、エラーの要約、コンソールへのリンクが入る。
-- 起動できるのはタグ `job-jockey:managed=true` の付いた Lambda / Task Definition だけ。ECS のタスクロール・実行ロールは IAM パス `/job-jockey/` の下に置く (`/job-jockey/system/` はこのシステム自身のロール用で、渡せない)。
+- Each entry in `notifications` sends to the Slack channel of `destination` (a NotificationDestination) when an event in `on` occurs.
+  - `failure`: `FAILED`, `timeout`: `TIMED_OUT`, `success`: `SUCCEEDED`, `skipped`: `SKIPPED` (concurrency limit or queue wait timeout). Stopped executions (`ABORTED`) are not sent.
+  - `long_running`: Sent once if the execution is still running after `longRunningAfterSeconds`. The check runs every 10 minutes, so it can be late by that much.
+- A job's notifications apply to all of its executions (including those run as pipeline nodes). A pipeline's notifications apply to the run's result.
+- The message includes the result, an error summary, and a link to the console.
+- Only Lambdas / Task Definitions with the tag `job-jockey:managed=true` can be started. ECS task roles and execution roles go under the IAM path `/job-jockey/` (`/job-jockey/system/` is for this system's own roles and cannot be passed).
 
-### job-jockey 自身のジョブ
+### job-jockey's own jobs
 
-`job-jockey-retention` (古い実行履歴のアーカイブと削除、[design.md](design.md) §2.8) は、ほかのジョブと同じく `config/jobs/` に置く。`jojo init` が次の内容で書き出すので、コミットする (すでにあれば何もしない)。
+`job-jockey-retention` (archives and deletes old execution history, [design.md](design.md) §2.8) goes in `config/jobs/` like any other job. `jojo init` writes it with the following content; commit it (does nothing if it already exists).
 
 ```yaml
 apiVersion: job-jockey/v1
@@ -140,7 +142,7 @@ spec:
   runner: lambda
   target:
     functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:job-jockey-${ENV}-retention
-  timeoutSeconds: 900 # 関数のタイムアウト。残りは次の回に回る
+  timeoutSeconds: 900 # The function's timeout. The rest carries over to the next run
   concurrency: { policy: skip, max: 1 }
   schedules:
     - name: daily
@@ -148,8 +150,8 @@ spec:
       timezone: Asia/Tokyo
 ```
 
-- 時刻や通知などは、ほかのジョブと同じように書き換えてよい。名前を変えてもよい。
-- `jojo diff` / `jojo apply` (config-plan / config-apply) は、その環境の retention 関数を動かすジョブがないとエラーにする。止めると実行履歴が DB に溜まり続けるためで、ファイルを消すことも、環境ファイルで `enabled: false` にすることもできない。一時的に止めるときは、スケジュールの `enabled: false` にする。
+- You may change the time, notifications, and so on, as with any other job. You may also rename it.
+- `jojo diff` / `jojo apply` (config-plan / config-apply) fail if no job runs that environment's retention function. Stopping it would let execution history pile up in the DB, so you can neither delete the file nor set `enabled: false` in the environment file. To pause it temporarily, set `enabled: false` on the schedule.
 
 ## Pipeline
 
@@ -168,14 +170,14 @@ spec:
     - id: aggregate
       job: aggregate-sales
       dependsOn: [ingest-pos, ingest-ec] # fan-in
-      triggerRule: all_success # all_success (既定) / all_done / one_failed
-      input: { mode: full } # このノードだけに渡す
+      triggerRule: all_success # all_success (default) / all_done / one_failed
+      input: { mode: full } # Passed to this node only
     - id: alert
       job: notify-oncall
       dependsOn: [aggregate]
-      triggerRule: one_failed # aggregate が失敗したときだけ動く
-  timeoutSeconds: 7200 # run 全体の上限。既定: 86400
-  concurrency: { policy: skip, max: 1 } # run 単位。allow (既定) / skip / queue
+      triggerRule: one_failed # Runs only when aggregate fails
+  timeoutSeconds: 7200 # Limit for the whole run. Default: 86400
+  concurrency: { policy: skip, max: 1 } # Per run. allow (default) / skip / queue
   manualRun:
     overridable: [input, timeoutSeconds]
   schedules:
@@ -187,22 +189,22 @@ spec:
       destination: data-platform-alerts
 ```
 
-循環、存在しないジョブやノードへの参照はエラーになる。同じジョブを複数のノードで使ってよい。
+Cycles and references to nonexistent jobs or nodes are errors. The same job may be used by multiple nodes.
 
-### パイプラインの実行
+### Running a pipeline
 
-- `dependsOn` のないノードから始まり、上流が終わるたびに `triggerRule` を満たした下流のノードが動く。各ノードはジョブ単体と同じように実行される (ジョブの `timeoutSeconds`、`retry`、`concurrency` が効く)。
+- It starts from nodes without `dependsOn`. Each time an upstream node finishes, downstream nodes whose `triggerRule` is satisfied run. Each node runs the same way as a standalone job (the job's `timeoutSeconds`, `retry`, and `concurrency` apply).
 - `triggerRule`:
-  - `all_success` (既定): 上流がすべて成功したら動く。上流が 1 つでも失敗すると `UPSTREAM_FAILED` になり、その下流にも伝わる。
-  - `all_done`: 上流がすべて終わったら、結果によらず動く。後始末に使う。
-  - `one_failed`: 上流のどれかが失敗したらすぐ動く。失敗がないまま上流が終わると `SKIPPED`。
-  - 失敗とみなすのは `FAILED` / `TIMED_OUT` / `ABORTED` / `UPSTREAM_FAILED`。ジョブの `concurrency` で飛ばされたノード (`SKIPPED`) は成功でも失敗でもなく、`all_success` の下流も `SKIPPED` になる。
-- run の結果: 失敗したノードが 1 つでもあれば `FAILED`、なければ `SUCCEEDED`。`one_failed` のノードで後始末をしても `FAILED` のまま。
-- ノードの `input` は、ジョブの `input` → ノードの `input` → run の入力 (スケジュールの `input`、手動実行の上書き) の順に重ねる。run の入力は全ノードに渡る。日付が必要なら、ジョブ側で `context.scheduledAt` (run の予定時刻) から求める。
-- `timeoutSeconds` を過ぎた run は `TIMED_OUT` になり、実行中のノードは止められる。判定は reconciler が 10 分ごとに行うので、最大 10 分ほど遅れる。
-- 停止すると、実行中のノードは止まり (`ABORTED`)、まだ動いていないノードは動かない。
-- `queue` だと、空きがなければ run は `PENDING` で待ち、先の run が終わると古い順に始まる。
-- 失敗・タイムアウト・停止した run は、コンソールか `POST /api/v1/pipeline-runs/{id}/retry` で「失敗したノードから再実行」できる。成功したノードはそのまま引き継ぎ、残りだけを動かす新しい run になる。定義と入力は元の run のものを使うが、ジョブの定義は最新なので、ジョブを直してから再実行できる。
+  - `all_success` (default): Runs when all upstream nodes succeed. If any upstream node fails, it becomes `UPSTREAM_FAILED`, which propagates further downstream.
+  - `all_done`: Runs when all upstream nodes finish, regardless of result. Use it for cleanup.
+  - `one_failed`: Runs as soon as any upstream node fails. If the upstream nodes finish without a failure, it becomes `SKIPPED`.
+  - `FAILED` / `TIMED_OUT` / `ABORTED` / `UPSTREAM_FAILED` count as failure. A node skipped by the job's `concurrency` (`SKIPPED`) is neither success nor failure, and its `all_success` downstream nodes also become `SKIPPED`.
+- Run result: `FAILED` if any node failed, otherwise `SUCCEEDED`. It stays `FAILED` even if a `one_failed` node does the cleanup.
+- A node's `input` is layered in this order: the job's `input` → the node's `input` → the run's input (the schedule's `input`, manual run overrides). The run's input is passed to all nodes. If you need a date, derive it in the job from `context.scheduledAt` (the run's scheduled time).
+- A run past `timeoutSeconds` becomes `TIMED_OUT`, and its running nodes are stopped. The reconciler checks every 10 minutes, so it can be up to about 10 minutes late.
+- On stop, running nodes are stopped (`ABORTED`), and nodes that have not started do not run.
+- With `queue`, if there is no free slot, the run waits as `PENDING`, and starts oldest first when earlier runs finish.
+- A failed, timed-out, or stopped run can be "retried from failed nodes" from the console or with `POST /api/v1/pipeline-runs/{id}/retry`. This creates a new run that carries over the succeeded nodes as is and runs only the rest. It uses the original run's definition and input, but the job definitions are the latest, so you can fix a job and then retry.
 
 ## NotificationDestination
 
@@ -213,11 +215,11 @@ metadata:
   name: data-platform-alerts
 spec:
   slack:
-    webhookSecret: job-jockey/slack/data-platform-alerts # Secrets Manager のシークレット名
-    channelLabel: "#data-platform-alerts" # 表示用
+    webhookSecret: job-jockey/slack/data-platform-alerts # Secrets Manager secret name
+    channelLabel: "#data-platform-alerts" # For display
 ```
 
-Webhook の URL はリポジトリに置かない。シークレットは `job-jockey/` で始まる名前で、各環境に手で作る。
+Do not put webhook URLs in the repository. Create the secret by hand in each environment, with a name starting with `job-jockey/`.
 
 ## Environment
 
@@ -231,10 +233,10 @@ spec:
     AWS_ACCOUNT_ID: "123456789012"
   jobs:
     daily-report:
-      enabled: false # この環境には作らない
+      enabled: false # Not created in this environment
     ingest-pos:
       schedules:
-        hourly: { enabled: false } # この環境ではスケジュールだけ止める
+        hourly: { enabled: false } # Only the schedule is paused in this environment
   pipelines:
     nightly-sales: { enabled: false }
 ```

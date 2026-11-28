@@ -1,5 +1,5 @@
 // Operations from the console and the API: manual runs (with one-shot overrides) and stops
-// (docs/design.md §4 "コンソール / API からの操作").
+// (docs/design.md §4 "Operations from the console / API").
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { canonicalJson } from "../config/plan.ts";
