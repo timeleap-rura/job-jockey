@@ -1,16 +1,16 @@
 # Job Jockey 設計ドキュメント (Draft)
 
-社内エンジニア向けの AWS 上のジョブスケジューラー。管理コンソールと API から、ジョブ/パイプラインの参照、手動実行、実行履歴・ログの参照ができる。ジョブ・スケジュール・パイプラインの定義はこのリポジトリの設定ファイルで宣言的に管理する。
+組織内のエンジニア向けの AWS 上のジョブスケジューラー。管理コンソールと API から、ジョブ/パイプラインの参照、手動実行、実行履歴・ログの参照ができる。ジョブ・スケジュール・パイプラインの定義はこのリポジトリの設定ファイルで宣言的に管理する。
 
 ## 1. 決定事項
 
 | 項目                        | 決定                                                                                                                                |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | リージョン                  | ap-northeast-1                                                                                                                      |
-| ネットワーク                | CloudFront (WAF で社内 IP / VPN egress IP に制限) → `/*` は S3、`/api/*` は OAC 付き Lambda Function URL → API Lambda               |
+| ネットワーク                | CloudFront (WAF で許可した IP (オフィスや VPN の egress IP など) に制限) → `/*` は S3、`/api/*` は OAC 付き Lambda Function URL → API Lambda               |
 | IdP                         | Google Workspace を Cognito User Pool に SAML フェデレーション                                                                      |
 | API のプログラム利用        | あり。Cognito の client credentials (M2M)                                                                                           |
-| CI                          | GitHub Actions。API を叩くジョブは WireGuard で社内 VPN に参加し、VPN の egress IP から CloudFront にアクセスする                   |
+| CI                          | GitHub Actions。API を叩くジョブは VPN などを経由し、WAF で許可した egress IP から CloudFront にアクセスする                       |
 | ジョブ登録                  | 各チームがデプロイした Lambda / ECS Task Definition の ARN を、このリポジトリの設定ファイルに登録する                               |
 | コンソール / API からの変更 | 永続的な変更は不可 (読み取り専用)。手動実行時のワンショットの上書き (input など) だけ許可し、その上書きは定義に保存しない           |
 | アカウント                  | ジョブは同一 AWS アカウント内。環境ごと (dev / stg / prd) に AWS アカウントを分ける                                                 |
@@ -27,7 +27,7 @@
 ## 2. アーキテクチャ
 
 ```
-[Browser / GitHub Actions(WireGuard)] ─▶ CloudFront + WAF(IP制限) ─┬─ /*     ─▶ S3 (React SPA, OAC)
+[Browser / GitHub Actions(VPN)]       ─▶ CloudFront + WAF(IP制限) ─┬─ /*     ─▶ S3 (React SPA, OAC)
                                                                    └─ /api/* ─▶ Function URL (OAC) ───────────▶ API Lambda (Hono)
                                                                                                                 │
  Cognito User Pool ◀─ SAML ─ Google Workspace                         JWT 検証 (aws-jwt-verify) ◀───────────────┤
@@ -58,7 +58,7 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 - OAC は署名を `Authorization` ヘッダに入れ、呼び出し元の Bearer トークンを上書きする。そこで `/api/*` の viewer request の CloudFront Function (`infra/modules/frontend/api-request.js`) がトークンを `X-Forwarded-Authorization` に移し、API はそちらを読む。このヘッダを付けられるのはこの関数だけで、`Authorization` がないリクエストの `X-Forwarded-Authorization` は消す (トークンは API で検証するので、偽装されても権限は増えない)。
 - CloudFront はボディのハッシュを計算できないので、`POST` のクライアントがボディの SHA-256 (hex) を `x-amz-content-sha256` で送る。ないか一致しなければ Function URL が 403 を返す。生成したクライアント (`packages/proto` の `createClient`) は自動で付ける。
 - VPC は持たない。Lambda は VPC 外で動き、AWS API (Step Functions、Logs など) と Aurora DSQL の公開エンドポイントに直接出るので、NAT Gateway や VPC Endpoint も不要。以前は CloudFront VPC Origin → Internal ALB → Lambda だったが、ALB の固定費と VPC / Internet Gateway をなくすために Function URL + OAC にした。
-- WAF: 社内 egress IP と VPN egress IP の IP set で allow し、それ以外は block。マネージドルール (Common / KnownBadInputs) も付ける。
+- WAF: 許可する egress IP (オフィスや VPN など、デプロイする組織が tfvars の `allowed_cidrs` で指定する) の IP set で allow し、それ以外は block。マネージドルール (Common / KnownBadInputs) も付ける。
 - 人の認証: Cognito Managed Login → Google Workspace SAML。SAML の group membership 属性を Pre Token Generation トリガーで `roles` claim に変換する。
   - ロール: `operator` (手動実行・停止) / `viewer`。定義の変更は PR で行うので admin ロールは不要。
 - 機械の認証: Cognito resource server を作り、scope (`read`, `execute`) を持つ M2M クライアントを Terraform で払い出す。トークンは期限まで呼び出し側でキャッシュする (Cognito M2M はトークン発行ごとに課金されるため)。
@@ -67,8 +67,8 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 ### 2.2 GitHub Actions からのアクセス
 
 - **設定の反映 (apply)**: VPN を使わず、OIDC で AssumeRole した IAM ロールで `config-apply` Lambda を直接 Invoke する。CloudFront を通らないので WAF の影響を受けず、M2M のトークンも要らない。
-- **API を叩くワークフロー** (他リポジトリからの手動実行など): WireGuard で社内 VPN に参加し、VPN の egress IP から CloudFront にアクセスする。
-  - WireGuard の peer は公開鍵で識別される。同じ鍵を並行実行するジョブで共有すると、endpoint が奪い合いになって通信が不安定になるので、次のどちらかで回避する。
+- **API を叩くワークフロー** (他リポジトリからの手動実行など): WAF で許可した egress IP から CloudFront にアクセスする必要がある。たとえば WireGuard で VPN に参加し、VPN の egress IP を使う。
+  - WireGuard を使う場合、peer は公開鍵で識別される。同じ鍵を並行実行するジョブで共有すると、endpoint が奪い合いになって通信が不安定になるので、次のどちらかで回避する。
     - (a) `concurrency` group で、同じ peer を使うジョブを直列化する
     - (b) peer を複数用意し、matrix などで割り当てる
   - 秘密鍵は GitHub Environments の secret に置き、protection rule をかける。
@@ -528,7 +528,7 @@ docs/
 
 ## 7. 未決事項
 
-1. 環境ごとの AWS アカウント ID、CloudFront のカスタムドメインとその ACM 証明書、社内 / VPN の egress IP
+1. 環境ごとの AWS アカウント ID、CloudFront のカスタムドメインとその ACM 証明書、許可する egress IP (オフィスや VPN など)
 2. Google Workspace の SAML アプリ作成 (Workspace 管理者の作業) と、ロールに対応させる Google グループ名
 3. トレースのバックエンド (§2.11)。第一候補は X-Ray の OTLP エンドポイント (CloudWatch Transaction Search)。ジョブと同じアカウントに閉じ、チームが追加の契約なしに同じバックエンドへ送れるため。SigV4 の署名が要ることと、X-Ray の形式にした trace ID (§2.11) が実際に受け付けられることを確認する
 

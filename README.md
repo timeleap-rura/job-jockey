@@ -1,6 +1,6 @@
 # job-jockey
 
-社内向けのジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.md)、設定ファイルの書き方は [docs/config.md](docs/config.md)、ジョブの載せ方は [docs/adding-a-job.md](docs/adding-a-job.md) を参照。ジョブの定義と環境ごとの値は、デプロイする組織の運用リポジトリに置く (「デプロイ」を参照)。
+組織内で使う、AWS 上のジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.md)、設定ファイルの書き方は [docs/config.md](docs/config.md)、ジョブの載せ方は [docs/adding-a-job.md](docs/adding-a-job.md) を参照。ジョブの定義と環境ごとの値は、デプロイする組織の運用リポジトリに置く (「デプロイ」を参照)。
 
 ## 構成
 
@@ -260,3 +260,7 @@ config/                     ジョブ / パイプライン / 通知先 / 環境�
    - 属性マッピングで、`email` (Primary email) と、グループメンバーシップ (`groups`) を送るようにする。
    - IdP メタデータの XML を運用リポジトリの `infra/envs/<env>/` に置き、`saml_metadata_file` を設定して再デプロイする。
 6. M2M クライアントの資格情報は `terraform output -json m2m_clients` で取り出し、利用側の secret に登録する。
+
+## ライセンス
+
+[MIT](LICENSE)
