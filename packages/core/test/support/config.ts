@@ -48,7 +48,10 @@ spec:
 // A small but complete config: two jobs, a pipeline and a destination.
 export function baseFiles(): ConfigFiles {
   return {
-    "envs/dev.yaml": envFile("dev", `variables:\n  AWS_ACCOUNT_ID: "${ACCOUNT}"`),
+    "envs/dev.yaml": envFile(
+      "dev",
+      `variables:\n  AWS_REGION: ${REGION}\n  AWS_ACCOUNT_ID: "${ACCOUNT}"`,
+    ),
     "jobs/ingest.yaml": jobFile(
       "ingest",
       `schedules:

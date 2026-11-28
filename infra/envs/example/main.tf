@@ -10,16 +10,22 @@ terraform {
     archive = { source = "hashicorp/archive", version = "~> 2.7" }
   }
 
-  # bucket and key (job-jockey/<env>/terraform.tfstate) are passed with -backend-config by the
-  # deploy workflow of the deployment repository, so environments can share an account's bucket.
+  # region, bucket and key (job-jockey/<env>/terraform.tfstate) are passed with -backend-config by
+  # the deploy workflow of the deployment repository, so environments can share an account's bucket.
   backend "s3" {
-    region       = "ap-northeast-1"
     use_lockfile = true
   }
 }
 
 variable "env" {
   type = string
+}
+
+# The region of the stack; the same as the region infra/bootstrap was applied with. CloudFront's WAF
+# and certificate are in us-east-1 regardless.
+variable "region" {
+  type    = string
+  default = "ap-northeast-1"
 }
 
 variable "aws_account_id" {
@@ -90,7 +96,7 @@ locals {
 }
 
 provider "aws" {
-  region              = "ap-northeast-1"
+  region              = var.region
   allowed_account_ids = [var.aws_account_id]
   default_tags {
     tags = local.default_tags

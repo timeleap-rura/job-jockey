@@ -1,0 +1,88 @@
+name: config
+
+# Copy of job-jockey/examples/ops-repo/.github/workflows/config.yml (job-jockey/docs/deployment.md).
+#
+# Previews what merging a change to config/ would do in each environment (`jojo diff`) and posts it
+# on the pull request. The diff also checks job targets and secrets in that environment's account.
+#
+# Repository variables:
+#   AWS_REGION                              output region of job-jockey/infra/bootstrap
+#   AWS_CONFIG_PLAN_ROLE_ARN_DEV / _STG / _PRD
+#                                           output config_plan_role_arn of job-jockey/infra/bootstrap
+#                                           in the account of each environment
+# The role can only invoke the config-plan Lambda, which cannot apply (job-jockey/docs/design.md
+# §4). An environment whose variable is not set yet is skipped.
+
+on:
+  pull_request:
+    paths: [config/**]
+
+permissions:
+  contents: read
+
+jobs:
+  envs:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - id: matrix
+        env:
+          DEV: ${{ vars.AWS_CONFIG_PLAN_ROLE_ARN_DEV }}
+          STG: ${{ vars.AWS_CONFIG_PLAN_ROLE_ARN_STG }}
+          PRD: ${{ vars.AWS_CONFIG_PLAN_ROLE_ARN_PRD }}
+        run: |
+          matrix='[]'
+          for env in dev stg prd; do
+            var="${env^^}"
+            role="${!var}"
+            if [ -z "$role" ]; then
+              echo "::notice::AWS_CONFIG_PLAN_ROLE_ARN_$var is not set; skipping $env"
+              continue
+            fi
+            matrix="$(jq -c --arg env "$env" --arg role "$role" '. + [{env: $env, role: $role}]' <<< "$matrix")"
+          done
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  diff:
+    needs: envs
+    if: needs.envs.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.envs.outputs.matrix) }}
+    env:
+      ENV: ${{ matrix.env }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          ssh-key: ${{ secrets.JOB_JOCKEY_DEPLOY_KEY }}
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ matrix.role }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # Invokes job-jockey-<env>-config-plan (the default of `jojo diff`).
+      - id: diff
+        run: |
+          set +e
+          { printf '### %s\n\n' "\`jojo diff --env $ENV\`"; pnpm -C job-jockey --silent jojo diff --config-dir ../config --env "$ENV" --format markdown; } > diff.md
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          cat diff.md
+
+      # One comment per environment, updated in place on later pushes.
+      - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        with:
+          header: jojo-diff-${{ matrix.env }}
+          path: diff.md
+
+      - if: steps.diff.outputs.code != '0'
+        run: |
+          echo "::error::jojo diff failed for $ENV (see the comment on the pull request)"
+          exit 1

@@ -1,0 +1,13 @@
+node_modules/
+.DS_Store
+
+# Terraform. Commit .terraform.lock.hcl of each infra/envs/<env>.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json

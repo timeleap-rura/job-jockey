@@ -1,4 +1,5 @@
 env            = "dev"
+region         = "ap-northeast-1" # TODO: the region infra/bootstrap was applied with
 aws_account_id = "000000000000" # TODO: the AWS account ID of the environment
 
 # TODO: egress IPs allowed to reach the console and the API

@@ -8,7 +8,7 @@ spec:
   runner: lambda
   target:
     # Created by infra/envs/local.
-    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:sample-job
+    functionArn: arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:sample-job
   input: { step: load }
   timeoutSeconds: 300
   manualRun:

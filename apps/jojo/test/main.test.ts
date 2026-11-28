@@ -99,7 +99,7 @@ describe("init", () => {
     );
     const loaded = loadConfig(
       {
-        "envs/dev.yaml": `${ENV("dev")}spec:\n  variables:\n    AWS_ACCOUNT_ID: "123456789012"\n`,
+        "envs/dev.yaml": `${ENV("dev")}spec:\n  variables:\n    AWS_REGION: ap-northeast-1\n    AWS_ACCOUNT_ID: "123456789012"\n`,
         "jobs/job-jockey-retention.yaml": await retentionFile(),
       },
       "dev",

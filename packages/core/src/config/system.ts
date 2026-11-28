@@ -12,7 +12,8 @@ export type SystemJobTargets = {
 };
 
 // The file `jojo init` writes, for people to read and edit like any other job. The variables
-// resolve to the function the stack deploys in each environment (infra/modules/retention).
+// (AWS_REGION and AWS_ACCOUNT_ID from the environment file) resolve to the function the stack
+// deploys in each environment (infra/modules/retention).
 export function retentionJobFile(): string {
   return `apiVersion: job-jockey/v1
 kind: Job
@@ -23,7 +24,7 @@ metadata:
 spec:
   runner: lambda
   target:
-    functionArn: arn:aws:lambda:ap-northeast-1:\${AWS_ACCOUNT_ID}:function:job-jockey-\${ENV}-retention
+    functionArn: arn:aws:lambda:\${AWS_REGION}:\${AWS_ACCOUNT_ID}:function:job-jockey-\${ENV}-retention
   # The function's timeout. It stops a minute before, and the next run picks up the rest.
   timeoutSeconds: 900
   concurrency: { policy: skip, max: 1 }

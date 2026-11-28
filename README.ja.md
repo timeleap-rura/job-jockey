@@ -4,7 +4,7 @@
 
 > この文書は [英語版](README.md) の翻訳です。内容が食い違う場合は英語版に従います。
 
-組織内で使う、AWS 上のジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.ja.md)、設定ファイルの書き方は [docs/config.md](docs/config.ja.md)、ジョブの載せ方は [docs/adding-a-job.md](docs/adding-a-job.ja.md) を参照。ジョブの定義と環境ごとの値は、デプロイする組織の運用リポジトリに置く (「デプロイ」を参照)。
+組織内で使う、AWS 上のジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.ja.md)、設定ファイルの書き方は [docs/config.md](docs/config.ja.md)、ジョブの載せ方は [docs/adding-a-job.md](docs/adding-a-job.ja.md) を参照。ジョブの定義と環境ごとの値は、デプロイする組織の運用リポジトリに置く ([docs/deployment.md](docs/deployment.ja.md) を参照)。
 
 英語の文書 (この README と `docs/*.md`) が正で、それぞれの隣に日本語訳 (`*.ja.md`) を置く。変えるときは両方を変える。`pnpm lint` が、対になる文書があることと見出しが一致することを確認する (`scripts/check-docs.mjs`)。
 
@@ -165,9 +165,9 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
    spec:
      runner: ecs
      target:
-       clusterArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:cluster/jobs
+       clusterArn: arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:cluster/jobs
        # リビジョンを書かない。MiniStack を再起動すると、リビジョンは 1 から振り直されるため。
-       taskDefinitionArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:task-definition/sample-ecs-job
+       taskDefinitionArn: arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:task-definition/sample-ecs-job
        containerName: main
        subnets: [subnet-00000000] # MiniStack では使われないが、書式の検証は通す必要がある
        securityGroups: [sg-00000000]
@@ -227,45 +227,7 @@ pnpm --filter @job-jockey/core db:generate --name <change>
 
 ## デプロイ
 
-このリポジトリには、特定の組織の値 (アカウント ID、IP、ドメイン、グループ名、ジョブの定義など) を置かない。デプロイする組織は別に運用リポジトリを作り、このリポジトリを submodule として持つ。
-
-```
-job-jockey/                 このリポジトリ (submodule。コミットを固定し、上げるときは PR にする)
-infra/envs/<env>/           環境ごとの root module。infra/envs/example をコピーし、module の source を
-  main.tf                   ../../../job-jockey/infra/modules/stack にする
-  terraform.tfvars          infra/envs/example/terraform.tfvars.example を埋めたもの
-  .terraform.lock.hcl
-config/                     ジョブ / パイプライン / 通知先 / 環境の定義 (docs/config.md)
-.github/workflows/
-  deploy.yml                job-jockey/ をビルドして Terraform を apply し、マイグレーションと jojo apply を行う
-  config.yml                config/ を変える PR に jojo diff をコメントする
-```
-
-- ビルドと `jojo` は `job-jockey/` の中で動かす (`pnpm -C job-jockey build`、`pnpm -C job-jockey jojo apply --config-dir ../config ...`)。Terraform は `job-jockey/apps/*/dist` の bundle を読む。
-- deploy ワークフローは `job-jockey/scripts/deploy-scope.sh` で、前回のデプロイから `config/` しか変わっていなければ設定の反映だけにする。submodule のコミットを上げたときは全体をデプロイする。
-- このリポジトリが private なら、運用リポジトリのワークフローが submodule を取れるように、読み取り専用の deploy key を登録して秘密鍵を運用リポジトリの secret にする。
-
-### 環境の立ち上げ (AWS アカウントごとに 1 回)
-
-1. 管理者が `infra/bootstrap` を apply する。tfstate のバケットと、運用リポジトリの GitHub Actions 用の OIDC ロール、スタックの IAM ロールに付ける permissions boundary (`job-jockey-workload-boundary`) ができる。deploy 用のロールはスタックが使うサービスに限られ、IAM ロールはその boundary 付きで `/job-jockey/` の下にしか作れないので、`infra/envs/<env>` から `permissions_boundary` として渡す (`infra/envs/example` を参照)。1 つのアカウントに複数の環境を置く場合は、`envs` にすべて並べて 1 回だけ apply する (例: `-var 'envs=["dev","stg","prd"]'`)。tfstate は環境ごとに `job-jockey/<env>/terraform.tfstate` に分かれる。アカウントに GitHub Actions の OIDC プロバイダがすでにある場合 (`EntityAlreadyExists`) は、`-var use_existing_github_oidc_provider=true` を付けてそれを使う。運用リポジトリの OIDC の `sub` が不変 (immutable) 形式の場合は、`gh api repos/<owner>/<運用リポジトリ>/actions/oidc/customization/sub` の `sub_claim_prefix` を `-var github_subject_prefix=...` に渡す (渡さないと deploy で `Not authorized to perform sts:AssumeRoleWithWebIdentity` になる)。
-
-   ```sh
-   cd infra/bootstrap
-   terraform init
-   terraform apply -var 'envs=["dev"]' -var aws_account_id=<account id> -var github_repository=<owner>/<運用リポジトリ>
-   ```
-
-2. 運用リポジトリに GitHub の environment (`dev` / `stg` / `prd`) を作り、変数 `AWS_DEPLOY_ROLE_ARN` と `TFSTATE_BUCKET` に bootstrap の output を設定する。`stg` と `prd` には required reviewers を付ける。
-   - 運用リポジトリの変数 `AWS_CONFIG_PLAN_ROLE_ARN_DEV` / `_STG` / `_PRD` に、output `config_plan_role_arn` を設定する。PR に `jojo diff` をコメントするのに使う。設定されていない環境は飛ばされる。
-3. 運用リポジトリの `infra/envs/<env>/terraform.tfvars` と `config/envs/<env>.yaml` を埋める (アカウント ID、許可する IP、ドメイン、グループ名、アラームの宛先など)。
-   - 独自ドメインは、そのドメインの Route 53 ホストゾーンが同じアカウントにあれば `domain_name` と `route53_zone_id` を書く。us-east-1 の ACM 証明書 (DNS 検証) と、CloudFront に向くレコードが作られる。ゾーンが別のアカウントにある場合は、us-east-1 の証明書を `acm_certificate_arn` に渡し、レコードは手で作る。
-   - 運用リポジトリのルートで `pnpm -C job-jockey jojo init --config-dir ../config` を実行し、書き出された `config/jobs/job-jockey-retention.yaml` (古い実行履歴を片付ける retention のジョブ。docs/config.md) をコミットする。これがないと `jojo diff` / `jojo apply` がエラーになる。
-4. デプロイする。`dev` は運用リポジトリの main への push で自動、`stg` と `prd` は `deploy` ワークフローを手動実行する。デプロイの最後に `config/` が反映される。
-5. Google Workspace で SAML アプリを作る。
-   - ACS URL と Entity ID には `terraform output saml_sp_settings` の値を入れる。
-   - 属性マッピングで、`email` (Primary email) と、グループメンバーシップ (`groups`) を送るようにする。
-   - IdP メタデータの XML を運用リポジトリの `infra/envs/<env>/` に置き、`saml_metadata_file` を設定して再デプロイする。
-6. M2M クライアントの資格情報は `terraform output -json m2m_clients` で取り出し、利用側の secret に登録する。
+このリポジトリには、特定の組織の値 (アカウント ID、IP、ドメイン、グループ名、ジョブの定義など) を置かない。デプロイする組織は別に運用リポジトリを作り、このリポジトリを submodule として持って GitHub Actions からデプロイする。`infra/bootstrap` から Google Workspace の SAML アプリまで、環境の立ち上げ方は [docs/deployment.ja.md](docs/deployment.ja.md) に、運用リポジトリのひな形 (ワークフローを含む) は [examples/ops-repo](examples/ops-repo) にある。リージョンは `infra/bootstrap` と `infra/envs/<env>` の `region` で選ぶ (既定値は `ap-northeast-1`)。
 
 ## ライセンス
 

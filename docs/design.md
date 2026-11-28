@@ -8,7 +8,7 @@ A job scheduler on AWS for engineers in an organization. From the management con
 
 | Item                          | Decision |
 | ----------------------------- | -------- |
-| Region                        | ap-northeast-1 |
+| Region                        | One region per environment, chosen with `region` (default ap-northeast-1; [deployment.md](deployment.md)). CloudFront's WAF and certificate are in us-east-1 |
 | Network                       | CloudFront (restricted by WAF to allowed IPs, such as office or VPN egress IPs) → `/*` goes to S3, `/api/*` goes to a Lambda Function URL with OAC → API Lambda |
 | IdP                           | Google Workspace federated into a Cognito User Pool via SAML |
 | Programmatic API use          | Yes. Cognito client credentials (M2M) |
@@ -308,7 +308,7 @@ Other differences, and Scheduler retries, `FlexibleTimeWindow`, etc., are checke
 
 ### 2.10 Monitoring
 
-Job failures reach the job owners through Slack notifications. CloudWatch alarms tell operators when this system itself is unhealthy (`infra/modules/observability`; SNS topic → email to `alarm_emails`, and Slack channels `alarm_slack_channels` via Amazon Q Developer in chat applications). The topic is encrypted with a customer managed key. The key policy of the AWS managed key (`alias/aws/sns`) cannot grant CloudWatch access, so alarms could not publish. The Amazon Q Developer API is not available in the Tokyo region, so the channel configuration is created in `us-west-2` (the configuration itself is global and can subscribe to topics in any region).
+Job failures reach the job owners through Slack notifications. CloudWatch alarms tell operators when this system itself is unhealthy (`infra/modules/observability`; SNS topic → email to `alarm_emails`, and Slack channels `alarm_slack_channels` via Amazon Q Developer in chat applications). The topic is encrypted with a customer managed key. The key policy of the AWS managed key (`alias/aws/sns`) cannot grant CloudWatch access, so alarms could not publish. The Amazon Q Developer API is not available in every region (not in Tokyo, for one), so the channel configuration is always created in `us-west-2` (the configuration itself is global and can subscribe to topics in any region).
 
 | Alarm                    | Condition |
 | ------------------------ | --------- |
@@ -394,7 +394,7 @@ Deleted jobs / pipelines are soft-deleted by setting `deleted_at`, because execu
 
 ## 4. Config files
 
-Config is collected in `config/` of the deploying organization's ops repository. This repository holds no organization-specific values ("Deployment" in the README).
+Config is collected in `config/` of the deploying organization's ops repository. This repository holds no organization-specific values ([deployment.md](deployment.md)).
 
 ```
 config/
@@ -414,7 +414,7 @@ metadata:
 spec:
   runner: lambda
   target:
-    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:jobs-daily-report
+    functionArn: arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:jobs-daily-report
   input: { reportType: daily }
   timeoutSeconds: 600
   retry: { maxAttempts: 2, intervalSeconds: 30, backoffRate: 2 }

@@ -4,7 +4,7 @@
 
 > この文書は [英語版](config.md) の翻訳です。内容が食い違う場合は英語版に従います。
 
-ジョブ、パイプライン、通知先の定義。運用リポジトリの `config/` に置く (README の「デプロイ」)。ローカル開発用のサンプルは `packages/local-stack/config`。初めてジョブを載せるときの手順は [adding-a-job.md](adding-a-job.ja.md)。PR でレビューし、main にマージすると dev に反映される。stg と prd には `deploy` ワークフローで反映する。コンソールや API からは定義を変えられない ([design.md](design.ja.md) §4)。
+ジョブ、パイプライン、通知先の定義。運用リポジトリの `config/` に置く ([deployment.md](deployment.ja.md))。ローカル開発用のサンプルは `packages/local-stack/config`。初めてジョブを載せるときの手順は [adding-a-job.md](adding-a-job.ja.md)。PR でレビューし、main にマージすると dev に反映される。stg と prd には `deploy` ワークフローで反映する。コンソールや API からは定義を変えられない ([design.md](design.ja.md) §4)。
 
 ```
 config/
@@ -48,7 +48,7 @@ metadata:
 spec:
   runner: lambda
   target:
-    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:jobs-daily-report
+    functionArn: arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:jobs-daily-report
   input: { reportType: daily } # ジョブに渡す入力 (既定: {})
   timeoutSeconds: 600 # 既定: 3600
   retry: { maxAttempts: 2, intervalSeconds: 30, backoffRate: 2 } # 既定: リトライしない
@@ -77,8 +77,8 @@ ECS Fargate のジョブ:
 spec:
   runner: ecs
   target:
-    clusterArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:cluster/jobs
-    taskDefinitionArn: arn:aws:ecs:ap-northeast-1:${AWS_ACCOUNT_ID}:task-definition/etl:3
+    clusterArn: arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:cluster/jobs
+    taskDefinitionArn: arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:task-definition/etl:3
     containerName: main
     subnets: [subnet-0123456789abcdef0]
     securityGroups: [sg-0123456789abcdef0]
@@ -143,7 +143,7 @@ metadata:
 spec:
   runner: lambda
   target:
-    functionArn: arn:aws:lambda:ap-northeast-1:${AWS_ACCOUNT_ID}:function:job-jockey-${ENV}-retention
+    functionArn: arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:job-jockey-${ENV}-retention
   timeoutSeconds: 900 # 関数のタイムアウト。残りは次の回に回る
   concurrency: { policy: skip, max: 1 }
   schedules:
@@ -232,6 +232,7 @@ metadata:
   name: dev
 spec:
   variables:
+    AWS_REGION: ap-northeast-1 # jojo init の retention のジョブは AWS_REGION と AWS_ACCOUNT_ID を使う
     AWS_ACCOUNT_ID: "123456789012"
   jobs:
     daily-report:
