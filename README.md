@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-A job scheduler on AWS for use within an organization. It runs Lambda / ECS Fargate jobs with EventBridge Scheduler + Step Functions. See [docs/design.md](docs/design.md) for the design, [docs/config.md](docs/config.md) for how to write config files, and [docs/adding-a-job.md](docs/adding-a-job.md) for how to add a job. Job definitions and per-environment values live in the ops repository of the organization that deploys it (see [docs/deployment.md](docs/deployment.md)).
+A job scheduler on AWS for use within an organization. It runs Lambda / ECS Fargate jobs with EventBridge Scheduler + Step Functions. See [docs/design.md](docs/design.md) for the design, [docs/config.md](docs/config.md) for how to write config files, [docs/adding-a-job.md](docs/adding-a-job.md) for how to add a job, and [docs/usage.md](docs/usage.md) for how to use the console. Job definitions and per-environment values live in the ops repository of the organization that deploys it (see [docs/deployment.md](docs/deployment.md)).
 
 The English documents (this README and `docs/*.md`) are canonical. Each has a Japanese translation next to it (`*.ja.md`); change both together. `pnpm lint` checks that every document has its pair and that their headings match (`scripts/check-docs.mjs`).
 
@@ -48,7 +48,7 @@ pnpm dev:down   # stop PostgreSQL and MiniStack (DB data stays in the volume)
 | DB | PostgreSQL 16 in Docker (`:54329`). Migrations are applied on startup | Aurora DSQL |
 | AWS | [MiniStack](https://github.com/ministackorg/ministack) in Docker (`:45660`). `infra/envs/local` is applied with Terraform | EventBridge Scheduler, etc. |
 | Config | Applies the sample config in `packages/local-stack/config` | `config/` |
-- The console (`http://localhost:5173`) shows job and pipeline lists and details, manual runs, execution history, pipeline run graphs and reruns, logs, and audit logs (the list of screens is in docs/design.md §4).
+- The console (`http://localhost:5173`) shows job and pipeline lists and details, manual runs, execution history, pipeline run graphs and reruns, logs, and audit logs (the list of screens is in docs/design.md §4, and how to use them in [docs/usage.md](docs/usage.md)).
 - local-stack receives Slack notifications (the sample job `extract` notifies `local-alerts` when it fails). You can see what arrived in the local-stack log (`Slack ...`) and with `curl -s localhost:8787/__dev/slack`.
 - Vite proxies `/api`, `/config.json`, and `/__dev` to local-stack, so everything runs on the same origin, as with CloudFront.
 - The mock IdP's signing key and the logged-in user are saved in `packages/local-stack/.state/`. Logins survive API restarts.

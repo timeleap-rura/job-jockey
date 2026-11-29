@@ -4,7 +4,7 @@
 
 > この文書は [英語版](README.md) の翻訳です。内容が食い違う場合は英語版に従います。
 
-組織内で使う、AWS 上のジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.ja.md)、設定ファイルの書き方は [docs/config.md](docs/config.ja.md)、ジョブの載せ方は [docs/adding-a-job.md](docs/adding-a-job.ja.md) を参照。ジョブの定義と環境ごとの値は、デプロイする組織の運用リポジトリに置く ([docs/deployment.md](docs/deployment.ja.md) を参照)。
+組織内で使う、AWS 上のジョブスケジューラー。EventBridge Scheduler + Step Functions で、Lambda / ECS Fargate のジョブを実行する。設計は [docs/design.md](docs/design.ja.md)、設定ファイルの書き方は [docs/config.md](docs/config.ja.md)、ジョブの載せ方は [docs/adding-a-job.md](docs/adding-a-job.ja.md)、コンソールの使い方は [docs/usage.md](docs/usage.ja.md) を参照。ジョブの定義と環境ごとの値は、デプロイする組織の運用リポジトリに置く ([docs/deployment.md](docs/deployment.ja.md) を参照)。
 
 英語の文書 (この README と `docs/*.md`) が正で、それぞれの隣に日本語訳 (`*.ja.md`) を置く。変えるときは両方を変える。`pnpm lint` が、対になる文書があることと見出しが一致することを確認する (`scripts/check-docs.mjs`)。
 
@@ -50,7 +50,7 @@ pnpm dev:down   # PostgreSQL と MiniStack を止める (DB のデータは volu
 | DB         | Docker の PostgreSQL 16 (`:54329`)。起動時にマイグレーションを当てる                                                       | Aurora DSQL                     |
 | AWS        | Docker の [MiniStack](https://github.com/ministackorg/ministack) (`:45660`)。`infra/envs/local` を Terraform で apply する | EventBridge Scheduler など      |
 | 設定       | `packages/local-stack/config` のサンプル設定を反映する                                                                     | `config/`                       |
-- コンソール (`http://localhost:5173`) では、ジョブ・パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run のグラフと再実行、ログ、監査ログを見られる (画面の一覧は docs/design.md §4)。
+- コンソール (`http://localhost:5173`) では、ジョブ・パイプラインの一覧と詳細、手動実行、実行履歴、パイプライン run のグラフと再実行、ログ、監査ログを見られる (画面の一覧は docs/design.md §4、使い方は [docs/usage.md](docs/usage.ja.md))。
 - Slack 通知は local-stack が受ける (サンプルのジョブ `extract` は失敗すると `local-alerts` に通知する)。届いたものは local-stack のログ (`Slack ...`) と `curl -s localhost:8787/__dev/slack` で見られる。
 - Vite が `/api`、`/config.json`、`/__dev` を local-stack に proxy するので、CloudFront と同じく同一オリジンで動く。
 - モック IdP の署名鍵と、ログインするユーザーは `packages/local-stack/.state/` に保存される。API が再起動してもログインは切れない。
