@@ -235,6 +235,8 @@ This repository holds no organization-specific values (account IDs, IPs, domains
 
 Renovate opens the dependency update pull requests (`.github/renovate.json5`). When an upgraded code generator changes the generated code, `.github/workflows/regenerate.yml` regenerates it and pushes a commit to the pull request. The push needs a GitHub App installed on this repository with read and write access to Contents: set its client ID as the repository variable `REGENERATE_APP_CLIENT_ID` and its private key as the secret `REGENERATE_APP_PRIVATE_KEY`. Without them, run `pnpm proto:generate` and push the result yourself.
 
+Workflows reference actions by tag, and the commits they run are locked in `.github/workflows/actions.lock` ([workflow dependency lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles)). Renovate regenerates it when it updates an action. When you add or change an action in a workflow, run `gh actions-lock` (`gh extension install github/gh-actions-lock`) and commit the lockfile with the workflow; the `actions-lock` job in CI fails otherwise.
+
 ## License
 
 [MIT](LICENSE)

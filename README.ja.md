@@ -237,6 +237,8 @@ pnpm --filter @job-jockey/core db:generate --name <change>
 
 依存関係の更新 PR は Renovate が開く (`.github/renovate.json5`)。更新したコード生成器で生成コードが変わるときは、`.github/workflows/regenerate.yml` が再生成して PR にコミットを push する。push には、このリポジトリにインストールした Contents の読み書き権限を持つ GitHub App が要る。その Client ID をリポジトリ変数 `REGENERATE_APP_CLIENT_ID` に、秘密鍵をシークレット `REGENERATE_APP_PRIVATE_KEY` に設定する。設定がなければ `pnpm proto:generate` を実行して結果を自分で push する。
 
+ワークフローは action をタグで参照し、実際に動くコミットは `.github/workflows/actions.lock` に固定する ([workflow dependency lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles))。Renovate は action を更新するときにこれも再生成する。ワークフローの action を追加・変更したら `gh actions-lock` (`gh extension install github/gh-actions-lock`) を実行し、lockfile をワークフローと一緒にコミットする。そうしないと CI の `actions-lock` ジョブが失敗する。
+
 ## ライセンス
 
 [MIT](LICENSE)
