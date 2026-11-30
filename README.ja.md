@@ -233,6 +233,10 @@ pnpm --filter @job-jockey/core db:generate --name <change>
 
 [tagpr](https://github.com/Songmu/tagpr) が `main` の未リリースの変更をまとめたリリース PR を開いておく (`.github/workflows/tagpr.yml`)。既定ではパッチバージョンを上げる。大きく上げるときはマージする PR に `minor` / `major` ラベルを付けるか、リリース PR 上で `package.json` の `version` を書き換える。リリース PR をマージすると `CHANGELOG.md` が更新され、マージコミットに `vX.Y.Z` のタグが付き、GitHub Release が作られる。運用リポジトリは submodule をこのタグに合わせる。
 
+## 依存関係の更新
+
+依存関係の更新 PR は Renovate が開く (`.github/renovate.json5`)。更新したコード生成器で生成コードが変わるときは、`.github/workflows/regenerate.yml` が再生成して PR にコミットを push する。push には、このリポジトリにインストールした Contents の読み書き権限を持つ GitHub App が要る。その Client ID をリポジトリ変数 `REGENERATE_APP_CLIENT_ID` に、秘密鍵をシークレット `REGENERATE_APP_PRIVATE_KEY` に設定する。設定がなければ `pnpm proto:generate` を実行して結果を自分で push する。
+
 ## ライセンス
 
 [MIT](LICENSE)

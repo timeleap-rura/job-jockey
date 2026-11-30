@@ -10,6 +10,9 @@
   // Give the registry time to pull a compromised or broken release before we take it.
   minimumReleaseAge: "3 days",
   internalChecksFilter: "strict",
+  // .github/workflows/regenerate.yml pushes regenerated code to Renovate branches as this author;
+  // without this, Renovate stops updating a branch someone else has committed to.
+  gitIgnoredAuthors: ["41898282+github-actions[bot]@users.noreply.github.com"],
   prConcurrentLimit: 10,
   lockFileMaintenance: {
     enabled: true,
