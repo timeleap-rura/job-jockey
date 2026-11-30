@@ -172,10 +172,14 @@ Users whose groups match no role in `role_group_mapping` can log in but get 403 
 
 Bump the submodule commit in a PR. Merging it deploys everything to `dev`.
 
+Releases are tagged `vX.Y.Z` (see [CHANGELOG.md](../CHANGELOG.md) and the GitHub Releases), so pin the submodule to a release tag:
+
 ```sh
-git -C job-jockey fetch origin main
-git -C job-jockey checkout origin/main
+git -C job-jockey fetch --tags origin
+git -C job-jockey checkout vX.Y.Z
 git add job-jockey
 ```
+
+To take unreleased changes, check out `origin/main` instead of a tag.
 
 When `infra/envs/example/main.tf` changed, apply the same change to `infra/envs/<env>/main.tf` (only the module source differs), and compare `examples/ops-repo` with your workflows.
