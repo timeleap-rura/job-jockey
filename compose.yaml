@@ -23,7 +23,7 @@ services:
   # AWS emulator (docs/design.md §2.9). infra/envs/local is applied to it by `pnpm dev`. It keeps
   # no state across restarts; Terraform recreates what is missing on the next `pnpm dev`.
   ministack:
-    image: ministackorg/ministack:1.5.44
+    image: ministackorg/ministack:1.5.45
     ports:
       - "45660:4566"
     # Lambdas run inside the container; the notifier posts to local-stack on the host.
