@@ -2,8 +2,8 @@
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: [
     "config:recommended",
-    // Workflows pin actions by commit SHA with a version comment; keep doing that.
-    "helpers:pinGitHubActionDigests",
+    // No helpers:pinGitHubActionDigests: actions are pinned to commits in
+    // .github/workflows/actions.lock, which Renovate regenerates when it updates an action.
     ":timezone(Asia/Tokyo)",
   ],
   schedule: ["before 9am on monday"],
