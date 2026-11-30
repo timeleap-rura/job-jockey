@@ -172,10 +172,14 @@ terraform -chdir=infra/envs/dev output -json m2m_clients
 
 submodule のコミットを上げる PR を出す。マージすると `dev` に全体がデプロイされる。
 
+リリースには `vX.Y.Z` のタグが付く ([CHANGELOG.md](../CHANGELOG.md) と GitHub Releases を参照)。submodule はリリースタグに合わせる:
+
 ```sh
-git -C job-jockey fetch origin main
-git -C job-jockey checkout origin/main
+git -C job-jockey fetch --tags origin
+git -C job-jockey checkout vX.Y.Z
 git add job-jockey
 ```
+
+未リリースの変更を取り込むときは、タグの代わりに `origin/main` をチェックアウトする。
 
 `infra/envs/example/main.tf` が変わっていたら、同じ変更を `infra/envs/<env>/main.tf` に入れる (違うのは module の source だけ)。`examples/ops-repo` も自分のワークフローと見比べる。

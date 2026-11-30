@@ -229,6 +229,10 @@ pnpm --filter @job-jockey/core db:generate --name <change>
 
 このリポジトリには、特定の組織の値 (アカウント ID、IP、ドメイン、グループ名、ジョブの定義など) を置かない。デプロイする組織は別に運用リポジトリを作り、このリポジトリを submodule として持って GitHub Actions からデプロイする。`infra/bootstrap` から Google Workspace の SAML アプリまで、環境の立ち上げ方は [docs/deployment.ja.md](docs/deployment.ja.md) に、運用リポジトリのひな形 (ワークフローを含む) は [examples/ops-repo](examples/ops-repo) にある。リージョンは `infra/bootstrap` と `infra/envs/<env>` の `region` で選ぶ (既定値は `ap-northeast-1`)。
 
+## リリース
+
+[tagpr](https://github.com/Songmu/tagpr) が `main` の未リリースの変更をまとめたリリース PR を開いておく (`.github/workflows/tagpr.yml`)。既定ではパッチバージョンを上げる。大きく上げるときはマージする PR に `minor` / `major` ラベルを付けるか、リリース PR 上で `package.json` の `version` を書き換える。リリース PR をマージすると `CHANGELOG.md` が更新され、マージコミットに `vX.Y.Z` のタグが付き、GitHub Release が作られる。運用リポジトリは submodule をこのタグに合わせる。
+
 ## ライセンス
 
 [MIT](LICENSE)

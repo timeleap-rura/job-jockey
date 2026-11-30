@@ -227,6 +227,10 @@ To apply it only to the local DB, use `pnpm dev:migrate`.
 
 This repository holds no organization-specific values (account IDs, IPs, domains, group names, job definitions, and so on). The deploying organization creates a separate ops repository that includes this repository as a submodule and deploys it from GitHub Actions. [docs/deployment.md](docs/deployment.md) walks through setting up an environment, from `infra/bootstrap` to the Google Workspace SAML app, and [examples/ops-repo](examples/ops-repo) is a template of the ops repository (workflows included). The region is chosen with `region` of `infra/bootstrap` and `infra/envs/<env>` (default `ap-northeast-1`).
 
+## Releasing
+
+[tagpr](https://github.com/Songmu/tagpr) keeps a release pull request open for the unreleased changes on `main` (`.github/workflows/tagpr.yml`). It bumps the patch version by default; label merged pull requests `minor` or `major` for a bigger bump, or edit `version` in `package.json` on the release pull request. Merging it updates `CHANGELOG.md`, tags the merge commit `vX.Y.Z` and creates a GitHub Release. Ops repositories pin the submodule to these tags.
+
 ## License
 
 [MIT](LICENSE)
