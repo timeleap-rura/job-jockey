@@ -231,6 +231,10 @@ This repository holds no organization-specific values (account IDs, IPs, domains
 
 [tagpr](https://github.com/Songmu/tagpr) keeps a release pull request open for the unreleased changes on `main` (`.github/workflows/tagpr.yml`). It bumps the patch version by default; label merged pull requests `minor` or `major` for a bigger bump, or edit `version` in `package.json` on the release pull request. Merging it updates `CHANGELOG.md`, tags the merge commit `vX.Y.Z` and creates a GitHub Release. Ops repositories pin the submodule to these tags.
 
+## Dependency updates
+
+Renovate opens the dependency update pull requests (`.github/renovate.json5`). When an upgraded code generator changes the generated code, `.github/workflows/regenerate.yml` regenerates it and pushes a commit to the pull request. The push needs a GitHub App installed on this repository with read and write access to Contents: set its client ID as the repository variable `REGENERATE_APP_CLIENT_ID` and its private key as the secret `REGENERATE_APP_PRIVATE_KEY`. Without them, run `pnpm proto:generate` and push the result yourself.
+
 ## License
 
 [MIT](LICENSE)
