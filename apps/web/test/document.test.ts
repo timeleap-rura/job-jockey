@@ -77,6 +77,7 @@ spec:
               enabled: false,
               input: { day: "today" },
               startAt: "2026-11-01T00:00:00+09:00",
+              activationMaxMinutes: 30,
             },
             // Not something config/ can write; shown as it is.
             { name: "odd", expression: "at(2026-11-01T00:00:00)", timezone: "UTC", enabled: true },
@@ -113,6 +114,8 @@ spec:
       input:
         day: today
       startAt: 2026-11-01T00:00:00+09:00
+      activation:
+        maxMinutes: 30
     - name: odd
       expression: at(2026-11-01T00:00:00)
       timezone: UTC

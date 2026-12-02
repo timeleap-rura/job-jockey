@@ -1,5 +1,6 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
+  ActivateJobScheduleRequestSchema,
   ErrorSchema,
   ExecutionStatus,
   NodeStatus,
@@ -140,6 +141,32 @@ describe("createConsoleApi", () => {
     await api.retryPipelineRun("r1", "k3");
     expect([last().method, last().path]).toEqual(["POST", "/api/v1/pipeline-runs/r1/retry"]);
     expect(last().req.headers.get("idempotency-key")).toBe("k3");
+  });
+
+  it("activates schedules of jobs and pipelines, and stops them", async () => {
+    const { api, last } = setup(() =>
+      Response.json({ schedule: { name: "every-minute", activeUntil: "2026-12-01T10:30:00Z" } }),
+    );
+    const job = { kind: "job", name: "demo" } as const;
+    const pipeline = { kind: "pipeline", name: "etl" } as const;
+    expect(await api.activateSchedule(job, "every-minute", 30)).toMatchObject({
+      name: "every-minute",
+    });
+    expect([last().method, last().path]).toEqual([
+      "POST",
+      "/api/v1/jobs/demo/schedules/every-minute/activations",
+    ]);
+    const body = fromBinary(
+      ActivateJobScheduleRequestSchema,
+      new Uint8Array(await last().req.arrayBuffer()),
+    );
+    expect(body.minutes).toBe(30);
+    await api.activateSchedule(pipeline, "every-minute", 5);
+    expect(last().path).toBe("/api/v1/pipelines/etl/schedules/every-minute/activations");
+    await api.stopScheduleActivation(job, "every-minute");
+    expect(last().path).toBe("/api/v1/jobs/demo/schedules/every-minute/activations/stop");
+    await api.stopScheduleActivation(pipeline, "every-minute");
+    expect(last().path).toBe("/api/v1/pipelines/etl/schedules/every-minute/activations/stop");
   });
 
   it("throws ApiError with what failed, the status and the API's message", async () => {

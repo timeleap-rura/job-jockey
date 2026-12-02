@@ -26,6 +26,7 @@ import {
 } from "../format.ts";
 import { PipelineGraph } from "../PipelineGraph.tsx";
 import { RunForm } from "../RunForm.tsx";
+import { ScheduleActivation } from "../ScheduleActivation.tsx";
 import { historyRefresh, listRefresh } from "./executions.tsx";
 
 export function PipelinesPage() {
@@ -165,7 +166,12 @@ export function PipelinePage() {
               <ConfigFile path={`config/pipelines/${p.name}.yaml`} content={pipelineYaml(p)} />
             </Section>
             <Section title="Schedules">
-              <SchedulesTable schedules={p.schedules} />
+              <SchedulesTable
+                schedules={p.schedules}
+                activation={(s) => (
+                  <ScheduleActivation owner={{ kind: "pipeline", name: p.name }} schedule={s} />
+                )}
+              />
             </Section>
             <Section title="Run">
               <RunForm

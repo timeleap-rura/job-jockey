@@ -1,4 +1,5 @@
-// Who ran, stopped or retried what, and what each config apply changed.
+// Who ran, stopped or retried what, who activated which schedule, and what each config apply
+// changed.
 
 import { ConfigRevision_ActionSchema, ConfigRevision_KindSchema } from "@job-jockey/proto";
 import { useQuery } from "@tanstack/react-query";
@@ -21,6 +22,8 @@ export const AUDIT_ACTIONS = [
   "pipeline_run.start",
   "pipeline_run.stop",
   "pipeline_run.retry",
+  "schedule.activate",
+  "schedule.deactivate",
   "config.apply",
 ] as const;
 
@@ -49,6 +52,8 @@ const Resource = ({ entry }: { entry: AuditLog }) => {
           {label}
         </Link>
       );
+    case "schedule":
+      return <ScheduleResource id={id} />;
     case "config_revision":
       return (
         <Link to="/config-revisions/$id" params={{ id }}>
@@ -62,6 +67,28 @@ const Resource = ({ entry }: { entry: AuditLog }) => {
         </>
       );
   }
+};
+
+// Schedules are audited by their key, "<job|pipeline>/<name>/<schedule>", which links to the job
+// or pipeline.
+const ScheduleResource = ({ id }: { id: string }) => {
+  const [type, name, schedule] = id.split("/");
+  if (!name || !schedule) return <>schedule {id}</>;
+  const owner =
+    type === "pipeline" ? (
+      <Link to="/pipelines/$name" params={{ name }}>
+        {name}
+      </Link>
+    ) : (
+      <Link to="/jobs/$name" params={{ name }}>
+        {name}
+      </Link>
+    );
+  return (
+    <>
+      {owner} / {schedule}
+    </>
+  );
 };
 
 export function AuditPage() {
