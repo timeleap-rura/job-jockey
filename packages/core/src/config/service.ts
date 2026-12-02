@@ -88,11 +88,12 @@ export async function applyConfig(
 
 export async function syncFromDatabase(
   deps: Pick<ConfigServiceDeps, "db" | "registry" | "targets">,
+  now: Date = new Date(),
 ): Promise<SyncResult> {
   const schedules = await loadActiveSchedules(deps.db);
   return syncSchedules(
     deps.registry,
-    schedules.map((s) => toScheduleSpec(s, deps.targets)),
+    schedules.map((s) => toScheduleSpec(s, deps.targets, now)),
   );
 }
 

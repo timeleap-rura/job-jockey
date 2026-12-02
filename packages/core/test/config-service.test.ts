@@ -338,3 +338,82 @@ test("syncFromDatabase repairs drift (what the reconciler does)", async () => {
   });
   expect(deps.registry.schedules.get("pipeline.nightly.nightly")?.state).toBe("ENABLED");
 });
+
+describe("an operator's activation across applies", () => {
+  const activatable = (schedule = "enabled: false\n    activation: { maxMinutes: 30 }") =>
+    jobFile(
+      "ingest",
+      `schedules:
+  - name: hourly
+    rate: 1 hour
+    ${schedule}
+notifications:
+  - on: [failure]
+    destination: alerts`,
+    );
+  const filesWith = (ingest: string | null) => {
+    const files = { ...baseFiles() };
+    if (ingest === null) files["jobs/ingest.yaml"] = jobFile("ingest");
+    else files["jobs/ingest.yaml"] = ingest;
+    return files;
+  };
+  const activeUntil = new Date(Date.now() + 20 * 60_000);
+  const hourly = async () => {
+    const rows = await deps.db.select().from(schedules).where(eq(schedules.name, "hourly"));
+    return rows.map(({ activeUntil, activatedBy, deletedAt }) => ({
+      activeUntil,
+      activatedBy,
+      deleted: deletedAt !== null,
+    }));
+  };
+
+  beforeEach(async () => {
+    await applyConfig(deps, filesWith(activatable()), info);
+    await deps.db
+      .update(schedules)
+      .set({ activeUntil, activatedBy: "user:alice" })
+      .where(eq(schedules.name, "hourly"));
+    await syncFromDatabase(deps);
+  });
+
+  test("stays when the schedule is unchanged or other fields change", async () => {
+    expect(deps.registry.schedules.get("job.ingest.hourly")?.state).toBe("ENABLED");
+    await applyConfig(deps, filesWith(activatable()), info);
+    expect(await hourly()).toEqual([{ activeUntil, activatedBy: "user:alice", deleted: false }]);
+    const changed = await applyConfig(
+      deps,
+      filesWith(
+        activatable("enabled: false\n    description: Demo\n    activation: { maxMinutes: 10 }"),
+      ),
+      info,
+    );
+    expect(changed.plan?.changes.map((c) => [c.name, c.fields.map((f) => f.field)])).toEqual([
+      ["job/ingest/hourly", ["activation", "description"]],
+    ]);
+    expect(await hourly()).toEqual([{ activeUntil, activatedBy: "user:alice", deleted: false }]);
+    expect(deps.registry.schedules.get("job.ingest.hourly")).toMatchObject({
+      state: "ENABLED",
+      endAt: activeUntil.toISOString(),
+    });
+  });
+
+  test("ends when the config no longer allows it, or enables the schedule", async () => {
+    for (const schedule of ["enabled: false", "activation: { maxMinutes: 30 }"]) {
+      await applyConfig(deps, filesWith(activatable(schedule)), info);
+      expect(await hourly(), schedule).toEqual([
+        { activeUntil: null, activatedBy: null, deleted: false },
+      ]);
+      await deps.db.update(schedules).set({ activeUntil }).where(eq(schedules.name, "hourly"));
+    }
+    await applyConfig(deps, filesWith(activatable("enabled: false")), info);
+    expect(deps.registry.schedules.get("job.ingest.hourly")).toMatchObject({
+      state: "DISABLED",
+      endAt: null,
+    });
+  });
+
+  test("ends with the schedule", async () => {
+    await applyConfig(deps, filesWith(null), info);
+    expect(await hourly()).toEqual([{ activeUntil: null, activatedBy: null, deleted: true }]);
+  });
+});
