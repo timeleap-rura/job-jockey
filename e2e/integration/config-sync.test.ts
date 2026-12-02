@@ -13,9 +13,14 @@ import {
   SchedulerClient,
   UpdateScheduleCommand,
 } from "@aws-sdk/client-scheduler";
-import { AwsScheduleRegistry } from "@job-jockey/core/aws";
-import type { ConfigResult } from "@job-jockey/core/config";
+import {
+  AwsScheduleRegistry,
+  configServiceFromEnv,
+  scheduleActivationFromEnv,
+} from "@job-jockey/core/aws";
+import { type ConfigResult, syncFromDatabase } from "@job-jockey/core/config";
 import { runMigrations } from "@job-jockey/core/db";
+import { activateSchedule, deactivateSchedule } from "@job-jockey/core/schedules";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import pg from "pg";
 import type { StartedTestContainer } from "testcontainers";
@@ -255,6 +260,58 @@ describe("config sync", () => {
       ["job.extract.every-5-minutes", "ENABLED"],
       ["pipeline.sample-etl.nightly", "ENABLED"],
     ]);
+  });
+
+  it("runs an activated schedule until the activation ends, and then disables it", async () => {
+    const configApply = await load(bundles.configApply, "apply");
+    const withDemo = {
+      ...files,
+      "jobs/extract.yaml": (files["jobs/extract.yaml"] as string).replace(
+        "  notifications:",
+        "    - name: every-minute\n      rate: 1 minute\n      enabled: false\n      activation: { maxMinutes: 30 }\n  notifications:",
+      ),
+    };
+    await configApply({ mode: "apply", files: withDemo, gitSha: "act1", actor: "github:e2e" });
+    const scheduler = new SchedulerClient(clientConfig(endpoint));
+    const get = () =>
+      scheduler.send(
+        new GetScheduleCommand({ GroupName: env.SCHEDULE_GROUP, Name: "job.extract.every-minute" }),
+      );
+    expect((await get()).State).toBe("DISABLED");
+
+    const deps = scheduleActivationFromEnv(env);
+    const ref = { targetType: "job", target: "extract", schedule: "every-minute" } as const;
+    const actor = { type: "user", id: "sub-e2e", name: "e2e" } as const;
+    const view = await activateSchedule(deps, { ...ref, minutes: 30, actor });
+    const until = new Date(view.activeUntil as string);
+    expect(await get()).toMatchObject({ State: "ENABLED", EndDate: until });
+    // Scheduler gives the end date back as it was set, so syncs leave it as it is meanwhile.
+    const config = configServiceFromEnv(env);
+    const unchanged = { created: [], updated: [], deleted: [], failed: [] };
+    expect(await syncFromDatabase(config)).toEqual(unchanged);
+    // Once it has ended, the next sync disables it and drops the end date, and the one after
+    // changes nothing.
+    const after = new Date(until.getTime() + 1000);
+    const disabled = async () => {
+      const { State, EndDate } = await get();
+      return { State, EndDate };
+    };
+    expect((await syncFromDatabase(config, after)).updated).toEqual(["job.extract.every-minute"]);
+    expect(await disabled()).toEqual({ State: "DISABLED", EndDate: undefined });
+    expect(await syncFromDatabase(config, after)).toEqual(unchanged);
+
+    // Stopped early, from an activation that is running in Scheduler.
+    const again = await activateSchedule(deps, { ...ref, minutes: 5, actor });
+    expect(await get()).toMatchObject({
+      State: "ENABLED",
+      EndDate: new Date(again.activeUntil as string),
+    });
+    await deactivateSchedule(deps, { ...ref, actor });
+    expect(await disabled()).toEqual({ State: "DISABLED", EndDate: undefined });
+    expect(await syncFromDatabase(config)).toEqual(unchanged);
+
+    // Back to the sample config for the following tests.
+    await configApply({ mode: "apply", files, gitSha: "abc123", actor: "github:e2e" });
   });
 
   it("removes what was deleted from the config", async () => {

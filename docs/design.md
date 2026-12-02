@@ -14,7 +14,7 @@ A job scheduler on AWS for engineers in an organization. From the management con
 | Programmatic API use          | Yes. Cognito client credentials (M2M) |
 | CI                            | GitHub Actions. Jobs that call the API go through a VPN or similar and reach CloudFront from an egress IP allowed by WAF |
 | Job registration              | Each team registers the ARN of the Lambda / ECS Task Definition it deployed in a config file in this repository |
-| Changes from console / API    | No persistent changes (read-only). Only one-shot overrides on a manual run (input etc.) are allowed, and they are not saved to the definition |
+| Changes from console / API    | No persistent changes (read-only). Only one-shot overrides on a manual run (input etc.) are allowed, and they are not saved to the definition. A disabled schedule whose config allows it can be activated for a limited time, which does not change the definition either (§4) |
 | Accounts                      | Jobs live in the same AWS account. Each environment (dev / stg / prd) has its own AWS account |
 | Scale                         | Start with a minimal setup |
 | Concurrency control           | Per job |
@@ -35,7 +35,8 @@ A job scheduler on AWS for engineers in an organization. From the management con
  Cognito User Pool ◀─ SAML ─ Google Workspace                 JWT verification (aws-jwt-verify) ◀───────────────┤
    ├ App client (SPA, PKCE)                                                                                     ├─▶ Aurora DSQL (node-postgres + IAM auth)
    └ App client (M2M, client credentials, scopes)                                                               ├─▶ Step Functions (StartExecution / StopExecution)
-                                                                                                                └─▶ CloudWatch Logs (fetch job logs)
+                                                                                                                ├─▶ CloudWatch Logs (fetch job logs)
+                                                                                                                └─▶ EventBridge Scheduler (UpdateSchedule, schedule activations)
 
 GitHub Actions ─(OIDC/IAM)─▶ config-apply Lambda ─▶ DSQL / EventBridge Scheduler   (applies config; no VPN needed)
 
@@ -62,7 +63,7 @@ reconciler Lambda (periodic): detects and repairs drift between the DB and Event
 - There is no VPC. Lambdas run outside a VPC and go directly to AWS APIs (Step Functions, Logs, etc.) and the public Aurora DSQL endpoint, so no NAT Gateway or VPC Endpoint is needed either. This used to be CloudFront VPC Origin → Internal ALB → Lambda; it moved to Function URL + OAC to drop the fixed cost of the ALB and the VPC / Internet Gateway.
 - WAF: allows an IP set of permitted egress IPs (office, VPN, etc., set by the deploying organization in `allowed_cidrs` in tfvars) and blocks everything else. Managed rules (Common / KnownBadInputs) are attached too.
 - Human authentication: Cognito Managed Login → Google Workspace SAML. A Pre Token Generation trigger turns the SAML group membership attribute into a `roles` claim.
-  - Roles: `operator` (manual runs, stops) / `viewer`. Definitions change through PRs, so no admin role is needed.
+  - Roles: `operator` (manual runs, stops, schedule activations) / `viewer`. Definitions change through PRs, so no admin role is needed.
 - Machine authentication: a Cognito resource server is created, and M2M clients with scopes (`read`, `execute`) are issued by Terraform. Callers cache the token until it expires (Cognito M2M charges per token issued).
 - The API Lambda verifies the JWT in Hono middleware and authorizes by the user's `roles` / the client's `scope`.
 
@@ -382,7 +383,7 @@ W3C Trace Context is not propagated automatically across Step Functions, EventBr
 | --------------------------- | ------------ |
 | `jobs`                      | id, name (unique), description, runner (`lambda`/`ecs`), target jsonb, default_input jsonb, timeout_sec, retry jsonb, concurrency jsonb, notifications jsonb, log_config jsonb, owner_team, config_revision, deleted_at |
 | `pipelines`                 | id, name (unique), description, nodes jsonb, concurrency jsonb, timeout_sec, notifications jsonb, owner_team, config_revision, deleted_at |
-| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, description, expression, timezone, enabled, input jsonb, start_at, end_at, scheduler_name |
+| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, description, expression, timezone, enabled, input jsonb, start_at, end_at, activation jsonb (`{ maxMinutes }`), active_until, activated_by, scheduler_name. active_until and activated_by are the state of an operator's activation (§4): the only columns config apply does not write from config/ |
 | `notification_destinations` | id, name (unique), type (`slack_webhook`), secret_name, channel_label |
 | `executions`                | id, job_id, schedule_id, trigger (`scheduled`/`manual`/`pipeline`), triggered_by, pipeline_run_id, node_id, override jsonb, sfn_execution_arn, status (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`TIMED_OUT`/`ABORTED`/`SKIPPED`), scheduled_at, started_at, finished_at, error jsonb, output jsonb, attempts jsonb (per-attempt results and RequestId / task ARN), job_snapshot jsonb, queued_at, notified_at, long_running_notified jsonb |
 | `pipeline_runs`             | id, pipeline_id, schedule_id, trigger, triggered_by, override jsonb, status (`PENDING` means waiting in the queue), pipeline_snapshot jsonb, retry_of, error jsonb (nodes that were skipped, stopped, timed out, or failed), scheduled_at, started_at, finished_at, notified_at, long_running_notified jsonb. `(schedule_id, scheduled_at)` is unique |
@@ -451,22 +452,31 @@ spec:
 - Allowed operations:
   - Manual runs of jobs / pipelines. Only the fields listed in `manualRun.overridable` can be overridden, for that run only. The override is recorded in `executions.override` but not saved to the definition.
   - Stopping a running execution / pipeline run. A stop is an operation on a run, not a change to a definition, so it is allowed (`operator` role / `execute` scope).
+  - Activating a schedule: a disabled schedule whose config declares `activation: { maxMinutes }` can be turned on for 1 to `maxMinutes` minutes ([config.md](config.md)), for example to run a demo job every minute for 30 minutes, and stopped early. It is a temporary, time-bounded operation, not a change to the definition: `enabled` stays `false`, and the activation is kept next to the definition (`schedules.active_until`, `activated_by`). It needs the `operator` role / `execute` scope and is audited (`schedule.activate`, `schedule.deactivate`).
 - Pausing a schedule, even in an emergency, is done by setting `enabled: false` in a PR.
+
+How an activation runs the schedule:
+
+- The sync to Scheduler (config apply, the reconciler) makes a schedule `ENABLED` when it is enabled, or while `active_until` is in the future. When only the activation enables it, the Scheduler end date is `active_until` (or the schedule's `endAt`, if earlier), so Scheduler stops it on time without a sync. The next sync after that, at the latest the reconciler's within 10 minutes, disables it again and drops that end date, and the schedule stays as it is from then on.
+- The API updates the one schedule in Scheduler right away when it is activated or stopped, instead of waiting for the reconciler. It may only update the schedules of the group (`UpdateSchedule`, and passing the scheduler role), not create or delete them. If that update fails, the activation stays recorded, the failure is logged, and the reconciler applies it within 10 minutes.
+- Activating an active schedule again starts over from now (to extend or shorten it). Activating an enabled schedule is a 400, since it runs anyway.
+- Runs are ordinary scheduled runs (`trigger: scheduled`): concurrency, notifications and history are unchanged.
+- Config apply keeps an activation while the schedule keeps `activation` and stays disabled, also when other fields of the schedule change. An update that removes `activation` or enables the schedule ends it, and so does deleting the schedule (or its job or pipeline). Lowering `maxMinutes` does not shorten an activation that is already running.
 
 Console screens (`apps/web`):
 
 | Path                                       | Contents |
 | ------------------------------------------ | -------- |
-| `/jobs`, `/jobs/{name}`                    | List. Details show the definition, schedules, manual run form, and recent executions |
-| `/pipelines`, `/pipelines/{name}`          | List. Details show the node graph and table, definition, schedules, manual run form, and recent runs |
+| `/jobs`, `/jobs/{name}`                    | List. Details show the definition, schedules (with activation), manual run form, and recent executions |
+| `/pipelines`, `/pipelines/{name}`          | List. Details show the node graph and table, definition, schedules (with activation), manual run form, and recent runs |
 | `/executions?job=&status=&cursor=`         | Execution history (filters and page are kept in the URL) |
 | `/executions/{id}`                         | Summary, attempts, input (override) and output, error, logs (followed while running), stop |
 | `/pipeline-runs?pipeline=&status=&cursor=` | Run history |
 | `/pipeline-runs/{id}`                      | Graph with nodes colored by state (nodes link to their executions), node table, summary, stop, retry from failed nodes |
-| `/audit?action=&cursor=`                   | Audit log (manual runs, stops, retries, config applies). Links to the target execution / run / config change |
+| `/audit?action=&cursor=`                   | Audit log (manual runs, stops, retries, schedule activations, config applies). Links to the target execution / run / job or pipeline / config change |
 | `/config-revisions/{id}`                   | Changes from one config apply (git SHA, changed resources and fields) |
 - Running executions / runs are reloaded every 3 seconds, lists every 10 seconds.
-- Manual run and stop buttons are shown only when the permissions from `/me` include `execute` (the API rejects them too). A stop asks for confirmation in a dialog.
+- Manual run, stop and activation buttons are shown only when the permissions from `/me` include `execute` (the API rejects them too). A stop, and stopping an activation, ask for confirmation in a dialog.
 - The manual run form creates one Idempotency-Key each time it opens. A double submit, or a resend when the response did not arrive, does not create two runs.
 - The graph places columns by upstream depth (left to right). It is drawn in SVG without a library.
 - No UI library is used; styles live in `src/styles.css` (light / dark follows the system setting).
@@ -480,6 +490,10 @@ GET    /api/v1/pipelines                     GET /api/v1/pipelines/{name}
 GET    /api/v1/schedules?targetType=&target=
 POST   /api/v1/jobs/{name}/runs              (manual run, with override, supports Idempotency-Key header)
 POST   /api/v1/pipelines/{name}/runs         (manual run, with override, supports Idempotency-Key header)
+POST   /api/v1/jobs/{name}/schedules/{schedule}/activations             (activate a schedule, body { minutes })
+POST   /api/v1/jobs/{name}/schedules/{schedule}/activations/stop        (end the activation early)
+POST   /api/v1/pipelines/{name}/schedules/{schedule}/activations        (as for jobs)
+POST   /api/v1/pipelines/{name}/schedules/{schedule}/activations/stop
 GET    /api/v1/executions?job=&status=&from=&to=&cursor=
 GET    /api/v1/executions/{id}
 POST   /api/v1/executions/{id}/stop
@@ -497,7 +511,7 @@ GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 - The shape of the input (UUIDs, names, ranges, enums) is validated with protovalidate. Rules that depend on the DB or state (overridable, existence, 409) are checked in the core services. Validation of the YAML in `config/` is separate from the API and stays on zod.
 - The SPA and e2e call the API type-safely with `createClient` from `@job-jockey/proto` (binary).
 - The reference is `packages/proto/doc/api.md`. During `buf generate`, a custom plugin (`packages/proto/src/doc.ts`) generates it from the `.proto` comments, `(http)`, `(permission)`, and the protovalidate rules, and CI checks that it is up to date.
-- Errors are returned as `jobjockey.v1.Error { message }` (input validation errors have the same shape). A manual run whose `override` contains a field not in `manualRun.overridable` is 400.
+- Errors are returned as `jobjockey.v1.Error { message }` (input validation errors have the same shape). A manual run whose `override` contains a field not in `manualRun.overridable` is 400. So is activating a schedule whose config has no `activation`, an enabled one, or for more than its `maxMinutes`; stopping an activation that is not running is 409.
 - A manual pipeline run returns 202 even if starting nodes fails after the run is recorded (the reconciler starts the nodes that could not be started). A run skipped by the concurrency policy also returns 202, and the run is `SKIPPED`.
 - `Idempotency-Key` is scoped to the caller (user / M2M client). The same key with the same request returns the first execution; with a different request it is 400; if the first request is still in progress it is 409. If starting fails, the key is released.
 - Hono's `hono/aws-lambda` adapter handles Function URL events (payload format 2.0).
@@ -512,7 +526,7 @@ apps/
   jojo/             CLI to validate / diff / apply config files
 packages/
   proto/            API .proto and generated code, HTTP encoding/decoding, typed client
-  core/             domain logic, Drizzle schema, config (schema, validation, plan, apply, Scheduler sync), executions (prepare, attempt, finalize, manual run, stop, logs), pipelines (run start, advance, stop, retry, triggerRule, queue), notifications, audit log, retention (archiving old executions), ports and AWS adapters
+  core/             domain logic, Drizzle schema, config (schema, validation, plan, apply, Scheduler sync), executions (prepare, attempt, finalize, manual run, stop, logs), pipelines (run start, advance, stop, retry, triggerRule, queue), schedule activation, notifications, audit log, retention (archiving old executions), ports and AWS adapters
   local-stack/      local development: mock IdP, API server, sample config
 infra/
   modules/          auth, database, api, frontend, scheduler, config_sync, runner, notifications, retention, observability

@@ -16,7 +16,7 @@
 | API のプログラム利用        | あり。Cognito の client credentials (M2M)                                                                                           |
 | CI                          | GitHub Actions。API を叩くジョブは VPN などを経由し、WAF で許可した egress IP から CloudFront にアクセスする                       |
 | ジョブ登録                  | 各チームがデプロイした Lambda / ECS Task Definition の ARN を、このリポジトリの設定ファイルに登録する                               |
-| コンソール / API からの変更 | 永続的な変更は不可 (読み取り専用)。手動実行時のワンショットの上書き (input など) だけ許可し、その上書きは定義に保存しない           |
+| コンソール / API からの変更 | 永続的な変更は不可 (読み取り専用)。手動実行時のワンショットの上書き (input など) だけ許可し、その上書きは定義に保存しない。設定で許可した無効なスケジュールは期限付きで有効にできるが、これも定義は変えない (§4) |
 | アカウント                  | ジョブは同一 AWS アカウント内。環境ごと (dev / stg / prd) に AWS アカウントを分ける                                                 |
 | 規模                        | まずは最小構成                                                                                                                      |
 | 同時実行制御                | ジョブごとに設定                                                                                                                    |
@@ -37,7 +37,8 @@
  Cognito User Pool ◀─ SAML ─ Google Workspace                         JWT 検証 (aws-jwt-verify) ◀───────────────┤
    ├ App client (SPA, PKCE)                                                                                     ├─▶ Aurora DSQL (node-postgres + IAM 認証)
    └ App client (M2M, client credentials, scopes)                                                               ├─▶ Step Functions (StartExecution / StopExecution)
-                                                                                                                └─▶ CloudWatch Logs (ジョブログ取得)
+                                                                                                                ├─▶ CloudWatch Logs (ジョブログ取得)
+                                                                                                                └─▶ EventBridge Scheduler (UpdateSchedule、スケジュールのアクティベーション)
 
 GitHub Actions ─(OIDC/IAM)─▶ config-apply Lambda ─▶ DSQL / EventBridge Scheduler   (設定の反映。VPN 不要)
 
@@ -64,7 +65,7 @@ reconciler Lambda (定期実行): DB と EventBridge Scheduler の差分を検�
 - VPC は持たない。Lambda は VPC 外で動き、AWS API (Step Functions、Logs など) と Aurora DSQL の公開エンドポイントに直接出るので、NAT Gateway や VPC Endpoint も不要。以前は CloudFront VPC Origin → Internal ALB → Lambda だったが、ALB の固定費と VPC / Internet Gateway をなくすために Function URL + OAC にした。
 - WAF: 許可する egress IP (オフィスや VPN など、デプロイする組織が tfvars の `allowed_cidrs` で指定する) の IP set で allow し、それ以外は block。マネージドルール (Common / KnownBadInputs) も付ける。
 - 人の認証: Cognito Managed Login → Google Workspace SAML。SAML の group membership 属性を Pre Token Generation トリガーで `roles` claim に変換する。
-  - ロール: `operator` (手動実行・停止) / `viewer`。定義の変更は PR で行うので admin ロールは不要。
+  - ロール: `operator` (手動実行・停止・スケジュールのアクティベーション) / `viewer`。定義の変更は PR で行うので admin ロールは不要。
 - 機械の認証: Cognito resource server を作り、scope (`read`, `execute`) を持つ M2M クライアントを Terraform で払い出す。トークンは期限まで呼び出し側でキャッシュする (Cognito M2M はトークン発行ごとに課金されるため)。
 - API Lambda は Hono のミドルウェアで JWT を検証し、ユーザーの `roles` / クライアントの `scope` で認可する。
 
@@ -384,7 +385,7 @@ Step Functions・EventBridge・SQS をまたぐと、W3C Trace Context は自動
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `jobs`                      | id, name (unique), description, runner (`lambda`/`ecs`), target jsonb, default_input jsonb, timeout_sec, retry jsonb, concurrency jsonb, notifications jsonb, log_config jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                                                             |
 | `pipelines`                 | id, name (unique), description, nodes jsonb, concurrency jsonb, timeout_sec, notifications jsonb, owner_team, config_revision, deleted_at                                                                                                                                                                                                                                                                                           |
-| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, description, expression, timezone, enabled, input jsonb, start_at, end_at, scheduler_name                                                                                                                                                                                                                                                                                      |
+| `schedules`                 | id, target_type (`job`/`pipeline`), target_id, name, description, expression, timezone, enabled, input jsonb, start_at, end_at, activation jsonb (`{ maxMinutes }`), active_until, activated_by, scheduler_name。active_until と activated_by は operator のアクティベーションの状態 (§4) で、設定の反映が config/ から書かない唯一の列 |
 | `notification_destinations` | id, name (unique), type (`slack_webhook`), secret_name, channel_label                                                                                                                                                                                                                                                                                                                                                               |
 | `executions`                | id, job_id, schedule_id, trigger (`scheduled`/`manual`/`pipeline`), triggered_by, pipeline_run_id, node_id, override jsonb, sfn_execution_arn, status (`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`TIMED_OUT`/`ABORTED`/`SKIPPED`), scheduled_at, started_at, finished_at, error jsonb, output jsonb, attempts jsonb (試行ごとの結果と RequestId / task ARN), job_snapshot jsonb, queued_at, notified_at, long_running_notified jsonb |
 | `pipeline_runs`             | id, pipeline_id, schedule_id, trigger, triggered_by, override jsonb, status (`PENDING` は queue で待っている), pipeline_snapshot jsonb, retry_of, error jsonb (飛ばした・止めた・タイムアウトした・失敗したノード), scheduled_at, started_at, finished_at, notified_at, long_running_notified jsonb。`(schedule_id, scheduled_at)` は一意                                                                                           |
@@ -453,22 +454,31 @@ spec:
 - 許可する操作:
   - ジョブ / パイプラインの手動実行。`manualRun.overridable` に列挙したフィールドだけ、その実行限りで上書きできる。上書き内容は `executions.override` に記録するが、定義には保存しない。
   - 実行中の execution / pipeline run の停止。停止は定義の変更ではなく実行への操作なので許可する (`operator` ロール / `execute` scope)。
+  - スケジュールのアクティベーション: 設定に `activation: { maxMinutes }` がある無効なスケジュールを 1〜`maxMinutes` 分だけ有効にでき ([config.md](config.ja.md))、途中で止めることもできる。たとえばデモ用ジョブを 30 分だけ毎分動かす。期限付きの一時的な操作であって、定義の変更ではない。`enabled` は `false` のままで、アクティベーションは定義の横 (`schedules.active_until`、`activated_by`) に記録する。`operator` ロール / `execute` scope が必要で、監査ログに残す (`schedule.activate`、`schedule.deactivate`)。
 - スケジュールの一時停止は、緊急時も含めて PR で `enabled: false` にして行う。
+
+アクティベーションでスケジュールが動く仕組み:
+
+- Scheduler への同期 (設定の反映、reconciler) は、スケジュールが有効なとき、または `active_until` が未来の間、`ENABLED` にする。アクティベーションだけで有効になっているときは Scheduler の終了日時を `active_until` (スケジュールの `endAt` の方が早ければそちら) にするので、同期がなくても Scheduler が時間どおりに止める。その後の最初の同期 (遅くとも 10 分以内の reconciler) が無効に戻して終了日時を外し、以降はそのまま変わらない。
+- API は、アクティベーションと停止のたびに、そのスケジュール 1 つを Scheduler にすぐ反映する (reconciler を待たない)。API に許すのはグループ内のスケジュールの更新 (`UpdateSchedule` と scheduler ロールの受け渡し) だけで、作成と削除はできない。この更新に失敗してもアクティベーションは記録したままにしてログに出し、10 分以内に reconciler が反映する。
+- 有効になっている間にもう一度アクティベーションすると、その時点から数え直す (延長にも短縮にも使える)。有効なスケジュールはそもそも動いているので、アクティベーションは 400。
+- 実行は通常のスケジュール実行 (`trigger: scheduled`) で、同時実行の制御、通知、履歴は変わらない。
+- 設定の反映は、スケジュールが `activation` を持ち無効のままである限り、アクティベーションを残す (スケジュールの他の項目が変わっても残す)。`activation` を消すか、スケジュールを有効にする更新で終わり、スケジュール (やそのジョブ・パイプライン) の削除でも終わる。`maxMinutes` を減らしても、期間中のアクティベーションは短くならない。
 
 コンソールの画面 (`apps/web`):
 
 | パス                                       | 内容                                                                                                                   |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `/jobs`, `/jobs/{name}`                    | 一覧。詳細は定義、スケジュール、手動実行フォーム、最近の実行                                                           |
-| `/pipelines`, `/pipelines/{name}`          | 一覧。詳細はノードのグラフと表、定義、スケジュール、手動実行フォーム、最近の run                                       |
+| `/jobs`, `/jobs/{name}`                    | 一覧。詳細は定義、スケジュール (アクティベーションを含む)、手動実行フォーム、最近の実行 |
+| `/pipelines`, `/pipelines/{name}`          | 一覧。詳細はノードのグラフと表、定義、スケジュール (アクティベーションを含む)、手動実行フォーム、最近の run |
 | `/executions?job=&status=&cursor=`         | 実行履歴 (絞り込みとページはアドレスに持つ)                                                                            |
 | `/executions/{id}`                         | 概要、試行、入力 (上書き) と出力、エラー、ログ (実行中は追従)、停止                                                    |
 | `/pipeline-runs?pipeline=&status=&cursor=` | run の履歴                                                                                                             |
 | `/pipeline-runs/{id}`                      | ノードの状態を色分けしたグラフ (ノードから execution へ移動できる)、ノードの表、概要、停止、失敗したノードからの再実行 |
-| `/audit?action=&cursor=`                   | 監査ログ (手動実行・停止・再実行・設定の反映)。対象の execution / run / 設定の変更へのリンク                           |
+| `/audit?action=&cursor=`                   | 監査ログ (手動実行・停止・再実行・スケジュールのアクティベーション・設定の反映)。対象の execution / run / ジョブまたはパイプライン / 設定の変更へのリンク |
 | `/config-revisions/{id}`                   | 設定の反映 1 回分の変更 (git SHA、変更したリソースとフィールド)                                                        |
 - 実行中の execution / run は 3 秒ごと、一覧は 10 秒ごとに読み直す。
-- 手動実行・停止のボタンは、`/me` の権限に `execute` があるときだけ出す (API 側でも拒否される)。停止は確認ダイアログを挟む。
+- 手動実行・停止・アクティベーションのボタンは、`/me` の権限に `execute` があるときだけ出す (API 側でも拒否される)。停止とアクティベーションの停止は確認ダイアログを挟む。
 - 手動実行フォームは、開くたびに Idempotency-Key を 1 つ作る。二重送信や、応答が届かなかったときの再送で、run が 2 つできない。
 - グラフは、上流の深さで列を決める (左から右)。描画は SVG で、ライブラリは使わない。
 - UI ライブラリは使わず、スタイルは `src/styles.css` に置く (ライト / ダークはシステム設定に従う)。
@@ -482,6 +492,10 @@ GET    /api/v1/pipelines                     GET /api/v1/pipelines/{name}
 GET    /api/v1/schedules?targetType=&target=
 POST   /api/v1/jobs/{name}/runs              (手動実行。override 付き。Idempotency-Key ヘッダ対応)
 POST   /api/v1/pipelines/{name}/runs         (手動実行。override 付き。Idempotency-Key ヘッダ対応)
+POST   /api/v1/jobs/{name}/schedules/{schedule}/activations             (スケジュールのアクティベーション。body は { minutes })
+POST   /api/v1/jobs/{name}/schedules/{schedule}/activations/stop        (アクティベーションを途中で終える)
+POST   /api/v1/pipelines/{name}/schedules/{schedule}/activations        (ジョブと同じ)
+POST   /api/v1/pipelines/{name}/schedules/{schedule}/activations/stop
 GET    /api/v1/executions?job=&status=&from=&to=&cursor=
 GET    /api/v1/executions/{id}
 POST   /api/v1/executions/{id}/stop
@@ -499,7 +513,7 @@ GET    /api/v1/config/revisions?cursor=      GET /api/v1/config/revisions/{id}
 - 入力の形 (UUID、名前、範囲、enum) は protovalidate で検証する。DB や状態に依存する規則 (overridable、存在、409) は core のサービスで見る。`config/` の YAML の検証は API とは別で、zod のまま。
 - SPA と e2e は `@job-jockey/proto` の `createClient` で型安全に呼ぶ (バイナリ)。
 - リファレンスは `packages/proto/doc/api.md`。`buf generate` のときに自前のプラグイン (`packages/proto/src/doc.ts`) が `.proto` のコメント・`(http)`・`(permission)`・protovalidate のルールから生成し、CI で最新か確かめる。
-- エラーは `jobjockey.v1.Error { message }` で返す (入力の検証エラーも同じ形)。手動実行の `override` が `manualRun.overridable` にない項目を含むときは 400。
+- エラーは `jobjockey.v1.Error { message }` で返す (入力の検証エラーも同じ形)。手動実行の `override` が `manualRun.overridable` にない項目を含むときは 400。設定に `activation` がないスケジュール、有効なスケジュール、`maxMinutes` を超える分数のアクティベーションも 400。動いていないアクティベーションの停止は 409。
 - パイプラインの手動実行は、run を記録したあとノードの起動に失敗しても 202 を返す (起動できなかったノードは reconciler が起動する)。同時実行ポリシーで飛ばされたときも 202 で、run は `SKIPPED`。
 - `Idempotency-Key` は呼び出し元 (ユーザー / M2M クライアント) ごと。同じキーで同じリクエストなら最初の execution を返し、違うリクエストなら 400、最初のリクエストが処理中なら 409。起動に失敗したときはキーを解放する。
 - Hono の `hono/aws-lambda` アダプタで Function URL のイベント (payload format 2.0) を処理する。
@@ -514,7 +528,7 @@ apps/
   jojo/             設定ファイルの validate / diff / apply CLI
 packages/
   proto/            API の .proto と生成コード, HTTP の送受信, 型付きクライアント
-  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), 通知, 監査ログ, 保持期間 (古い実行のアーカイブ), ポートと AWS アダプター
+  core/             ドメインロジック, Drizzle スキーマ, 設定 (スキーマ, 検証, plan, apply, Scheduler 同期), 実行 (準備, 試行, 確定, 手動実行, 停止, ログ), パイプライン (run の開始・前進・停止・再実行, triggerRule, queue), スケジュールのアクティベーション, 通知, 監査ログ, 保持期間 (古い実行のアーカイブ), ポートと AWS アダプター
   local-stack/      ローカル開発: モック IdP, API サーバー, サンプル設定
 infra/
   modules/          auth, database, api, frontend, scheduler, config_sync, runner, notifications, retention, observability

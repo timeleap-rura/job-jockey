@@ -2,7 +2,7 @@
 
 English | [日本語](usage.ja.md)
 
-How to use the job-jockey console: finding jobs and pipelines, running them by hand, following what they did, and stopping them. It is written for the people who run and watch jobs. To add or change a job, see [adding-a-job.md](adding-a-job.md) and [config.md](config.md).
+How to use the job-jockey console: finding jobs and pipelines, running them by hand, following what they did, stopping them, and turning a schedule on for a while. It is written for the people who run and watch jobs. To add or change a job, see [adding-a-job.md](adding-a-job.md) and [config.md](config.md).
 
 The screenshots come from a local environment with the sample config (the jobs `extract` and `load`, and the pipeline `sample-etl`). `pnpm docs:screenshots` takes them again (see [Updating the screenshots](#updating-the-screenshots)).
 
@@ -21,20 +21,21 @@ What you can do depends on your role, which comes from your Google Workspace gro
 | Role       | Can do |
 | ---------- | ------ |
 | `viewer`   | See every screen: jobs, pipelines, history, logs, the audit log |
-| `operator` | Everything a viewer can, plus run jobs and pipelines by hand, re-run, stop, and retry pipeline runs |
+| `operator` | Everything a viewer can, plus run jobs and pipelines by hand, re-run, stop, retry pipeline runs, and activate schedules |
 
 Without either role, every screen shows `GET /me failed: 403`. Ask the administrators of job-jockey to add you to the group.
 
-For a viewer, the run form is replaced by this note, and the Stop, Re-run and Retry buttons are not shown:
+For a viewer, the run form is replaced by this note, and the Stop, Re-run, Retry and Activate buttons are not shown:
 
 ![The run form as a viewer sees it](images/console/run-viewer.png)
 
 ### 1.3 What the console does not change
 
-Definitions (jobs, pipelines, schedules, notifications) are changed only by pull requests to the config files, never from the console. The console can only run, stop, and retry. In particular:
+Definitions (jobs, pipelines, schedules, notifications) are changed only by pull requests to the config files, never from the console. The console can only run, stop, retry, and activate schedules for a while. In particular:
 
 - **Pausing a schedule**, even in an emergency, is done with `enabled: false` in a pull request.
 - **A manual run's overrides** apply to that run only; the definition does not change.
+- **Activating a schedule** (2.4) turns a disabled schedule on for a limited time. It stops by itself, and the definition does not change.
 
 ### 1.4 Statuses
 
@@ -66,7 +67,7 @@ Times are shown in your browser's time zone. Pages with something running or pen
 Clicking a job's name opens its page:
 
 - **Definition**: owner, runner, timeout, retries, concurrency, notifications, log group, and the fields a manual run may override (**Manual overrides**). **Target** is the Lambda function or ECS task it runs, and **Input** is the JSON it receives.
-- **Schedules**: each schedule's expression, time zone, whether it is enabled, and the input it adds.
+- **Schedules**: each schedule's expression, time zone, whether it is enabled, and the input it adds. When a schedule allows activation, an **Activation** column is shown (see 2.4).
 - **Run**: the manual run form (operators only, see 2.3).
 - **Recent executions**: a chart of how long the last 20 executions took, and the list. Each point of the chart opens its execution. **All executions** opens the history filtered to this job.
 
@@ -86,6 +87,18 @@ Operators can run a job from the **Run** section of its page.
 The input must be a JSON object. A job with no overridable fields shows "Runs with the defaults" and runs as defined. Clicking twice, or resending after a network error, starts only one execution.
 
 The concurrency setting applies to manual runs too: with `skip`, a manual run while the job is at its limit ends as `SKIPPED`; with `queue`, it waits as `PENDING`.
+
+### 2.4 Activating a schedule for a while
+
+A disabled schedule whose config has `activation: { maxMinutes: ... }` ([config.md](config.md)) can be turned on for a limited time, for example to run a demo job every minute during 30 minutes of QA. Its **Activation** column shows:
+
+- For operators: **Minutes (up to N)**, starting at the maximum, and **Activate**. Change the minutes if you need less, and click **Activate**. Viewers see "up to N minutes".
+- While it is active: **active until HH:MM** (hover for the date and who activated it), and, for operators, **Stop**, which ends it now after a confirmation.
+- "—" for an enabled schedule, which runs anyway.
+
+The schedule runs as if it were enabled until then, and stops by itself. Its runs are ordinary scheduled runs (`schedule <name>` in **Trigger**), with the usual concurrency, notifications, and history. To change how long it runs, stop it and activate it again (through the API, activating an active schedule starts over from then). The definition does not change: **Enabled** stays "no". Activations and stops are recorded in the audit log.
+
+Pipeline schedules work the same way (4.2).
 
 ## 3. Executions
 
@@ -142,7 +155,7 @@ A pipeline's page shows:
 
 - **Nodes**: the graph of nodes (dependencies run left to right) and a table with each node's job, dependencies, trigger rule, and input. The job names link to the jobs.
 - **Definition**: owner, timeout for the whole run, concurrency, notifications, overridable fields, and **Show config file**.
-- **Schedules** and **Run**, as for a job.
+- **Schedules** (including activation, see 2.4) and **Run**, as for a job.
 - **Recent runs**: a chart and list of the last 20 runs.
 
 ![A pipeline](images/console/pipeline.png)
@@ -179,7 +192,7 @@ In this example, both `extract` nodes failed, so `load` was not run (`UPSTREAM_F
 
 ### 6.1 The audit log
 
-**Audit log** records who did what, newest first: manual runs (`execution.start`, `pipeline_run.start`), stops (`execution.stop`, `pipeline_run.stop`), retries (`pipeline_run.retry`) and config applies (`config.apply`). Narrow it with **Action**. **Resource** links to the execution, run, or config revision, and **Detail** shows the overrides and other details.
+**Audit log** records who did what, newest first: manual runs (`execution.start`, `pipeline_run.start`), stops (`execution.stop`, `pipeline_run.stop`), retries (`pipeline_run.retry`), schedule activations (`schedule.activate`, `schedule.deactivate`) and config applies (`config.apply`). Narrow it with **Action**. **Resource** links to the execution, run, job or pipeline (for a schedule), or config revision, and **Detail** shows the overrides and other details.
 
 ![The audit log](images/console/audit.png)
 
@@ -194,8 +207,9 @@ A `config.apply` entry links to the revision it applied: the git commit, who app
 | Symptom | What to check |
 | ------- | ------------- |
 | `GET /me failed: 403` on every screen | You have neither the `viewer` nor the `operator` role. Ask to be added to the group |
-| No **Run now** / **Stop** buttons | You are a viewer. Running and stopping need the `operator` role |
-| A job's schedule does not fire | Check **Enabled** in **Schedules**. Schedules are changed only by pull requests |
+| No **Run now** / **Stop** / **Activate** buttons | You are a viewer. Running, stopping and activating need the `operator` role |
+| A job's schedule does not fire | Check **Enabled** in **Schedules**. Schedules are changed only by pull requests, or activated for a while (2.4) |
+| No **Activate** for a schedule | Its config has no `activation`, or it is enabled already |
 | An execution ended `SKIPPED` | The job (or pipeline) was at its concurrency limit. See **Concurrency** in **Definition** |
 | An execution or run shows "Archived" | It finished longer ago than the database keeps history (180 days by default), so it was moved to the archive bucket |
 | Logs contain lines of other executions | See the note on Lambda logs in 3.2 |
