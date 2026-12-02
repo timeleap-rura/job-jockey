@@ -126,6 +126,12 @@ export const schedules = pgTable(
     input: jsonb("input").notNull().default({}),
     startAt: timestamp("start_at", { withTimezone: true }),
     endAt: timestamp("end_at", { withTimezone: true }),
+    // { maxMinutes } from config/, when operators may turn the schedule on for a while.
+    activation: jsonb("activation"),
+    // Until when an operator turned the schedule on (it runs while this is in the future, even when
+    // disabled), and who: the only columns of a schedule not written by config apply.
+    activeUntil: timestamp("active_until", { withTimezone: true }),
+    activatedBy: text("activated_by"),
     schedulerName: text("scheduler_name").notNull(),
     // Removed schedules are kept because executions reference them.
     deletedAt: timestamp("deleted_at", { withTimezone: true }),

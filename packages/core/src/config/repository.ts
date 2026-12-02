@@ -1,5 +1,5 @@
 // Reads the applied config from the database and writes plans to it.
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import {
   auditLogs,
@@ -47,6 +47,7 @@ export async function loadCurrentState(db: Queryable): Promise<CurrentState> {
         input: s.input as Record<string, unknown>,
         startAt: s.startAt?.toISOString() ?? null,
         endAt: s.endAt?.toISOString() ?? null,
+        activation: s.activation as DesiredSchedule["activation"],
       }));
   return {
     jobs: jobRows.map((j) => ({
@@ -218,7 +219,7 @@ async function writeSchedules(
     if (byAction.update.has(key)) {
       await tx
         .update(schedules)
-        .set({ ...scheduleValues(s), updatedAt: now })
+        .set({ ...scheduleValues(s), ...activationKept(s), updatedAt: now })
         .where(eq(schedules.id, (currentSchedules.get(key) as CurrentSchedule).id));
     }
   }
@@ -228,10 +229,17 @@ async function writeSchedules(
   if (deletedIds.length > 0) {
     await tx
       .update(schedules)
-      .set({ deletedAt: now, updatedAt: now })
+      .set({ ...NOT_ACTIVE, deletedAt: now, updatedAt: now })
       .where(and(inArray(schedules.id, deletedIds), isNull(schedules.deletedAt)));
   }
 }
+
+const NOT_ACTIVE = { activeUntil: null, activatedBy: null };
+
+// An operator's activation survives applies that change other fields of the schedule. It ends when
+// the schedule no longer allows activation, or is enabled (it runs anyway, and the activation would
+// come back to life if it were disabled again).
+const activationKept = (s: DesiredSchedule) => (s.activation && !s.enabled ? {} : NOT_ACTIVE);
 
 // Writes jobs or pipelines and returns the ids of the desired ones by name.
 async function writeTargets(
@@ -279,6 +287,7 @@ const scheduleValues = (s: DesiredSchedule) => ({
   input: s.input,
   startAt: s.startAt ? new Date(s.startAt) : null,
   endAt: s.endAt ? new Date(s.endAt) : null,
+  activation: s.activation,
 });
 
 export type ActiveSchedule = {
@@ -292,10 +301,13 @@ export type ActiveSchedule = {
   enabled: boolean;
   startAt: Date | null;
   endAt: Date | null;
+  // Until when an operator turned it on (null when not activated, or never).
+  activeUntil: Date | null;
 };
 
 // Schedules of jobs and pipelines that are not deleted: what EventBridge Scheduler should contain.
-export async function loadActiveSchedules(db: Queryable): Promise<ActiveSchedule[]> {
+// `where` narrows them down (to one schedule, after it was activated).
+export async function loadActiveSchedules(db: Queryable, where?: SQL): Promise<ActiveSchedule[]> {
   return db
     .select({
       id: schedules.id,
@@ -308,6 +320,7 @@ export async function loadActiveSchedules(db: Queryable): Promise<ActiveSchedule
       enabled: schedules.enabled,
       startAt: schedules.startAt,
       endAt: schedules.endAt,
+      activeUntil: schedules.activeUntil,
     })
     .from(schedules)
     .leftJoin(jobs, and(eq(schedules.targetType, "job"), eq(jobs.id, schedules.targetId)))
@@ -321,6 +334,7 @@ export async function loadActiveSchedules(db: Queryable): Promise<ActiveSchedule
         sql`coalesce(${jobs.id}, ${pipelines.id}) is not null`,
         isNull(jobs.deletedAt),
         isNull(pipelines.deletedAt),
+        where,
       ),
     );
 }

@@ -26,6 +26,8 @@ export type DesiredSchedule = {
   input: Record<string, unknown>;
   startAt: string | null;
   endAt: string | null;
+  // Set when operators may turn the schedule on for a while (schema.ts activationSchema).
+  activation: { maxMinutes: number } | null;
 };
 
 type JobCommon = {
