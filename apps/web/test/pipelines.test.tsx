@@ -95,6 +95,41 @@ describe("pipelines", () => {
     expect(api.listPipelineRuns).toHaveBeenCalledWith({ pipeline: "etl", limit: 20 });
   });
 
+  it("activates a schedule of the pipeline, and stops it", async () => {
+    const api = fakeApi();
+    const schedule = {
+      targetType: ScheduleTargetType.PIPELINE,
+      target: "etl",
+      name: "every-minute",
+      expression: "rate(1 minute)",
+      timezone: "UTC",
+      enabled: false,
+      input: {},
+      activationMaxMinutes: 10,
+    };
+    api.getPipeline.mockResolvedValueOnce(pipeline({ schedules: [schedule] })).mockResolvedValue(
+      pipeline({
+        schedules: [{ ...schedule, activeUntil: ts(new Date(Date.now() + 60_000).toISOString()) }],
+      }),
+    );
+    renderConsole("/pipelines/etl", api);
+    fireEvent.click(await screen.findByRole("button", { name: "Activate" }));
+    await waitFor(() =>
+      expect(api.activateSchedule).toHaveBeenCalledWith(
+        { kind: "pipeline", name: "etl" },
+        "every-minute",
+        10,
+      ),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await waitFor(() =>
+      expect(api.stopScheduleActivation).toHaveBeenCalledWith(
+        { kind: "pipeline", name: "etl" },
+        "every-minute",
+      ),
+    );
+  });
+
   it("charts the duration of the recent runs, each opening the run", async () => {
     const { history } = renderConsole("/pipelines/etl");
     const chart = await screen.findByRole("group", { name: "Duration of recent runs" });

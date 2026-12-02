@@ -50,6 +50,7 @@ describe("loadConfig", () => {
           input: {},
           startAt: null,
           endAt: null,
+          activation: null,
         },
       ],
     });
@@ -103,7 +104,8 @@ spec:
       enabled: false
       input: { from: schedule }
       startAt: "2026-01-01T09:00:00+09:00"
-      endAt: "2027-01-01T00:00:00Z"`,
+      endAt: "2027-01-01T00:00:00Z"
+      activation: { maxMinutes: 30 }`,
     };
     const result = loadConfig(files, "dev");
     expect(result.errors).toEqual([]);
@@ -137,6 +139,7 @@ spec:
           input: { from: "schedule" },
           startAt: "2026-01-01T00:00:00.000Z",
           endAt: "2027-01-01T00:00:00.000Z",
+          activation: { maxMinutes: 30 },
         },
       ],
     });
@@ -336,6 +339,23 @@ spec:
       ],
       ["rate: 1 hour\nstartAt: tomorrow", "spec.schedules.0.startAt", ""],
       [`rate: 1 hour\ndescription: ${"x".repeat(513)}`, "spec.schedules.0.description", ""],
+      ["rate: 1 hour\nactivation: { maxMinutes: 0 }", "spec.schedules.0.activation.maxMinutes", ""],
+      [
+        "rate: 1 hour\nactivation: { maxMinutes: 1441 }",
+        "spec.schedules.0.activation.maxMinutes",
+        "",
+      ],
+      [
+        "rate: 1 hour\nactivation: { maxMinutes: 1.5 }",
+        "spec.schedules.0.activation.maxMinutes",
+        "",
+      ],
+      ["rate: 1 hour\nactivation: {}", "spec.schedules.0.activation.maxMinutes", ""],
+      [
+        "rate: 1 hour\nactivation: { maxMinutes: 30, minutes: 5 }",
+        "spec.schedules.0.activation",
+        "minutes",
+      ],
     ];
     for (const [body, path, message] of cases) {
       const errors = errorsOf({ ...baseFiles(), "jobs/a.yaml": schedule(body) });
@@ -353,6 +373,9 @@ spec:
       "rate: 2 days",
       'cron: "0/5 * * * ? *"',
       `rate: 1 hour\ndescription: ${"x".repeat(512)}`,
+      "rate: 1 minute\nenabled: false\nactivation: { maxMinutes: 1 }",
+      // Allowed on an enabled schedule too: an environment may disable it (envs/<env>.yaml).
+      "rate: 1 minute\nactivation: { maxMinutes: 1440 }",
     ]) {
       expect(loadConfig({ ...baseFiles(), "jobs/a.yaml": schedule(ok) }, "dev").errors, ok).toEqual(
         [],

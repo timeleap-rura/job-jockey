@@ -215,8 +215,17 @@ export const ScheduleExpressions = ({ schedules }: { schedules: Schedule[] }) =>
         ),
       );
 
-export const SchedulesTable = ({ schedules }: { schedules: Schedule[] }) =>
-  schedules.length === 0 ? (
+// `activation` renders the cell that turns a schedule on for a while; the column is there when a
+// schedule allows that.
+export const SchedulesTable = ({
+  schedules,
+  activation,
+}: {
+  schedules: Schedule[];
+  activation: (schedule: Schedule) => ReactNode;
+}) => {
+  const activatable = schedules.some((s) => s.activationMaxMinutes !== undefined || s.activeUntil);
+  return schedules.length === 0 ? (
     <Empty>No schedules. Runs start only manually.</Empty>
   ) : (
     <table>
@@ -227,6 +236,7 @@ export const SchedulesTable = ({ schedules }: { schedules: Schedule[] }) =>
           <th>Expression</th>
           <th>Time zone</th>
           <th>Enabled</th>
+          {activatable && <th>Activation</th>}
           <th>Input</th>
         </tr>
       </thead>
@@ -240,6 +250,7 @@ export const SchedulesTable = ({ schedules }: { schedules: Schedule[] }) =>
             </td>
             <td>{s.timezone}</td>
             <td>{s.enabled ? "yes" : "no"}</td>
+            {activatable && <td>{activation(s)}</td>}
             <td>
               <code>{JSON.stringify(s.input ?? {})}</code>
             </td>
@@ -248,6 +259,7 @@ export const SchedulesTable = ({ schedules }: { schedules: Schedule[] }) =>
       </tbody>
     </table>
   );
+};
 
 export const ExecutionsTable = ({
   items,

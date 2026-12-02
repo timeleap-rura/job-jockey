@@ -102,3 +102,21 @@ run "sync_policy_is_limited_to_this_group" {
     error_message = "Inspecting job targets must be read-only."
   }
 }
+
+run "update_policy_only_updates_schedules_of_this_group" {
+  command = apply
+
+  assert {
+    condition = jsondecode(output.update_policy_json).Statement[0] == {
+      Effect   = "Allow"
+      Action   = "scheduler:UpdateSchedule"
+      Resource = "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/job-jockey-test/*"
+    }
+    error_message = "The API may only update schedules of this system's group, not create or delete them."
+  }
+
+  assert {
+    condition     = jsondecode(output.update_policy_json).Statement[1] == jsondecode(output.sync_policy_json).Statement[2]
+    error_message = "Only the scheduler role may be passed, and only to EventBridge Scheduler."
+  }
+}

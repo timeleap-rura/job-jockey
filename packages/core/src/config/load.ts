@@ -410,6 +410,7 @@ const toDesiredSchedule = (s: ScheduleConfig): DesiredSchedule => ({
   input: s.input,
   startAt: s.startAt ? new Date(s.startAt).toISOString() : null,
   endAt: s.endAt ? new Date(s.endAt).toISOString() : null,
+  activation: s.activation ?? null,
 });
 
 function toDesiredJob(doc: JobDocument): DesiredJob {

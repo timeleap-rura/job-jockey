@@ -41,6 +41,7 @@ const executions = () => {
 
 const app = createApp({
   executions,
+  schedules: executions,
   verifier: {
     verify: async (token) => {
       const claims = tokens[token];
@@ -100,6 +101,7 @@ describe("api", () => {
     // createApp applies basePath("/api/v1"), so "/boom" is served at /api/v1/boom.
     const failing = createApp({
       executions,
+      schedules: executions,
       verifier: {
         verify: async () => {
           throw new Error("unreachable");

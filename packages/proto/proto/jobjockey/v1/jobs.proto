@@ -72,6 +72,31 @@ message ListSchedulesResponse {
   repeated Schedule items = 1;
 }
 
+// The body of POST /jobs/{name}/schedules/{schedule}/activations; `name` and `schedule` come
+// from the path. Runs a disabled schedule from now for `minutes`, at most its activation.maxMinutes
+// (docs/config.md). Activating it again while it runs starts over from now.
+message ActivateJobScheduleRequest {
+  string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+  string schedule = 2 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+  int32 minutes = 3 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 1440
+  }];
+}
+
+message ActivateJobScheduleResponse {
+  Schedule schedule = 1;
+}
+
+message StopJobScheduleActivationRequest {
+  string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+  string schedule = 2 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+}
+
+message StopJobScheduleActivationResponse {
+  Schedule schedule = 1;
+}
+
 service JobService {
   rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {
     option (http) = {
@@ -95,5 +120,24 @@ service JobService {
       path: "/schedules"
     };
     option (permission) = PERMISSION_READ;
+  }
+
+  // 400 when the schedule's config has no activation, or the schedule is enabled. The schedule
+  // itself does not change; it runs until the returned activeUntil, then stops on its own.
+  rpc ActivateJobSchedule(ActivateJobScheduleRequest) returns (ActivateJobScheduleResponse) {
+    option (http) = {
+      method: HTTP_METHOD_POST
+      path: "/jobs/{name}/schedules/{schedule}/activations"
+    };
+    option (permission) = PERMISSION_EXECUTE;
+  }
+
+  // Ends the activation now. 409 when the schedule is not activated.
+  rpc StopJobScheduleActivation(StopJobScheduleActivationRequest) returns (StopJobScheduleActivationResponse) {
+    option (http) = {
+      method: HTTP_METHOD_POST
+      path: "/jobs/{name}/schedules/{schedule}/activations/stop"
+    };
+    option (permission) = PERMISSION_EXECUTE;
   }
 }

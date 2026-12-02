@@ -4,9 +4,10 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { executionServiceFromEnv } from "@job-jockey/core/aws";
-import { runMigrations } from "@job-jockey/core/db";
+import { executionServiceFromEnv, scheduleActivationFromEnv } from "@job-jockey/core/aws";
+import { createDb, type Db, dbConfigFromEnv, runMigrations } from "@job-jockey/core/db";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
+import type { ScheduleActivationDeps } from "@job-jockey/core/schedules";
 import { startTelemetry } from "@job-jockey/core/telemetry/sdk";
 import { localAwsEnv } from "./aws-env.ts";
 import { LOCAL_API_PORT, LOCAL_IDP_PORT, LOCAL_OTLP_ENDPOINT } from "./constants.ts";
@@ -26,9 +27,16 @@ const idp = await startMockIdp({
   port: LOCAL_IDP_PORT,
   stateFile: join(dirname(fileURLToPath(import.meta.url)), "../.state/idp.json"),
 });
+let db: Db | undefined;
+const database = () => (db ??= createDb(dbConfigFromEnv(env)));
 let executions: ExecutionServiceDeps | undefined;
+let schedules: ScheduleActivationDeps | undefined;
 const server = serve({
-  fetch: createLocalRoutes(idp, () => (executions ??= executionServiceFromEnv(env))).fetch,
+  fetch: createLocalRoutes(
+    idp,
+    () => (executions ??= executionServiceFromEnv(env, database())),
+    () => (schedules ??= scheduleActivationFromEnv(env, database())),
+  ).fetch,
   port: LOCAL_API_PORT,
   hostname: "localhost",
 });

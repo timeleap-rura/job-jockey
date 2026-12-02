@@ -4,7 +4,7 @@
 
 > この文書は [英語版](config.md) の翻訳です。内容が食い違う場合は英語版に従います。
 
-ジョブ、パイプライン、通知先の定義。運用リポジトリの `config/` に置く ([deployment.md](deployment.ja.md))。ローカル開発用のサンプルは `packages/local-stack/config`。初めてジョブを載せるときの手順は [adding-a-job.md](adding-a-job.ja.md)。PR でレビューし、main にマージすると dev に反映される。stg と prd には `deploy` ワークフローで反映する。コンソールや API からは定義を変えられない ([design.md](design.ja.md) §4)。
+ジョブ、パイプライン、通知先の定義。運用リポジトリの `config/` に置く ([deployment.md](deployment.ja.md))。ローカル開発用のサンプルは `packages/local-stack/config`。初めてジョブを載せるときの手順は [adding-a-job.md](adding-a-job.ja.md)。PR でレビューし、main にマージすると dev に反映される。stg と prd には `deploy` ワークフローで反映する。コンソールや API からは定義を変えられない ([design.md](design.ja.md) §4)。許可したスケジュールはコンソールや API から一定時間だけ有効にできるが、これも定義は変えない ([スケジュールを一定時間だけ有効にする](#スケジュールを一定時間だけ有効にする))。
 
 ```
 config/
@@ -60,6 +60,10 @@ spec:
     - name: every-15-minutes
       rate: 15 minutes
       enabled: false # 一時停止
+    - name: every-minute
+      rate: 1 minute
+      enabled: false
+      activation: { maxMinutes: 30 } # operator が最大 30 分だけ有効にできる
   notifications:
     - on: [failure, timeout] # failure / success / timeout / skipped / long_running
       destination: data-platform-alerts
@@ -86,6 +90,16 @@ spec:
 ```
 
 スケジュールには `description`、`input`、`startAt`、`endAt` (ISO 8601) も書ける。
+
+### スケジュールを一定時間だけ有効にする
+
+`activation: { maxMinutes: <1〜1440> }` を書いたスケジュールは、コンソールか API (`POST /api/v1/jobs/{name}/schedules/{schedule}/activations` に `{"minutes": 30}`) から 1〜`maxMinutes` 分だけ有効にでき、時間が来ると自動で止まる。たとえば、毎分のスケジュールを普段は無効にしているデモ用ジョブを、QA の間の 30 分だけワンクリックで毎分動かせる。パイプラインのスケジュールにも書ける ([design.md](design.ja.md) §4)。
+
+- アクティベーションできるのは無効なスケジュール (ここか環境ファイルで `enabled: false`) だけ。有効なスケジュールはそもそも動いているので拒否する。ある環境でだけ無効にする有効なスケジュールに `activation` を書くのは構わない。
+- アクティベーションは定義を変えない。`enabled` は `false` のままで、`jojo diff` にも何も出ない。いつまで動かすかと誰が有効にしたかは、定義とは別に記録する。
+- 期間中はスケジュールが有効なときと同じように動き、期限 (`endAt` の方が早ければ `endAt`) で止まる。実行は通常のスケジュール実行なので、`concurrency`、通知、履歴はいつもどおり。
+- 期間中にもう一度アクティベーションすると、その時点から数え直す (延長にも短縮にも使える)。途中で止めることもできる (`POST .../activations/stop`)。どちらも `operator` ロール (または `execute` scope) が必要で、監査ログに残る。
+- 設定を反映しても、スケジュールが `activation` を持ち無効のままである限り、期間中のアクティベーションは残る (スケジュールの他の項目が変わっても残る)。`activation` を消す、スケジュールを有効にする、スケジュール (やそのジョブ・パイプライン) を消す、のいずれかで終わる。`maxMinutes` を減らしても、期間中のアクティベーションは短くならない。
 
 ### ジョブの実行
 

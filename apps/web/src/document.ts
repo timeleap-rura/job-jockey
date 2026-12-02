@@ -48,6 +48,8 @@ const schedule = (s: Schedule) => {
     input: nonEmpty(s.input),
     startAt: s.startAt,
     endAt: s.endAt,
+    activation:
+      s.activationMaxMinutes === undefined ? undefined : { maxMinutes: s.activationMaxMinutes },
   };
 };
 

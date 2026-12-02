@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { DescribeExecutionCommand, SFNClient } from "@aws-sdk/client-sfn";
 import type { JsonObject } from "@bufbuild/protobuf";
 import { createApp } from "@job-jockey/api/app";
-import { executionServiceFromEnv } from "@job-jockey/core/aws";
+import { executionServiceFromEnv, scheduleActivationFromEnv } from "@job-jockey/core/aws";
 import { createDb, type Db, schema } from "@job-jockey/core/db";
 import { advanceRun, startManualPipelineRun } from "@job-jockey/core/pipelines";
 import { MemoryWorkflowEngine } from "@job-jockey/core/testing";
@@ -138,6 +138,7 @@ beforeAll(async () => {
     createApp({
       verifier: { verify: async () => operator },
       executions: () => executionServiceFromEnv(environment.env, db),
+      schedules: () => scheduleActivationFromEnv(environment.env, db),
     }),
   );
 });

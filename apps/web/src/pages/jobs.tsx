@@ -25,6 +25,7 @@ import {
   targetJson,
 } from "../format.ts";
 import { RunForm } from "../RunForm.tsx";
+import { ScheduleActivation } from "../ScheduleActivation.tsx";
 import { historyRefresh, listRefresh } from "./executions.tsx";
 
 export function JobsPage() {
@@ -141,7 +142,12 @@ export function JobPage() {
               <ConfigFile path={`config/jobs/${j.name}.yaml`} content={jobYaml(j)} />
             </Section>
             <Section title="Schedules">
-              <SchedulesTable schedules={j.schedules} />
+              <SchedulesTable
+                schedules={j.schedules}
+                activation={(s) => (
+                  <ScheduleActivation owner={{ kind: "job", name: j.name }} schedule={s} />
+                )}
+              />
             </Section>
             <Section title="Run">
               <RunForm

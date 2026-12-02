@@ -11,7 +11,7 @@ import { PutSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-sec
 import { DescribeExecutionCommand, SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
 import type { JsonObject } from "@bufbuild/protobuf";
 import { createApp } from "@job-jockey/api/app";
-import { executionServiceFromEnv } from "@job-jockey/core/aws";
+import { executionServiceFromEnv, scheduleActivationFromEnv } from "@job-jockey/core/aws";
 import { createDb, type Db, schema } from "@job-jockey/core/db";
 import { prepareRun } from "@job-jockey/core/executions";
 import { traceIdOf } from "@job-jockey/core/telemetry";
@@ -100,6 +100,7 @@ beforeAll(async () => {
     createApp({
       verifier: { verify: async () => operator },
       executions: () => executionServiceFromEnv(environment.env, db),
+      schedules: () => scheduleActivationFromEnv(environment.env, db),
     }),
   );
 });
