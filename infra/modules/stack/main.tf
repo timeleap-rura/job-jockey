@@ -124,8 +124,10 @@ module "api" {
     module.database.connect_policy_json,
     module.runner.execute_policy_json,
     module.runner.logs_policy_json,
+    # Schedule activations update the schedule in Scheduler right away.
+    module.scheduler.update_policy_json,
   ]
-  environment = merge(local.db_environment, module.runner.environment, {
+  environment = merge(local.db_environment, module.scheduler.environment, module.runner.environment, {
     COGNITO_USER_POOL_ID = module.auth.user_pool_id
     # Missing executions older than this are answered as archived (410).
     EXECUTION_RETENTION_DAYS = tostring(var.execution_retention_days)

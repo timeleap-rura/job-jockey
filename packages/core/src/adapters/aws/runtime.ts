@@ -7,10 +7,12 @@ import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { SFNClient } from "@aws-sdk/client-sfn";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import type { ConfigServiceDeps } from "../../config/service.ts";
+import type { SchedulerTargets } from "../../config/sync.ts";
 import { createDb, type Db, dbConfigFromEnv } from "../../db/client.ts";
 import type { ExecutionServiceDeps } from "../../executions/manual.ts";
 import type { NotificationDeps } from "../../notifications/index.ts";
 import type { RetentionDeps, RetentionSettings } from "../../retention/index.ts";
+import type { ScheduleActivationDeps } from "../../schedules/activation.ts";
 import { AwsArchiveStore } from "./archive.ts";
 import { AwsResourceInspector } from "./inspector.ts";
 import { AwsLogStore } from "./logs.ts";
@@ -67,13 +69,34 @@ export function configServiceFromEnv(
     env: required("ENV_NAME"),
     accountId: required("AWS_ACCOUNT_ID"),
     region,
-    targets: {
-      jobRunnerArn: required("JOB_RUNNER_ARN"),
-      pipelineStarterArn: required("PIPELINE_STARTER_ARN"),
-      roleArn: required("SCHEDULER_ROLE_ARN"),
-      deadLetterArn: env.SCHEDULER_DLQ_ARN || null,
-    },
+    targets: schedulerTargetsFromEnv(env),
     systemJobs: { retentionFunctionArn: env.RETENTION_FUNCTION_ARN || null },
+  };
+}
+
+// What schedules start, and as whom (the environment of the scheduler module, infra/modules/scheduler).
+function schedulerTargetsFromEnv(env: NodeJS.ProcessEnv): SchedulerTargets {
+  const required = requiredFrom(env);
+  return {
+    jobRunnerArn: required("JOB_RUNNER_ARN"),
+    pipelineStarterArn: required("PIPELINE_STARTER_ARN"),
+    roleArn: required("SCHEDULER_ROLE_ARN"),
+    deadLetterArn: env.SCHEDULER_DLQ_ARN || null,
+  };
+}
+
+// Wires schedule activation (the API) to EventBridge Scheduler, where it updates the one schedule.
+export function scheduleActivationFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  db: Db = createDb(dbConfigFromEnv(env)),
+): ScheduleActivationDeps {
+  return {
+    db,
+    registry: new AwsScheduleRegistry(
+      requiredFrom(env)("SCHEDULE_GROUP"),
+      new SchedulerClient(awsClientConfig(env)),
+    ),
+    targets: schedulerTargetsFromEnv(env),
   };
 }
 

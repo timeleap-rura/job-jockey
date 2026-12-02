@@ -1,6 +1,7 @@
 import { createApp } from "@job-jockey/api/app";
 import { retentionSettingsFromEnv } from "@job-jockey/core/aws";
 import type { ExecutionServiceDeps } from "@job-jockey/core/executions";
+import type { ScheduleActivationDeps } from "@job-jockey/core/schedules";
 import { Hono } from "hono";
 import { throughCloudFront } from "./cloudfront.ts";
 import { LOCAL_TRACE_URL_TEMPLATE, type LocalUser, SPA_CLIENT_ID } from "./constants.ts";
@@ -13,12 +14,16 @@ const MAX_SLACK_MESSAGES = 100;
 // What CloudFront and S3 serve in AWS, minus the console's static files: /api/* goes to the API
 // app as CloudFront hands it to the function URL (throughCloudFront) and /config.json points the
 // console at the mock IdP. /__dev/user switches who signs in, and /__dev/slack stands in for
-// Slack's Incoming Webhooks. `executions` connects the API to the local database and MiniStack
-// (see localAwsEnv).
-export const createLocalRoutes = (idp: MockIdp, executions: () => ExecutionServiceDeps) => {
+// Slack's Incoming Webhooks. `executions` and `schedules` connect the API to the local database and
+// MiniStack (see localAwsEnv).
+export const createLocalRoutes = (
+  idp: MockIdp,
+  executions: () => ExecutionServiceDeps,
+  schedules: () => ScheduleActivationDeps,
+) => {
   // As `pnpm dev:retention` archives them.
   const { executionRetentionDays } = retentionSettingsFromEnv();
-  const api = createApp({ verifier: idp.verifier, executions, executionRetentionDays });
+  const api = createApp({ verifier: idp.verifier, executions, schedules, executionRetentionDays });
   const apiOrigin = throughCloudFront((request) => api.fetch(request));
   const slack: unknown[] = [];
   return new Hono()

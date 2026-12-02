@@ -6,7 +6,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { executionServiceFromEnv } from "@job-jockey/core/aws";
+import { executionServiceFromEnv, scheduleActivationFromEnv } from "@job-jockey/core/aws";
+import { createDb, dbConfigFromEnv } from "@job-jockey/core/db";
 import { createLocalRoutes, startMockIdp } from "@job-jockey/local-stack";
 import { CONSOLE_PORT, IDP_PORT } from "./constants.ts";
 import { applyLocalConfig, startLocalEnvironment } from "./environment.ts";
@@ -17,10 +18,16 @@ const indexHtml = await readFile(join(webDist, "index.html"), "utf8");
 
 const environment = await startLocalEnvironment();
 await applyLocalConfig(environment.env);
-const executions = executionServiceFromEnv(environment.env);
+const db = createDb(dbConfigFromEnv(environment.env));
+const executions = executionServiceFromEnv(environment.env, db);
+const schedules = scheduleActivationFromEnv(environment.env, db);
 
 const idp = await startMockIdp({ port: IDP_PORT });
-const cloudfront = createLocalRoutes(idp, () => executions)
+const cloudfront = createLocalRoutes(
+  idp,
+  () => executions,
+  () => schedules,
+)
   .use("/*", serveStatic({ root: webDist }))
   .get("*", (c) => (c.req.path.split("/").pop()?.includes(".") ? c.notFound() : c.html(indexHtml)));
 

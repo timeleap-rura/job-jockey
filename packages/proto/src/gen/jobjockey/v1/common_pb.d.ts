@@ -4,6 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { JsonObject, Message } from "@bufbuild/protobuf";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
 
 /**
  * Describes the file jobjockey/v1/common.proto.
@@ -157,6 +158,26 @@ export declare type Schedule = Message<"jobjockey.v1.Schedule"> & {
    * @generated from field: optional string description = 10;
    */
   description?: string | undefined;
+
+  /**
+   * Set when operators may turn the schedule on for a while (activation in config/): for up to
+   * this many minutes.
+   *
+   * @generated from field: optional int32 activation_max_minutes = 11;
+   */
+  activationMaxMinutes?: number | undefined;
+
+  /**
+   * While an operator's activation runs the schedule: until when, and who started it.
+   *
+   * @generated from field: google.protobuf.Timestamp active_until = 12;
+   */
+  activeUntil?: Timestamp | undefined;
+
+  /**
+   * @generated from field: optional string activated_by = 13;
+   */
+  activatedBy?: string | undefined;
 };
 
 /**

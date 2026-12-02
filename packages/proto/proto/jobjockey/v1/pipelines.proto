@@ -156,6 +156,31 @@ message RetryPipelineRunResponse {
   PipelineRun run = 1;
 }
 
+// The body of POST /pipelines/{name}/schedules/{schedule}/activations; `name` and `schedule` come
+// from the path. Runs a disabled schedule from now for `minutes`, at most its activation.maxMinutes
+// (docs/config.md). Activating it again while it runs starts over from now.
+message ActivatePipelineScheduleRequest {
+  string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+  string schedule = 2 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+  int32 minutes = 3 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 1440
+  }];
+}
+
+message ActivatePipelineScheduleResponse {
+  Schedule schedule = 1;
+}
+
+message StopPipelineScheduleActivationRequest {
+  string name = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+  string schedule = 2 [(buf.validate.field).string.pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"];
+}
+
+message StopPipelineScheduleActivationResponse {
+  Schedule schedule = 1;
+}
+
 service PipelineService {
   rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesResponse) {
     option (http) = {
@@ -218,6 +243,25 @@ service PipelineService {
       method: HTTP_METHOD_POST
       path: "/pipeline-runs/{id}/retry"
       success_status: 202
+    };
+    option (permission) = PERMISSION_EXECUTE;
+  }
+
+  // 400 when the schedule's config has no activation, or the schedule is enabled. The schedule
+  // itself does not change; it runs until the returned activeUntil, then stops on its own.
+  rpc ActivatePipelineSchedule(ActivatePipelineScheduleRequest) returns (ActivatePipelineScheduleResponse) {
+    option (http) = {
+      method: HTTP_METHOD_POST
+      path: "/pipelines/{name}/schedules/{schedule}/activations"
+    };
+    option (permission) = PERMISSION_EXECUTE;
+  }
+
+  // Ends the activation now. 409 when the schedule is not activated.
+  rpc StopPipelineScheduleActivation(StopPipelineScheduleActivationRequest) returns (StopPipelineScheduleActivationResponse) {
+    option (http) = {
+      method: HTTP_METHOD_POST
+      path: "/pipelines/{name}/schedules/{schedule}/activations/stop"
     };
     option (permission) = PERMISSION_EXECUTE;
   }

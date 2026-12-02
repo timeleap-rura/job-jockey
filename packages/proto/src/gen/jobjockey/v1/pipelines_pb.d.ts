@@ -525,6 +525,89 @@ export declare type RetryPipelineRunResponse = Message<"jobjockey.v1.RetryPipeli
 export declare const RetryPipelineRunResponseSchema: GenMessage<RetryPipelineRunResponse>;
 
 /**
+ * The body of POST /pipelines/{name}/schedules/{schedule}/activations; `name` and `schedule` come
+ * from the path. Runs a disabled schedule from now for `minutes`, at most its activation.maxMinutes
+ * (docs/config.md). Activating it again while it runs starts over from now.
+ *
+ * @generated from message jobjockey.v1.ActivatePipelineScheduleRequest
+ */
+export declare type ActivatePipelineScheduleRequest = Message<"jobjockey.v1.ActivatePipelineScheduleRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string schedule = 2;
+   */
+  schedule: string;
+
+  /**
+   * @generated from field: int32 minutes = 3;
+   */
+  minutes: number;
+};
+
+/**
+ * Describes the message jobjockey.v1.ActivatePipelineScheduleRequest.
+ * Use `create(ActivatePipelineScheduleRequestSchema)` to create a new message.
+ */
+export declare const ActivatePipelineScheduleRequestSchema: GenMessage<ActivatePipelineScheduleRequest>;
+
+/**
+ * @generated from message jobjockey.v1.ActivatePipelineScheduleResponse
+ */
+export declare type ActivatePipelineScheduleResponse = Message<"jobjockey.v1.ActivatePipelineScheduleResponse"> & {
+  /**
+   * @generated from field: jobjockey.v1.Schedule schedule = 1;
+   */
+  schedule?: Schedule | undefined;
+};
+
+/**
+ * Describes the message jobjockey.v1.ActivatePipelineScheduleResponse.
+ * Use `create(ActivatePipelineScheduleResponseSchema)` to create a new message.
+ */
+export declare const ActivatePipelineScheduleResponseSchema: GenMessage<ActivatePipelineScheduleResponse>;
+
+/**
+ * @generated from message jobjockey.v1.StopPipelineScheduleActivationRequest
+ */
+export declare type StopPipelineScheduleActivationRequest = Message<"jobjockey.v1.StopPipelineScheduleActivationRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string schedule = 2;
+   */
+  schedule: string;
+};
+
+/**
+ * Describes the message jobjockey.v1.StopPipelineScheduleActivationRequest.
+ * Use `create(StopPipelineScheduleActivationRequestSchema)` to create a new message.
+ */
+export declare const StopPipelineScheduleActivationRequestSchema: GenMessage<StopPipelineScheduleActivationRequest>;
+
+/**
+ * @generated from message jobjockey.v1.StopPipelineScheduleActivationResponse
+ */
+export declare type StopPipelineScheduleActivationResponse = Message<"jobjockey.v1.StopPipelineScheduleActivationResponse"> & {
+  /**
+   * @generated from field: jobjockey.v1.Schedule schedule = 1;
+   */
+  schedule?: Schedule | undefined;
+};
+
+/**
+ * Describes the message jobjockey.v1.StopPipelineScheduleActivationResponse.
+ * Use `create(StopPipelineScheduleActivationResponseSchema)` to create a new message.
+ */
+export declare const StopPipelineScheduleActivationResponseSchema: GenMessage<StopPipelineScheduleActivationResponse>;
+
+/**
  * @generated from enum jobjockey.v1.TriggerRule
  */
 export enum TriggerRule {
@@ -678,6 +761,27 @@ export declare const PipelineService: GenService<{
     methodKind: "unary";
     input: typeof RetryPipelineRunRequestSchema;
     output: typeof RetryPipelineRunResponseSchema;
+  },
+  /**
+   * 400 when the schedule's config has no activation, or the schedule is enabled. The schedule
+   * itself does not change; it runs until the returned activeUntil, then stops on its own.
+   *
+   * @generated from rpc jobjockey.v1.PipelineService.ActivatePipelineSchedule
+   */
+  activatePipelineSchedule: {
+    methodKind: "unary";
+    input: typeof ActivatePipelineScheduleRequestSchema;
+    output: typeof ActivatePipelineScheduleResponseSchema;
+  },
+  /**
+   * Ends the activation now. 409 when the schedule is not activated.
+   *
+   * @generated from rpc jobjockey.v1.PipelineService.StopPipelineScheduleActivation
+   */
+  stopPipelineScheduleActivation: {
+    methodKind: "unary";
+    input: typeof StopPipelineScheduleActivationRequestSchema;
+    output: typeof StopPipelineScheduleActivationResponseSchema;
   },
 }>;
 

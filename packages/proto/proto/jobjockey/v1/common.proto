@@ -3,6 +3,7 @@ syntax = "proto3";
 package jobjockey.v1;
 
 import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
 
 // The body of every non-2xx response.
 message Error {
@@ -86,6 +87,12 @@ message Schedule {
   optional string start_at = 8;
   optional string end_at = 9;
   optional string description = 10;
+  // Set when operators may turn the schedule on for a while (activation in config/): for up to
+  // this many minutes.
+  optional int32 activation_max_minutes = 11;
+  // While an operator's activation runs the schedule: until when, and who started it.
+  google.protobuf.Timestamp active_until = 12;
+  optional string activated_by = 13;
 }
 
 message ErrorInfo {

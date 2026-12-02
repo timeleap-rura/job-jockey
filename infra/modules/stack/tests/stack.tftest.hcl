@@ -202,6 +202,15 @@ run "schedules_and_the_api_reach_the_job_runner" {
   }
 
   assert {
+    condition = (
+      contains(module.api.policy_jsons, module.scheduler.update_policy_json) &&
+      module.api.environment.SCHEDULE_GROUP == module.scheduler.environment.SCHEDULE_GROUP &&
+      module.api.environment.SCHEDULER_ROLE_ARN == module.scheduler.environment.SCHEDULER_ROLE_ARN
+    )
+    error_message = "The API must be able to update the schedules it activates, as config apply made them."
+  }
+
+  assert {
     condition     = contains(module.config_sync.reconciler_policy_jsons, module.runner.execute_policy_json)
     error_message = "The reconciler must be allowed to start, stop and describe job-runner executions."
   }

@@ -64,6 +64,9 @@ beforeEach(async () => {
       },
     },
     executions: () => deps,
+    schedules: () => {
+      throw new Error("not used");
+    },
     executionRetentionDays: 180,
   });
   for (const name of ["extract", "load"]) {
