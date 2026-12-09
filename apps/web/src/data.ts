@@ -23,6 +23,7 @@ import {
   type Pipeline,
   type PipelineRun,
   PipelineService,
+  type Schedule,
   type TransportOptions,
   type TriggerRule,
 } from "@job-jockey/proto";
@@ -53,6 +54,8 @@ export type LogPage = {
 export type LogQuery = { nextToken?: string; since?: number; tail?: boolean; olderToken?: string };
 
 export type RunOverride = { input?: JsonObject; timeoutSeconds?: number };
+// The job or pipeline a schedule belongs to.
+export type ScheduleOwner = { kind: "job" | "pipeline"; name: string };
 // Statuses by their label ("FAILED"), as the addresses of the history pages carry them.
 export type ExecutionFilter = {
   job?: string;
@@ -83,6 +86,8 @@ export interface ConsoleApi {
   stopExecution(id: string): Promise<Execution>;
   stopPipelineRun(id: string): Promise<PipelineRun>;
   retryPipelineRun(id: string, idempotencyKey: string): Promise<PipelineRun>;
+  activateSchedule(owner: ScheduleOwner, schedule: string, minutes: number): Promise<Schedule>;
+  stopScheduleActivation(owner: ScheduleOwner, schedule: string): Promise<Schedule>;
   listAuditLogs(filter: { action?: string; cursor?: string }): Promise<Page<AuditLog>>;
   getConfigRevision(id: string): Promise<ConfigRevision>;
 }
@@ -257,6 +262,28 @@ export const createConsoleApi = (transport: TransportOptions): ConsoleApi => {
         what,
         () => pipelines.retryPipelineRun({ id }, idempotency(key)),
         (r) => r.run,
+      );
+    },
+    activateSchedule: ({ kind, name }, schedule, minutes) => {
+      const request = { name, schedule, minutes };
+      return one(
+        `POST /${kind}s/${name}/schedules/${schedule}/activations`,
+        (): Promise<{ schedule?: Schedule }> =>
+          kind === "job"
+            ? jobs.activateJobSchedule(request)
+            : pipelines.activatePipelineSchedule(request),
+        (r) => r.schedule,
+      );
+    },
+    stopScheduleActivation: ({ kind, name }, schedule) => {
+      const request = { name, schedule };
+      return one(
+        `POST /${kind}s/${name}/schedules/${schedule}/activations/stop`,
+        (): Promise<{ schedule?: Schedule }> =>
+          kind === "job"
+            ? jobs.stopJobScheduleActivation(request)
+            : pipelines.stopPipelineScheduleActivation(request),
+        (r) => r.schedule,
       );
     },
     listAuditLogs: (filter) =>

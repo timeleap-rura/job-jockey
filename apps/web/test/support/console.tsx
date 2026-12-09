@@ -19,6 +19,7 @@ import {
   PipelineRunSchema,
   PipelineSchema,
   Role,
+  ScheduleSchema,
   ScheduleTargetType,
   Trigger,
   TriggerRule,
@@ -278,6 +279,16 @@ export const fakeApi = (me: Me = operator) => {
     ),
     stopPipelineRun: vi.fn<ConsoleApi["stopPipelineRun"]>(async (id: string) =>
       pipelineRun({ id, status: ExecutionStatus.ABORTED }),
+    ),
+    activateSchedule: vi.fn<ConsoleApi["activateSchedule"]>(async (owner, name, minutes) =>
+      create(ScheduleSchema, {
+        target: owner.name,
+        name,
+        activeUntil: timestampFromDate(new Date(Date.now() + minutes * 60_000)),
+      }),
+    ),
+    stopScheduleActivation: vi.fn<ConsoleApi["stopScheduleActivation"]>(async (owner, name) =>
+      create(ScheduleSchema, { target: owner.name, name }),
     ),
   };
   return api;

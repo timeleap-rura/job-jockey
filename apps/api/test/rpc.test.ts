@@ -50,6 +50,12 @@ const setup = () => {
     listSchedules: () => {
       throw new Error("boom");
     },
+    activateJobSchedule: () => {
+      throw new Error("not used");
+    },
+    stopJobScheduleActivation: () => {
+      throw new Error("not used");
+    },
   });
   mountService(app, verifier, ExecutionService, {
     runJob: (req, ctx) => {

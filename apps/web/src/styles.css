@@ -603,3 +603,16 @@ textarea {
   margin: 0;
   align-self: flex-start;
 }
+.activation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.activation input {
+  width: 6em;
+}
+.activation .error {
+  flex-basis: 100%;
+  margin: 0;
+}

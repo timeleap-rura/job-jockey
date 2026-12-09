@@ -95,6 +95,17 @@ const dateTime = new Intl.DateTimeFormat(undefined, {
   second: "2-digit",
 });
 
+// Hours and minutes only, e.g. when an activation ends (at most a day away).
+const clock = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+export const formatClock = (t: Timestamp | undefined) => {
+  const at = ms(t);
+  return at === undefined ? "—" : clock.format(new Date(at));
+};
+
 export const formatTime = (t: Timestamp | undefined) => {
   const at = ms(t);
   return at === undefined ? "—" : dateTime.format(new Date(at));

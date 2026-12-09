@@ -23,6 +23,7 @@ const active = (overrides: Partial<ActiveSchedule> = {}): ActiveSchedule => ({
   enabled: true,
   startAt: null,
   endAt: null,
+  activeUntil: null,
   ...overrides,
 });
 
@@ -72,6 +73,50 @@ describe("toScheduleSpec", () => {
       target: { arn: targets.pipelineStarterArn, deadLetterArn: null },
     });
     expect(JSON.parse(spec.target.input)).toMatchObject({ pipelineId: "p-1" });
+  });
+});
+
+describe("toScheduleSpec of an activated schedule", () => {
+  const now = new Date("2026-12-01T10:00:00Z");
+  const at = (iso: string) => new Date(iso);
+  const stateAt = (overrides: Partial<ActiveSchedule>) => {
+    const { state, endAt } = toScheduleSpec(active({ enabled: false, ...overrides }), targets, now);
+    return { state, endAt };
+  };
+
+  test("runs a disabled schedule until the activation ends, by Scheduler's end date", () => {
+    expect(stateAt({ activeUntil: at("2026-12-01T10:30:00Z") })).toEqual({
+      state: "ENABLED",
+      endAt: "2026-12-01T10:30:00.000Z",
+    });
+  });
+
+  test("keeps it disabled, without that end date, once the activation is over", () => {
+    expect(stateAt({ activeUntil: now })).toEqual({ state: "DISABLED", endAt: null });
+    expect(stateAt({ activeUntil: at("2026-12-01T09:59:59Z") })).toEqual({
+      state: "DISABLED",
+      endAt: null,
+    });
+    expect(
+      stateAt({ activeUntil: at("2026-12-01T09:00:00Z"), endAt: at("2027-01-01T00:00:00Z") }),
+    ).toEqual({ state: "DISABLED", endAt: "2027-01-01T00:00:00.000Z" });
+  });
+
+  test("ends at the schedule's own end date when that comes first", () => {
+    const endAt = at("2026-12-01T10:10:00Z");
+    expect(stateAt({ activeUntil: at("2026-12-01T10:30:00Z"), endAt })).toEqual({
+      state: "ENABLED",
+      endAt: "2026-12-01T10:10:00.000Z",
+    });
+    expect(
+      stateAt({ activeUntil: at("2026-12-01T10:30:00Z"), endAt: at("2026-12-01T11:00:00Z") }),
+    ).toEqual({ state: "ENABLED", endAt: "2026-12-01T10:30:00.000Z" });
+  });
+
+  test("leaves an enabled schedule as configured", () => {
+    expect(
+      stateAt({ enabled: true, activeUntil: at("2026-12-01T10:30:00Z"), endAt: null }),
+    ).toEqual({ state: "ENABLED", endAt: null });
   });
 });
 

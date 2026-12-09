@@ -1,8 +1,9 @@
-// The API checks job and pipeline names and timeouts with protovalidate, config/ with zod; the two
-// must accept the same values, or a run could be refused for a job that config apply accepted.
+// The API checks job, pipeline and schedule names, timeouts and activation minutes with
+// protovalidate, config/ with zod; the two must accept the same values, or a run could be refused
+// for a job that config apply accepted.
 import { create, type DescField, type DescMessage } from "@bufbuild/protobuf";
 import { createValidator } from "@bufbuild/protovalidate";
-import { nameSchema, timeoutSchema } from "@job-jockey/core/config";
+import { activationMinutesSchema, nameSchema, timeoutSchema } from "@job-jockey/core/config";
 import { SERVICES } from "@job-jockey/proto";
 import { describe, expect, it } from "vitest";
 
@@ -54,9 +55,26 @@ describe("protovalidate and the config schema", () => {
     const bad = ["", "A", "-a", "a-", "a_b", "a.b", "a b", "a".repeat(64), "ünï"];
     expect(agree("name", nameSchema, [...names, ...bad])).toEqual([
       "GetJobRequest",
+      "ActivateJobScheduleRequest",
+      "StopJobScheduleActivationRequest",
       "RunJobRequest",
       "GetPipelineRequest",
       "RunPipelineRequest",
+      "ActivatePipelineScheduleRequest",
+      "StopPipelineScheduleActivationRequest",
+    ]);
+    expect(agree("schedule", nameSchema, [...names, ...bad])).toEqual([
+      "ActivateJobScheduleRequest",
+      "StopJobScheduleActivationRequest",
+      "ActivatePipelineScheduleRequest",
+      "StopPipelineScheduleActivationRequest",
+    ]);
+  });
+
+  it("accept the same activation minutes", () => {
+    expect(agree("minutes", activationMinutesSchema, [-1, 0, 1, 30, 1440, 1441])).toEqual([
+      "ActivateJobScheduleRequest",
+      "ActivatePipelineScheduleRequest",
     ]);
   });
 

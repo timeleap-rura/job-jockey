@@ -16,6 +16,11 @@ export type ScheduleView = {
   input: Record<string, unknown>;
   startAt: string | null;
   endAt: string | null;
+  // How long operators may turn it on for, when they may (schedules/activation.ts).
+  activation: { maxMinutes: number } | null;
+  // Set while an operator's activation runs it: until when, and who started it.
+  activeUntil: string | null;
+  activatedBy: string | null;
 };
 
 export type JobView = {
@@ -64,18 +69,30 @@ export type ExecutionView = {
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 
 type ScheduleRow = typeof schedules.$inferSelect;
-export const scheduleView = (s: ScheduleRow, target: string): ScheduleView => ({
-  targetType: s.targetType,
-  target,
-  name: s.name,
-  description: s.description,
-  expression: s.expression,
-  timezone: s.timezone,
-  enabled: s.enabled,
-  input: s.input as Record<string, unknown>,
-  startAt: iso(s.startAt),
-  endAt: iso(s.endAt),
-});
+// An activation that has ended is still in the row until the next one (nothing clears it on time),
+// so `now` decides whether it is shown.
+export const scheduleView = (
+  s: ScheduleRow,
+  target: string,
+  now: Date = new Date(),
+): ScheduleView => {
+  const active = s.activeUntil !== null && s.activeUntil > now;
+  return {
+    targetType: s.targetType,
+    target,
+    name: s.name,
+    description: s.description,
+    expression: s.expression,
+    timezone: s.timezone,
+    enabled: s.enabled,
+    input: s.input as Record<string, unknown>,
+    startAt: iso(s.startAt),
+    endAt: iso(s.endAt),
+    activation: s.activation as ScheduleView["activation"],
+    activeUntil: active ? iso(s.activeUntil) : null,
+    activatedBy: active ? s.activatedBy : null,
+  };
+};
 
 export type ActiveCounts = { runningCount: number; pendingCount: number };
 const NO_ACTIVE: ActiveCounts = { runningCount: 0, pendingCount: 0 };

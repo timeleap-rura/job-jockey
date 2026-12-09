@@ -107,6 +107,27 @@ output "sync_policy_json" {
   })
 }
 
+# Updating the schedules config apply created, but not creating or deleting them: the API turns a
+# schedule on and off when operators activate it (docs/design.md §4).
+output "update_policy_json" {
+  value = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "scheduler:UpdateSchedule"
+        Resource = "arn:aws:scheduler:${local.region}:${local.account_id}:schedule/${aws_scheduler_schedule_group.this.name}/*"
+      },
+      {
+        Effect    = "Allow"
+        Action    = "iam:PassRole"
+        Resource  = aws_iam_role.scheduler.arn
+        Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } }
+      },
+    ]
+  })
+}
+
 # Looking up job targets and notification secrets (the checks of config plan / apply).
 output "inspect_policy_json" {
   value = jsonencode({

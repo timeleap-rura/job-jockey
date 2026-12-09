@@ -103,6 +103,9 @@ export const scheduleOf = (s: ScheduleView): Init<typeof ScheduleSchema> => ({
   input: s.input as JsonObject,
   startAt: opt(s.startAt),
   endAt: opt(s.endAt),
+  activationMaxMinutes: s.activation?.maxMinutes,
+  activeUntil: ts(s.activeUntil),
+  activatedBy: opt(s.activatedBy),
 });
 
 const targetOf = (j: JobView): Init<typeof JobSchema>["target"] => {

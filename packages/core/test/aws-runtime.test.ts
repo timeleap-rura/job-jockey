@@ -13,6 +13,7 @@ import {
   notificationDepsFromEnv,
   retentionDepsFromEnv,
   retentionSettingsFromEnv,
+  scheduleActivationFromEnv,
   secretStoreFromEnv,
 } from "../src/adapters/aws/index.ts";
 
@@ -63,6 +64,19 @@ test("wires the execution service to AWS from the environment", () => {
   );
   expect(deps.logs).toBeInstanceOf(AwsLogStore);
   expect(deps.inspector).toBeInstanceOf(AwsResourceInspector);
+});
+
+test("wires schedule activation to the scheduler from the environment", () => {
+  const deps = scheduleActivationFromEnv({ ...env, SCHEDULER_DLQ_ARN: "arn:dlq" });
+  expect(deps.registry).toBeInstanceOf(AwsScheduleRegistry);
+  expect(deps.targets).toEqual({
+    jobRunnerArn: "arn:job-runner",
+    pipelineStarterArn: "arn:pipeline-starter",
+    roleArn: "arn:role",
+    deadLetterArn: "arn:dlq",
+  });
+  const { SCHEDULE_GROUP: _, ...withoutGroup } = env;
+  expect(() => scheduleActivationFromEnv(withoutGroup)).toThrow("SCHEDULE_GROUP is not set");
 });
 
 test("wires retention to the archive bucket", () => {

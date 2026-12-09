@@ -2,7 +2,7 @@
 
 English | [日本語](config.ja.md)
 
-Definitions of jobs, pipelines, and notification destinations. They live in `config/` of the ops repository (see [deployment.md](deployment.md)). A sample for local development is in `packages/local-stack/config`. For the steps to add your first job, see [adding-a-job.md](adding-a-job.md). Changes are reviewed in a PR, and merging to main applies them to dev. stg and prd are updated with the `deploy` workflow. Definitions cannot be changed from the console or the API ([design.md](design.md) §4).
+Definitions of jobs, pipelines, and notification destinations. They live in `config/` of the ops repository (see [deployment.md](deployment.md)). A sample for local development is in `packages/local-stack/config`. For the steps to add your first job, see [adding-a-job.md](adding-a-job.md). Changes are reviewed in a PR, and merging to main applies them to dev. stg and prd are updated with the `deploy` workflow. Definitions cannot be changed from the console or the API ([design.md](design.md) §4). A schedule that allows it can be turned on for a while from them, which does not change the definition either ([Activating a schedule for a while](#activating-a-schedule-for-a-while)).
 
 ```
 config/
@@ -58,6 +58,10 @@ spec:
     - name: every-15-minutes
       rate: 15 minutes
       enabled: false # Paused
+    - name: every-minute
+      rate: 1 minute
+      enabled: false
+      activation: { maxMinutes: 30 } # Operators may turn it on for up to 30 minutes
   notifications:
     - on: [failure, timeout] # failure / success / timeout / skipped / long_running
       destination: data-platform-alerts
@@ -84,6 +88,16 @@ spec:
 ```
 
 A schedule can also have `description`, `input`, `startAt`, and `endAt` (ISO 8601).
+
+### Activating a schedule for a while
+
+A schedule with `activation: { maxMinutes: <1 to 1440> }` can be turned on from the console or the API (`POST /api/v1/jobs/{name}/schedules/{schedule}/activations` with `{"minutes": 30}`) for 1 to `maxMinutes` minutes, after which it stops by itself. For example, a demo job whose every-minute schedule is normally disabled can run every minute for 30 minutes of QA with one click. Pipeline schedules can have it too ([design.md](design.md) §4).
+
+- Only a disabled schedule (`enabled: false` here, or in the environment file) can be activated. An enabled one runs anyway, so activating it is refused. `activation` may still be written on an enabled schedule that some environment disables.
+- Activating does not change the definition: `enabled` stays `false`, and `jojo diff` shows nothing. Until when it runs, and who activated it, are kept next to the definition.
+- While it lasts, the schedule runs as if it were enabled, and stops at the end of the activation (or at `endAt`, if that comes first). Its runs are ordinary scheduled runs: `concurrency`, notifications, and history work as usual.
+- Activating it again while it runs starts over from then, to extend or shorten it. It can also be stopped early (`POST .../activations/stop`). Both need the `operator` role (or the `execute` scope) and are recorded in the audit log.
+- Applying the config keeps a running activation as long as the schedule keeps `activation` and stays disabled, even when other fields of the schedule change. Removing `activation`, enabling the schedule, or removing the schedule (or its job or pipeline) ends it. Lowering `maxMinutes` does not shorten an activation that is already running.
 
 ### Running a job
 

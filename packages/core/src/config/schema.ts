@@ -50,6 +50,16 @@ export const rateSchema = z
 
 const isoDateTime = z.iso.datetime({ offset: true });
 
+// A day: activation is for trying a schedule out (a demo, QA), not a way to run it for good, which
+// is `enabled: true` in a PR.
+// The API's protovalidate rules repeat this bound (apps/api/test/rules.test.ts checks them).
+export const MAX_ACTIVATION_MINUTES = 24 * 60;
+export const activationMinutesSchema = z.int().min(1).max(MAX_ACTIVATION_MINUTES);
+
+// Lets operators turn a disabled schedule on from the console or the API for up to maxMinutes, after
+// which it stops on its own (docs/design.md §4 "Operations from the console / API").
+const activationSchema = z.strictObject({ maxMinutes: activationMinutesSchema });
+
 export const scheduleSchema = z
   .strictObject({
     name: nameSchema,
@@ -62,6 +72,7 @@ export const scheduleSchema = z
     input: jsonObject.default({}),
     startAt: isoDateTime.optional(),
     endAt: isoDateTime.optional(),
+    activation: activationSchema.optional(),
   })
   .refine((s) => (s.cron === undefined) !== (s.rate === undefined), {
     message: "exactly one of cron and rate is required",

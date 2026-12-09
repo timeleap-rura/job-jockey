@@ -27,6 +27,9 @@ describe("audit log", () => {
         entry("execution", "01a17859-5f6f-7f3a-8da8-e799dcdb4917", { job: "extract" }),
         entry("pipeline_run", "22222222-2222-4222-8222-222222222222"),
         entry("config_revision", "33333333-3333-4333-8333-333333333333"),
+        entry("schedule", "job/extract/every-minute"),
+        entry("schedule", "pipeline/etl/nightly"),
+        entry("schedule", "odd"),
         entry("other", "44444444-4444-4444-8444-444444444444"),
         entry("other"),
       ],
@@ -43,6 +46,12 @@ describe("audit log", () => {
       "/pipeline-runs/22222222-2222-4222-8222-222222222222",
     );
     expect(screen.getByText("44444444")).toBeDefined();
+    // Schedules by their key, linking the job or pipeline.
+    expect(screen.getByRole("link", { name: "extract" }).getAttribute("href")).toBe(
+      "/jobs/extract",
+    );
+    expect(screen.getByRole("link", { name: "etl" }).getAttribute("href")).toBe("/pipelines/etl");
+    expect(screen.getByText("schedule odd")).toBeDefined();
 
     fireEvent.change(screen.getByLabelText("Action"), { target: { value: "config.apply" } });
     await waitFor(() => expect(searchOf(history)).toEqual({ action: "config.apply" }));

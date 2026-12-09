@@ -1,8 +1,10 @@
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { ScheduleTargetType } from "@job-jockey/proto";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Job, Schedule } from "../src/data.ts";
 import { ApiError } from "../src/query.ts";
-import { fakeApi, job, renderConsole, searchOf, viewer } from "./support/console.tsx";
+import { fakeApi, job, operator, renderConsole, searchOf, viewer } from "./support/console.tsx";
 
 afterEach(() => {
   cleanup();
@@ -238,5 +240,129 @@ describe("jobs", () => {
     api.getJob.mockRejectedValue(new ApiError(404, "GET /jobs/nope failed: 404"));
     renderConsole("/jobs/nope", api);
     expect((await screen.findByRole("alert")).textContent).toBe("GET /jobs/nope failed: 404");
+  });
+});
+
+describe("schedule activation", () => {
+  const minutesFromNow = (minutes: number) =>
+    timestampFromDate(new Date(Date.now() + minutes * 60_000));
+  const demo = (overrides: Partial<Schedule> = {}): Job =>
+    job({
+      schedules: [
+        {
+          targetType: ScheduleTargetType.JOB,
+          target: "extract",
+          name: "every-minute",
+          expression: "rate(1 minute)",
+          timezone: "UTC",
+          enabled: false,
+          input: {},
+          activationMaxMinutes: 30,
+          ...overrides,
+        },
+      ],
+    });
+  const apiWith = (j: Job, me = operator) => {
+    const api = fakeApi(me);
+    api.getJob.mockResolvedValue(j);
+    return api;
+  };
+  const owner = { kind: "job", name: "extract" };
+
+  it("activates a schedule for the minutes given, starting at its maximum", async () => {
+    const api = apiWith(demo());
+    renderConsole("/jobs/extract", api);
+    const minutes = (await screen.findByLabelText(/Minutes \(up to 30\)/)) as HTMLInputElement;
+    expect(minutes.value).toBe("30");
+    fireEvent.click(screen.getByRole("button", { name: "Activate" }));
+    await waitFor(() =>
+      expect(api.activateSchedule).toHaveBeenCalledWith(owner, "every-minute", 30),
+    );
+    // The job is read again, with the activation.
+    await waitFor(() => expect(api.getJob).toHaveBeenCalledTimes(2));
+    fireEvent.change(minutes, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Activate" }));
+    await waitFor(() =>
+      expect(api.activateSchedule).toHaveBeenCalledWith(owner, "every-minute", 5),
+    );
+  });
+
+  it("checks the minutes before sending them, and shows why the API refused", async () => {
+    const api = apiWith(demo());
+    api.activateSchedule.mockRejectedValueOnce(new ApiError(400, "POST … failed: 400 (no)"));
+    renderConsole("/jobs/extract", api);
+    const minutes = await screen.findByLabelText(/Minutes/);
+    // Submitted past the browser's own checks of min and max, as the run form's tests do.
+    const form = minutes.closest("form") as HTMLFormElement;
+    for (const value of ["0", "31", "1.5", ""]) {
+      fireEvent.change(minutes, { target: { value } });
+      fireEvent.submit(form);
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "Minutes must be a whole number from 1 to 30.",
+      );
+    }
+    expect(api.activateSchedule).not.toHaveBeenCalled();
+    fireEvent.change(minutes, { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Activate" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe("POST … failed: 400 (no)"),
+    );
+  });
+
+  it("shows until when it runs, and stops it after asking", async () => {
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    vi.stubGlobal("confirm", confirm);
+    const api = apiWith(
+      demo({ activeUntil: minutesFromNow(20), activatedBy: "user:google_alice" }),
+    );
+    renderConsole("/jobs/extract", api);
+    const until = await screen.findByText(/^active until \d\d:\d\d$/);
+    expect(until.getAttribute("title")).toMatch(/by user:google_alice$/);
+    expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
+    const stop = screen.getByRole("button", { name: "Stop" });
+    fireEvent.click(stop);
+    expect(confirm).toHaveBeenCalledWith("Stop every-minute now? It goes back to disabled.");
+    expect(api.stopScheduleActivation).not.toHaveBeenCalled();
+    fireEvent.click(stop);
+    await waitFor(() =>
+      expect(api.stopScheduleActivation).toHaveBeenCalledWith(owner, "every-minute"),
+    );
+    await waitFor(() => expect(api.getJob).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows why a stop failed", async () => {
+    vi.stubGlobal("confirm", () => true);
+    const api = apiWith(demo({ activeUntil: minutesFromNow(20) }));
+    api.stopScheduleActivation.mockRejectedValueOnce(new ApiError(409, "POST … failed: 409 (no)"));
+    renderConsole("/jobs/extract", api);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("POST … failed: 409 (no)");
+  });
+
+  it("offers activation again once the activation has ended", async () => {
+    renderConsole("/jobs/extract", apiWith(demo({ activeUntil: minutesFromNow(-1) })));
+    expect(await screen.findByRole("button", { name: "Activate" })).toBeDefined();
+    expect(screen.queryByText(/active until/)).toBeNull();
+  });
+
+  it("shows activations to viewers without the buttons", async () => {
+    renderConsole("/jobs/extract", apiWith(demo(), viewer));
+    expect(await screen.findByText("up to 30 minutes")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
+    cleanup();
+    renderConsole("/jobs/extract", apiWith(demo({ activeUntil: minutesFromNow(5) }), viewer));
+    expect(await screen.findByText(/^active until/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  it("has no activation for enabled schedules, nor a column when no schedule allows it", async () => {
+    renderConsole("/jobs/extract", apiWith(demo({ enabled: true })));
+    const table = (await screen.findByText("every-minute")).closest("table") as HTMLElement;
+    expect(within(table).getByRole("columnheader", { name: "Activation" })).toBeDefined();
+    expect(within(table).queryByRole("button")).toBeNull();
+    cleanup();
+    renderConsole("/jobs/extract");
+    const plain = (await screen.findByText("every-5-minutes")).closest("table") as HTMLElement;
+    expect(within(plain).queryByRole("columnheader", { name: "Activation" })).toBeNull();
   });
 });

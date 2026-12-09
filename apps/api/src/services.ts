@@ -28,6 +28,11 @@ import {
 } from "@job-jockey/core/pipelines";
 import { wasArchived } from "@job-jockey/core/retention";
 import {
+  activateSchedule,
+  deactivateSchedule,
+  type ScheduleActivationDeps,
+} from "@job-jockey/core/schedules";
+import {
   executionSpanContext,
   linkActiveSpan,
   pipelineRunSpanContext,
@@ -94,8 +99,41 @@ const statusFilter = (status: ExecutionStatus) =>
 
 const nextCursor = (page: { nextCursor: string | null }) => page.nextCursor ?? undefined;
 
-export function createServices(deps: () => ExecutionServiceDeps, executionRetentionDays?: number) {
+export function createServices(
+  deps: () => ExecutionServiceDeps,
+  scheduleDeps: () => ScheduleActivationDeps,
+  executionRetentionDays?: number,
+) {
   const db = () => deps().db;
+  // The schedule of a job or pipeline, as the activation RPCs address it.
+  const activation = (targetType: "job" | "pipeline") => ({
+    activate: async (
+      req: { name: string; schedule: string; minutes: number },
+      ctx: RpcContext,
+    ) => ({
+      schedule: scheduleOf(
+        await activateSchedule(scheduleDeps(), {
+          targetType,
+          target: req.name,
+          schedule: req.schedule,
+          minutes: req.minutes,
+          actor: actorOf(ctx.principal),
+        }),
+      ),
+    }),
+    stop: async (req: { name: string; schedule: string }, ctx: RpcContext) => ({
+      schedule: scheduleOf(
+        await deactivateSchedule(scheduleDeps(), {
+          targetType,
+          target: req.name,
+          schedule: req.schedule,
+          actor: actorOf(ctx.principal),
+        }),
+      ),
+    }),
+  });
+  const jobActivation = activation("job");
+  const pipelineActivation = activation("pipeline");
 
   const me: Impl<typeof MeService> = {
     getMe: (_req, ctx) => ({ me: meOf(ctx.principal) }),
@@ -116,6 +154,8 @@ export function createServices(deps: () => ExecutionServiceDeps, executionRetent
       });
       return { items: schedules.map(scheduleOf) };
     },
+    activateJobSchedule: jobActivation.activate,
+    stopJobScheduleActivation: jobActivation.stop,
   };
 
   const executions: Impl<typeof ExecutionService> = {
@@ -214,6 +254,8 @@ export function createServices(deps: () => ExecutionServiceDeps, executionRetent
       linkActiveSpan(pipelineRunSpanContext(run.id));
       return { run: pipelineRunOf(run) };
     },
+    activatePipelineSchedule: pipelineActivation.activate,
+    stopPipelineScheduleActivation: pipelineActivation.stop,
   };
 
   const audit: Impl<typeof AuditService> = {

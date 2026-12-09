@@ -41,6 +41,8 @@
 | GET | `/api/v1/jobs` | read | [JobService.ListJobs](#JobService.ListJobs) |
 | GET | `/api/v1/jobs/{name}` | read | [JobService.GetJob](#JobService.GetJob) |
 | GET | `/api/v1/schedules` | read | [JobService.ListSchedules](#JobService.ListSchedules) |
+| POST | `/api/v1/jobs/{name}/schedules/{schedule}/activations` | execute | [JobService.ActivateJobSchedule](#JobService.ActivateJobSchedule) |
+| POST | `/api/v1/jobs/{name}/schedules/{schedule}/activations/stop` | execute | [JobService.StopJobScheduleActivation](#JobService.StopJobScheduleActivation) |
 | GET | `/api/v1/me` | read | [MeService.GetMe](#MeService.GetMe) |
 | GET | `/api/v1/pipelines` | read | [PipelineService.ListPipelines](#PipelineService.ListPipelines) |
 | GET | `/api/v1/pipelines/{name}` | read | [PipelineService.GetPipeline](#PipelineService.GetPipeline) |
@@ -49,6 +51,8 @@
 | GET | `/api/v1/pipeline-runs/{id}` | read | [PipelineService.GetPipelineRun](#PipelineService.GetPipelineRun) |
 | POST | `/api/v1/pipeline-runs/{id}/stop` | execute | [PipelineService.StopPipelineRun](#PipelineService.StopPipelineRun) |
 | POST | `/api/v1/pipeline-runs/{id}/retry` | execute | [PipelineService.RetryPipelineRun](#PipelineService.RetryPipelineRun) |
+| POST | `/api/v1/pipelines/{name}/schedules/{schedule}/activations` | execute | [PipelineService.ActivatePipelineSchedule](#PipelineService.ActivatePipelineSchedule) |
+| POST | `/api/v1/pipelines/{name}/schedules/{schedule}/activations/stop` | execute | [PipelineService.StopPipelineScheduleActivation](#PipelineService.StopPipelineScheduleActivation) |
 
 ## Services
 
@@ -143,6 +147,24 @@ Request: [GetJobRequest](#GetJobRequest) · Response: [GetJobResponse](#GetJobRe
 
 Request: [ListSchedulesRequest](#ListSchedulesRequest) · Response: [ListSchedulesResponse](#ListSchedulesResponse)
 
+<a id="JobService.ActivateJobSchedule"></a>
+#### ActivateJobSchedule
+
+`POST /api/v1/jobs/{name}/schedules/{schedule}/activations` · permission `execute` · 200 on success
+
+400 when the schedule's config has no activation, or the schedule is enabled. The schedule itself does not change; it runs until the returned activeUntil, then stops on its own.
+
+Request: [ActivateJobScheduleRequest](#ActivateJobScheduleRequest) · Response: [ActivateJobScheduleResponse](#ActivateJobScheduleResponse)
+
+<a id="JobService.StopJobScheduleActivation"></a>
+#### StopJobScheduleActivation
+
+`POST /api/v1/jobs/{name}/schedules/{schedule}/activations/stop` · permission `execute` · 200 on success
+
+Ends the activation now. 409 when the schedule is not activated.
+
+Request: [StopJobScheduleActivationRequest](#StopJobScheduleActivationRequest) · Response: [StopJobScheduleActivationResponse](#StopJobScheduleActivationResponse)
+
 ### MeService
 
 <a id="MeService.GetMe"></a>
@@ -211,7 +233,61 @@ Runs a failed, timed out or stopped run again as a new run, except the nodes tha
 
 Request: [RetryPipelineRunRequest](#RetryPipelineRunRequest) · Response: [RetryPipelineRunResponse](#RetryPipelineRunResponse)
 
+<a id="PipelineService.ActivatePipelineSchedule"></a>
+#### ActivatePipelineSchedule
+
+`POST /api/v1/pipelines/{name}/schedules/{schedule}/activations` · permission `execute` · 200 on success
+
+400 when the schedule's config has no activation, or the schedule is enabled. The schedule itself does not change; it runs until the returned activeUntil, then stops on its own.
+
+Request: [ActivatePipelineScheduleRequest](#ActivatePipelineScheduleRequest) · Response: [ActivatePipelineScheduleResponse](#ActivatePipelineScheduleResponse)
+
+<a id="PipelineService.StopPipelineScheduleActivation"></a>
+#### StopPipelineScheduleActivation
+
+`POST /api/v1/pipelines/{name}/schedules/{schedule}/activations/stop` · permission `execute` · 200 on success
+
+Ends the activation now. 409 when the schedule is not activated.
+
+Request: [StopPipelineScheduleActivationRequest](#StopPipelineScheduleActivationRequest) · Response: [StopPipelineScheduleActivationResponse](#StopPipelineScheduleActivationResponse)
+
 ## Messages
+
+<a id="ActivateJobScheduleRequest"></a>
+### ActivateJobScheduleRequest
+
+The body of POST /jobs/{name}/schedules/{schedule}/activations; `name` and `schedule` come from the path. Runs a disabled schedule from now for `minutes`, at most its activation.maxMinutes (docs/config.md). Activating it again while it runs starts over from now.
+
+| Field | Type | Rules | Description |
+| --- | --- | --- | --- |
+| `name` | string | pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` |  |
+| `schedule` | string | pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` |  |
+| `minutes` | int32 | lte 1440, gte 1 |  |
+
+<a id="ActivateJobScheduleResponse"></a>
+### ActivateJobScheduleResponse
+
+| Field | Type | Rules | Description |
+| --- | --- | --- | --- |
+| `schedule` | [Schedule](#Schedule) |  |  |
+
+<a id="ActivatePipelineScheduleRequest"></a>
+### ActivatePipelineScheduleRequest
+
+The body of POST /pipelines/{name}/schedules/{schedule}/activations; `name` and `schedule` come from the path. Runs a disabled schedule from now for `minutes`, at most its activation.maxMinutes (docs/config.md). Activating it again while it runs starts over from now.
+
+| Field | Type | Rules | Description |
+| --- | --- | --- | --- |
+| `name` | string | pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` |  |
+| `schedule` | string | pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` |  |
+| `minutes` | int32 | lte 1440, gte 1 |  |
+
+<a id="ActivatePipelineScheduleResponse"></a>
+### ActivatePipelineScheduleResponse
+
+| Field | Type | Rules | Description |
+| --- | --- | --- | --- |
+| `schedule` | [Schedule](#Schedule) |  |  |
 
 <a id="AuditLog"></a>
 ### AuditLog
@@ -777,6 +853,9 @@ The body of POST /pipelines/{name}/runs; `name` comes from the path. Each overri
 | `startAt` | string |  | Optional. RFC 3339, as written in config/. |
 | `endAt` | string |  | Optional. |
 | `description` | string |  | Optional. |
+| `activationMaxMinutes` | int32 |  | Optional. Set when operators may turn the schedule on for a while (activation in config/): for up to this many minutes. |
+| `activeUntil` | Timestamp (RFC 3339 string in JSON) |  | While an operator's activation runs the schedule: until when, and who started it. |
+| `activatedBy` | string |  | Optional. |
 
 <a id="StopExecutionRequest"></a>
 ### StopExecutionRequest
@@ -792,6 +871,21 @@ The body of POST /pipelines/{name}/runs; `name` comes from the path. Each overri
 | --- | --- | --- | --- |
 | `execution` | [Execution](#Execution) |  |  |
 
+<a id="StopJobScheduleActivationRequest"></a>
+### StopJobScheduleActivationRequest
+
+| Field | Type | Rules | Description |
+| --- | --- | --- | --- |
+| `name` | string | pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` |  |
+| `schedule` | string | pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` |  |
+
+<a id="StopJobScheduleActivationResponse"></a>
+### StopJobScheduleActivationResponse
+
+| Field | Type | Rules | Description |
+| --- | --- | --- | --- |
+| `schedule` | [Schedule](#Schedule) |  |  |
+
 <a id="StopPipelineRunRequest"></a>
 ### StopPipelineRunRequest
 
@@ -805,6 +899,21 @@ The body of POST /pipelines/{name}/runs; `name` comes from the path. Each overri
 | Field | Type | Rules | Description |
 | --- | --- | --- | --- |
 | `run` | [PipelineRun](#PipelineRun) |  |  |
+
+<a id="StopPipelineScheduleActivationRequest"></a>
+### StopPipelineScheduleActivationRequest
+
+| Field | Type | Rules | Description |
+| --- | --- | --- | --- |
+| `name` | string | pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` |  |
+| `schedule` | string | pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` |  |
+
+<a id="StopPipelineScheduleActivationResponse"></a>
+### StopPipelineScheduleActivationResponse
+
+| Field | Type | Rules | Description |
+| --- | --- | --- | --- |
+| `schedule` | [Schedule](#Schedule) |  |  |
 
 ## Enums
 

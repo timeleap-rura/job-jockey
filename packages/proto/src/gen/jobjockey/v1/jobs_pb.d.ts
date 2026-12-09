@@ -293,6 +293,89 @@ export declare type ListSchedulesResponse = Message<"jobjockey.v1.ListSchedulesR
 export declare const ListSchedulesResponseSchema: GenMessage<ListSchedulesResponse>;
 
 /**
+ * The body of POST /jobs/{name}/schedules/{schedule}/activations; `name` and `schedule` come
+ * from the path. Runs a disabled schedule from now for `minutes`, at most its activation.maxMinutes
+ * (docs/config.md). Activating it again while it runs starts over from now.
+ *
+ * @generated from message jobjockey.v1.ActivateJobScheduleRequest
+ */
+export declare type ActivateJobScheduleRequest = Message<"jobjockey.v1.ActivateJobScheduleRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string schedule = 2;
+   */
+  schedule: string;
+
+  /**
+   * @generated from field: int32 minutes = 3;
+   */
+  minutes: number;
+};
+
+/**
+ * Describes the message jobjockey.v1.ActivateJobScheduleRequest.
+ * Use `create(ActivateJobScheduleRequestSchema)` to create a new message.
+ */
+export declare const ActivateJobScheduleRequestSchema: GenMessage<ActivateJobScheduleRequest>;
+
+/**
+ * @generated from message jobjockey.v1.ActivateJobScheduleResponse
+ */
+export declare type ActivateJobScheduleResponse = Message<"jobjockey.v1.ActivateJobScheduleResponse"> & {
+  /**
+   * @generated from field: jobjockey.v1.Schedule schedule = 1;
+   */
+  schedule?: Schedule | undefined;
+};
+
+/**
+ * Describes the message jobjockey.v1.ActivateJobScheduleResponse.
+ * Use `create(ActivateJobScheduleResponseSchema)` to create a new message.
+ */
+export declare const ActivateJobScheduleResponseSchema: GenMessage<ActivateJobScheduleResponse>;
+
+/**
+ * @generated from message jobjockey.v1.StopJobScheduleActivationRequest
+ */
+export declare type StopJobScheduleActivationRequest = Message<"jobjockey.v1.StopJobScheduleActivationRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string schedule = 2;
+   */
+  schedule: string;
+};
+
+/**
+ * Describes the message jobjockey.v1.StopJobScheduleActivationRequest.
+ * Use `create(StopJobScheduleActivationRequestSchema)` to create a new message.
+ */
+export declare const StopJobScheduleActivationRequestSchema: GenMessage<StopJobScheduleActivationRequest>;
+
+/**
+ * @generated from message jobjockey.v1.StopJobScheduleActivationResponse
+ */
+export declare type StopJobScheduleActivationResponse = Message<"jobjockey.v1.StopJobScheduleActivationResponse"> & {
+  /**
+   * @generated from field: jobjockey.v1.Schedule schedule = 1;
+   */
+  schedule?: Schedule | undefined;
+};
+
+/**
+ * Describes the message jobjockey.v1.StopJobScheduleActivationResponse.
+ * Use `create(StopJobScheduleActivationResponseSchema)` to create a new message.
+ */
+export declare const StopJobScheduleActivationResponseSchema: GenMessage<StopJobScheduleActivationResponse>;
+
+/**
  * @generated from service jobjockey.v1.JobService
  */
 export declare const JobService: GenService<{
@@ -319,6 +402,27 @@ export declare const JobService: GenService<{
     methodKind: "unary";
     input: typeof ListSchedulesRequestSchema;
     output: typeof ListSchedulesResponseSchema;
+  },
+  /**
+   * 400 when the schedule's config has no activation, or the schedule is enabled. The schedule
+   * itself does not change; it runs until the returned activeUntil, then stops on its own.
+   *
+   * @generated from rpc jobjockey.v1.JobService.ActivateJobSchedule
+   */
+  activateJobSchedule: {
+    methodKind: "unary";
+    input: typeof ActivateJobScheduleRequestSchema;
+    output: typeof ActivateJobScheduleResponseSchema;
+  },
+  /**
+   * Ends the activation now. 409 when the schedule is not activated.
+   *
+   * @generated from rpc jobjockey.v1.JobService.StopJobScheduleActivation
+   */
+  stopJobScheduleActivation: {
+    methodKind: "unary";
+    input: typeof StopJobScheduleActivationRequestSchema;
+    output: typeof StopJobScheduleActivationResponseSchema;
   },
 }>;
 

@@ -19,16 +19,31 @@ export type SchedulerTargets = {
 const MAX_RETRY_ATTEMPTS = 3;
 const MAX_EVENT_AGE_SECONDS = 3600;
 
-export function toScheduleSpec(schedule: ActiveSchedule, targets: SchedulerTargets): ScheduleSpec {
+// A schedule runs while it is enabled, or while an operator's activation lasts. Scheduler itself
+// stops an activated one at the end of the activation (its end date), so it stops on time even if
+// no sync runs then; the next sync after that disables it and drops that end date again.
+function stateOf(schedule: ActiveSchedule, now: Date): Pick<ScheduleSpec, "state" | "endAt"> {
+  const { enabled, endAt, activeUntil } = schedule;
+  if (enabled || !activeUntil || activeUntil <= now) {
+    return { state: enabled ? "ENABLED" : "DISABLED", endAt: endAt?.toISOString() ?? null };
+  }
+  const end = endAt && endAt < activeUntil ? endAt : activeUntil;
+  return { state: "ENABLED", endAt: end.toISOString() };
+}
+
+export function toScheduleSpec(
+  schedule: ActiveSchedule,
+  targets: SchedulerTargets,
+  now: Date = new Date(),
+): ScheduleSpec {
   const isJob = schedule.targetType === "job";
   return {
     name: schedule.schedulerName,
     description: schedule.description,
     expression: schedule.expression,
     timezone: schedule.timezone,
-    state: schedule.enabled ? "ENABLED" : "DISABLED",
+    ...stateOf(schedule, now),
     startAt: schedule.startAt?.toISOString() ?? null,
-    endAt: schedule.endAt?.toISOString() ?? null,
     target: {
       arn: isJob ? targets.jobRunnerArn : targets.pipelineStarterArn,
       roleArn: targets.roleArn,

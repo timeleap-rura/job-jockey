@@ -53,6 +53,9 @@ beforeEach(async () => {
       },
     },
     executions: () => deps,
+    schedules: () => {
+      throw new Error("not used");
+    },
     executionRetentionDays: 180,
   });
   const [job] = await db
