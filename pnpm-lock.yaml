@@ -210,7 +210,7 @@ importers:
         version: 5.2.1
       hono:
         specifier: ^4.13.13
-        version: 4.13.23
+        version: 4.13.28
     devDependencies:
       '@types/aws-lambda':
         specifier: ^8.10.164
@@ -327,7 +327,7 @@ importers:
         version: 2.17.0
       '@hono/node-server':
         specifier: ^2.1.5
-        version: 2.1.11(hono@4.13.23)
+        version: 2.1.11(hono@4.13.28)
       '@job-jockey/api':
         specifier: workspace:*
         version: link:../apps/api
@@ -439,7 +439,7 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: ^2.1.5
-        version: 2.1.11(hono@4.13.23)
+        version: 2.1.11(hono@4.13.28)
       '@job-jockey/api':
         specifier: workspace:*
         version: link:../../apps/api
@@ -454,7 +454,7 @@ importers:
         version: 5.2.1
       hono:
         specifier: ^4.13.13
-        version: 4.13.23
+        version: 4.13.28
       oauth2-mock-server:
         specifier: ^9.3.0
         version: 9.3.0
@@ -2450,8 +2450,8 @@ packages:
     resolution: {integrity: sha512-tFm+GaLBgo6o0awHnvHaNoraVo27qJ+2tZEtZ+cIa08hXbeitrxAJajLI05hsUy/2/YTKcUjQYzHe5mCcraLBw==}
     engines: {node: '>=20.0.0'}
 
-  hono@4.13.23:
-    resolution: {integrity: sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg==}
+  hono@4.13.28:
+    resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
     engines: {node: '>=16.9.0'}
 
   ieee754@1.2.1:
@@ -3803,9 +3803,9 @@ snapshots:
       protobufjs: 7.6.6
       yargs: 17.7.3
 
-  '@hono/node-server@2.1.11(hono@4.13.23)':
+  '@hono/node-server@2.1.11(hono@4.13.28)':
     dependencies:
-      hono: 4.13.23
+      hono: 4.13.28
 
   '@isaacs/cliui@8.0.2':
     dependencies:
@@ -4798,7 +4798,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  hono@4.13.23: {}
+  hono@4.13.28: {}
 
   ieee754@1.2.1: {}
 
