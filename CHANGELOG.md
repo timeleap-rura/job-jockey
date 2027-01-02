@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.0.2](https://github.com/timeleap-rura/job-jockey/compare/v0.0.1...v0.0.2) - 2027-01-02
+
+- Update dependency @bufbuild/protovalidate to v1.3.2 by @renovate[bot] in https://github.com/timeleap-rura/job-jockey/pull/40
+- Update dependency @tanstack/react-query to v5.108.8 by @renovate[bot] in https://github.com/timeleap-rura/job-jockey/pull/41
+- Update dependency @tanstack/react-query to v5.109.0 by @renovate[bot] in https://github.com/timeleap-rura/job-jockey/pull/43
+- Update dependency hono to v4.13.28 by @renovate[bot] in https://github.com/timeleap-rura/job-jockey/pull/44
+
 ## [v0.0.1](https://github.com/timeleap-rura/job-jockey/commits/v0.0.1) - 2026-12-07
 
 - Add Renovate configuration by @moznion in https://github.com/timeleap-rura/job-jockey/pull/1
